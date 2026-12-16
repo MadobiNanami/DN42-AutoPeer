@@ -1,0 +1,60 @@
+// 本文件定义数据库多态接口与驱动注册机制, 供 sqlite 与 mysql 实现包挂载.
+package database
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+
+	"autopeer/config"
+)
+
+// Database 定义所有数据库后端必须实现的多态操作接口.
+type Database interface {
+	Connect() error
+	Close() error
+	SelfCheck() error
+	InitSchema() error
+
+	CreateLocalUser(user *User) (*User, error)
+	CreateOAuthUser(user *User) (*User, error)
+	GetUserByID(id int64) (*User, error)
+	GetUserByUsername(username string) (*User, error)
+	GetUserByOAuth(provider, sub string) (*User, error)
+	UpdateUser(id int64, email, passwordHash string) error
+	DeleteUserAndRelatedData(userID int64) ([]Peer, error)
+
+	ListUserASNs(userID int64) ([]UserASN, error)
+	GetUserASNByASN(asn int64) (*UserASN, error)
+	UpsertUserASN(item *UserASN) error
+
+	CreateAuditLog(entry *AuditLog) error
+}
+
+// DriverFactory 根据配置创建具体数据库后端实例的工厂函数类型.
+type DriverFactory func(cfg *config.Config) Database
+
+var (
+	driversMu sync.RWMutex
+	drivers   = make(map[string]DriverFactory)
+)
+
+// RegisterDriver 向控制器注册指定名称的数据库驱动工厂.
+// name: 数据库类型名称 (如 sqlite 或 mysql); factory: 对应的驱动构造工厂函数.
+func RegisterDriver(name string, factory DriverFactory) {
+	driversMu.Lock()
+	defer driversMu.Unlock()
+	drivers[strings.ToLower(strings.TrimSpace(name))] = factory
+}
+
+// getDriverFactory 根据数据库类型名称查找已注册的驱动工厂.
+// name: 数据库类型名称.
+func getDriverFactory(name string) (DriverFactory, error) {
+	driversMu.RLock()
+	defer driversMu.RUnlock()
+	factory, ok := drivers[strings.ToLower(strings.TrimSpace(name))]
+	if !ok {
+		return nil, fmt.Errorf("未注册的数据库驱动类型: %s", name)
+	}
+	return factory, nil
+}
