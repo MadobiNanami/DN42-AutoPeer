@@ -1,0 +1,216 @@
+// 本文件实现基于 net/http 的 HTTP 服务端框架、统一 JSON 响应封装及基于权限清单的鉴权中间件.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"autopeer/auth"
+	"autopeer/config"
+	"autopeer/database"
+	"autopeer/postLog"
+)
+
+const apiPrefix = "/api/v1"
+
+// contextKey 请求上下文中存放认证信息的键类型.
+type contextKey string
+
+const (
+	ctxKeyUser   contextKey = "auth_user"
+	ctxKeyClaims contextKey = "auth_claims"
+)
+
+// apiResponse 所有 HTTP API 的统一 JSON 返回模板.
+type apiResponse struct {
+	Success bool   `json:"success"`
+	Message string `json:"message"`
+	Data    any    `json:"data"`
+}
+
+// PeerCleanupHook 账号注销时用于通知远程节点清理 Peer 配置的回调钩子.
+type PeerCleanupHook func(ctx context.Context, peers []database.Peer) error
+
+// Server 封装 HTTP 路由、数据库连接、鉴权组件及 OAuth 客户端.
+type Server struct {
+	cfg         *config.Config
+	db          *database.Controller
+	tokens      *auth.TokenManager
+	oauth       *auth.KioubitClient
+	mux         *http.ServeMux
+	peerCleanup PeerCleanupHook
+}
+
+// New 初始化 HTTP 服务端实例并注册已实现的业务路由.
+// cfg: 服务端配置; db: 数据库控制器; tokens: JWT 令牌管理器; oauth: Kioubit OAuth2 客户端.
+func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager, oauth *auth.KioubitClient) *Server {
+	s := &Server{
+		cfg:    cfg,
+		db:     db,
+		tokens: tokens,
+		oauth:  oauth,
+		mux:    http.NewServeMux(),
+	}
+	s.registerRoutes()
+	return s
+}
+
+// SetPeerCleanupHook 注册注销用户前清理远端节点 Peer 配置的回调函数.
+// hook: 清理钩子函数.
+func (s *Server) SetPeerCleanupHook(hook PeerCleanupHook) {
+	s.peerCleanup = hook
+}
+
+// Handler 返回供 http.Server 或测试使用的顶层 HTTP 处理器.
+func (s *Server) Handler() http.Handler {
+	return s.mux
+}
+
+// registerRoutes 统一注册所有 /api/v1 下的业务路由.
+func (s *Server) registerRoutes() {
+	// 路由将在对应业务模块提交中逐步挂载.
+}
+
+// registerRoute 向 ServeMux 注册单条带方法校验、安全响应头、异常恢复及权限清单鉴权的路由.
+// method: 允许的 HTTP 方法; endpoint: 不含 /api/v1 前缀的路径; permission: 权限清单标识; handler: 实际业务处理函数.
+func (s *Server) registerRoute(method, endpoint, permission string, handler http.HandlerFunc) {
+	fullPath := apiPrefix + endpoint
+	s.mux.HandleFunc(fullPath, func(w http.ResponseWriter, r *http.Request) {
+		// 统一安全响应头, 防范浏览器 MIME 嗅探与基础 XSS/点击劫持.
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-XSS-Protection", "1; mode=block")
+
+		defer func() {
+			if rec := recover(); rec != nil {
+				postLog.Error(fmt.Sprintf("HTTP 处理发生 panic (%s %s): %v", r.Method, r.URL.Path, rec))
+				writeError(w, http.StatusInternalServerError, "服务器内部错误")
+			}
+		}()
+
+		if r.Method != method {
+			writeError(w, http.StatusMethodNotAllowed, "不支持的请求方法")
+			return
+		}
+
+		// 限制单次请求体最大为 1MB, 防止恶意大包消耗内存.
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		}
+
+		// 查询权限清单: 非 none 权限必须携带合法 Bearer Token 并校验实时角色权限.
+		if auth.RequiresAuth(permission) {
+			authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+			if !strings.HasPrefix(authHeader, "Bearer ") {
+				writeError(w, http.StatusUnauthorized, "缺少有效的 Authorization Bearer Token")
+				return
+			}
+			tokenStr := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+			claims, err := s.tokens.ParseAndValidate(tokenStr)
+			if err != nil {
+				writeError(w, http.StatusUnauthorized, "登录凭证无效或已过期")
+				return
+			}
+
+			user, err := s.db.GetUserByID(claims.UserID)
+			if err != nil {
+				if errors.Is(err, database.ErrNotFound) {
+					writeError(w, http.StatusUnauthorized, "用户不存在或已注销")
+					return
+				}
+				postLog.Error(fmt.Sprintf("鉴权查询用户失败 (userId=%d): %v", claims.UserID, err))
+				writeError(w, http.StatusInternalServerError, "鉴权服务异常")
+				return
+			}
+
+			if !auth.HasPermission(auth.Role(user.Role), permission) {
+				writeError(w, http.StatusForbidden, "当前账号无权执行该操作")
+				return
+			}
+
+			ctx := context.WithValue(r.Context(), ctxKeyUser, user)
+			ctx = context.WithValue(ctx, ctxKeyClaims, claims)
+			r = r.WithContext(ctx)
+		}
+
+		handler(w, r)
+	})
+}
+
+// writeSuccess 返回统一格式的成功 JSON 响应.
+// w: HTTP 响应写入器; message: 可选提示信息; data: 业务私有数据对象 (为 nil 时自动输出空对象 {}).
+func writeSuccess(w http.ResponseWriter, message string, data any) {
+	if data == nil {
+		data = map[string]any{}
+	}
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(apiResponse{
+		Success: true,
+		Message: message,
+		Data:    data,
+	})
+}
+
+// writeError 返回统一格式的失败 JSON 响应.
+// w: HTTP 响应写入器; statusCode: HTTP 状态码; message: 明确的失败原因描述.
+func writeError(w http.ResponseWriter, statusCode int, message string) {
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(apiResponse{
+		Success: false,
+		Message: message,
+		Data:    map[string]any{},
+	})
+}
+
+// decodeJSONBody 解析请求体中的 JSON 数据并拒绝尾随垃圾数据.
+// r: HTTP 请求对象; dst: 反序列化目标结构体指针.
+func decodeJSONBody(r *http.Request, dst any) error {
+	if r.Body == nil {
+		return errors.New("请求体不能为空")
+	}
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("请求 JSON 格式错误: %w", err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return errors.New("请求体包含多余的 JSON 内容")
+	}
+	return nil
+}
+
+// currentUser 从已鉴权的请求上下文中提取当前登录用户对象.
+// r: 当前 HTTP 请求.
+func currentUser(r *http.Request) *database.User {
+	user, _ := r.Context().Value(ctxKeyUser).(*database.User)
+	return user
+}
+
+// currentClaims 从已鉴权的请求上下文中提取当前令牌载荷声明.
+// r: 当前 HTTP 请求.
+func currentClaims(r *http.Request) *auth.Claims {
+	claims, _ := r.Context().Value(ctxKeyClaims).(*auth.Claims)
+	return claims
+}
+
+// recordAudit 安全记录审计日志, 若写入失败仅记录警告日志不影响主流程响应.
+// userID: 操作触发者用户 ID; action: 操作类型; targetType: 目标对象类型; targetID: 目标对象 ID; success: 是否成功; detail: 摘要信息.
+func (s *Server) recordAudit(userID int64, action, targetType string, targetID int64, success bool, detail string) {
+	if err := s.db.CreateAuditLog(&database.AuditLog{
+		UserID:     userID,
+		Action:     action,
+		TargetType: targetType,
+		TargetID:   targetID,
+		Success:    success,
+		Detail:     detail,
+		CreatedAt:  time.Now().UTC(),
+	}); err != nil {
+		postLog.Warning(fmt.Sprintf("写入审计日志失败 (action=%s): %v", action, err))
+	}
+}
