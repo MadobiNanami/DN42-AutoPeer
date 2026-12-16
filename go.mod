@@ -1,4 +1,4 @@
-module dn42-autopeer
+module autopeer
 
 go 1.27.3
 
