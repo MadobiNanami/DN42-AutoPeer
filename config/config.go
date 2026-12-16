@@ -74,19 +74,19 @@ type Config struct {
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("读取配置文件失败: %w", err)
+		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("解析配置文件失败: %w", err)
+		return nil, fmt.Errorf("failed to parse config file: %w", err)
 	}
 
 	if cfg.Server.Host == "" {
 		cfg.Server.Host = "0.0.0.0"
 	}
 	if cfg.Server.Port <= 0 || cfg.Server.Port > 65535 {
-		return nil, fmt.Errorf("无效的服务端口: %d", cfg.Server.Port)
+		return nil, fmt.Errorf("invalid server port: %d", cfg.Server.Port)
 	}
 
 	cfg.UserdataDir = strings.TrimSpace(cfg.UserdataDir)
@@ -99,7 +99,7 @@ func Load(path string) (*Config, error) {
 		cfg.Database.Type = "sqlite"
 	}
 	if cfg.Database.Type != "sqlite" && cfg.Database.Type != "mysql" {
-		return nil, fmt.Errorf("不支持的数据库类型: %s", cfg.Database.Type)
+		return nil, fmt.Errorf("unsupported database type: %s", cfg.Database.Type)
 	}
 	if cfg.Database.SQLiteFile == "" {
 		cfg.Database.SQLiteFile = "autopeer.db"
@@ -109,12 +109,12 @@ func Load(path string) (*Config, error) {
 			cfg.Database.MySQL.Port = 3306
 		}
 		if cfg.Database.MySQL.Host == "" || cfg.Database.MySQL.User == "" || cfg.Database.MySQL.DBName == "" {
-			return nil, fmt.Errorf("MySQL 配置不完整, 需要提供 host、user 和 dbName")
+			return nil, fmt.Errorf("incomplete mysql config: host, user, and dbName are required")
 		}
 	}
 
 	if len(strings.TrimSpace(cfg.Auth.JWTSecret)) < 16 {
-		return nil, fmt.Errorf("auth.jwtSecret 长度不能少于 16 个字符")
+		return nil, fmt.Errorf("auth.jwtSecret must be at least 16 characters")
 	}
 	if cfg.Auth.TokenExpireHours <= 0 {
 		cfg.Auth.TokenExpireHours = 24
@@ -139,31 +139,31 @@ func Load(path string) (*Config, error) {
 func EnsureUserdataDir(cfg *Config) error {
 	absDir, err := filepath.Abs(cfg.UserdataDir)
 	if err != nil {
-		return fmt.Errorf("解析 userdataDir 绝对路径失败: %w", err)
+		return fmt.Errorf("failed to resolve absolute path for userdataDir: %w", err)
 	}
 	cfg.UserdataDir = absDir
 
 	info, err := os.Stat(absDir)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			return fmt.Errorf("访问 userdataDir 失败: %w", err)
+			return fmt.Errorf("failed to access userdataDir: %w", err)
 		}
 		if mkErr := os.MkdirAll(absDir, 0750); mkErr != nil {
-			return fmt.Errorf("创建 userdataDir 失败: %w", mkErr)
+			return fmt.Errorf("failed to create userdataDir: %w", mkErr)
 		}
 	} else if !info.IsDir() {
-		return fmt.Errorf("userdataDir 路径不是目录: %s", absDir)
+		return fmt.Errorf("userdataDir path is not a directory: %s", absDir)
 	}
 
 	// 通过创建并删除探针文件验证目录实际可写.
 	probeFile, err := os.CreateTemp(absDir, ".write_test_*")
 	if err != nil {
-		return fmt.Errorf("userdataDir 不可写: %w", err)
+		return fmt.Errorf("userdataDir is not writable: %w", err)
 	}
 	probeName := probeFile.Name()
 	_ = probeFile.Close()
 	if rmErr := os.Remove(probeName); rmErr != nil {
-		return fmt.Errorf("清理 userdataDir 写测试文件失败: %w", rmErr)
+		return fmt.Errorf("failed to remove write probe file in userdataDir: %w", rmErr)
 	}
 
 	// 初始化标准子目录: SSH 私钥目录强制 0700 权限, 其余子目录 0750 权限.
@@ -179,11 +179,11 @@ func EnsureUserdataDir(cfg *Config) error {
 	for _, sub := range subDirs {
 		target := filepath.Join(absDir, sub.name)
 		if err := os.MkdirAll(target, sub.perm); err != nil {
-			return fmt.Errorf("创建子目录 %s 失败: %w", sub.name, err)
+			return fmt.Errorf("failed to create subdirectory %s: %w", sub.name, err)
 		}
 		if sub.name == "ssh_keys" {
 			if err := os.Chmod(target, 0700); err != nil {
-				return fmt.Errorf("设置 ssh_keys 目录权限失败: %w", err)
+				return fmt.Errorf("failed to set permissions on ssh_keys directory: %w", err)
 			}
 		}
 	}
