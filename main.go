@@ -23,37 +23,37 @@ import (
 
 // main 按初始化顺序加载配置、检查数据目录、执行数据库自检并启动 HTTP 服务.
 func main() {
-	configPath := flag.String("config", "config.json", "服务端配置文件路径")
+	configPath := flag.String("config", "config.json", "path to server configuration file")
 	flag.Parse()
 
 	postLog.InitLogBroadcaster()
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		postLog.Fatal(fmt.Sprintf("加载配置失败 (%s): %v", *configPath, err))
+		postLog.Fatal(fmt.Sprintf("failed to load config (%s): %v", *configPath, err))
 		os.Exit(1)
 	}
 	postLog.SetDebugMode(cfg.Debug)
 
 	if err := config.EnsureUserdataDir(cfg); err != nil {
-		postLog.Fatal(fmt.Sprintf("检查或初始化 userdataDir 失败: %v", err))
+		postLog.Fatal(fmt.Sprintf("failed to check or initialize userdataDir: %v", err))
 		os.Exit(1)
 	}
-	postLog.Info(fmt.Sprintf("userdataDir 初始化完成: %s", cfg.UserdataDir))
+	postLog.Info(fmt.Sprintf("userdataDir initialized: %s", cfg.UserdataDir))
 
 	if err := postLog.InitLogsDatabase(cfg.LogsDBPath()); err != nil {
-		postLog.Fatal(fmt.Sprintf("初始化日志数据库失败: %v", err))
+		postLog.Fatal(fmt.Sprintf("failed to initialize logs database: %v", err))
 		os.Exit(1)
 	}
 
 	dbCtrl, err := database.NewController(cfg)
 	if err != nil {
-		postLog.Fatal(fmt.Sprintf("数据库初始化失败: %v", err))
+		postLog.Fatal(fmt.Sprintf("failed to initialize database: %v", err))
 		os.Exit(1)
 	}
 	defer func() {
 		if closeErr := dbCtrl.Close(); closeErr != nil {
-			postLog.Error(fmt.Sprintf("关闭数据库连接失败: %v", closeErr))
+			postLog.Error(fmt.Sprintf("failed to close database connection: %v", closeErr))
 		}
 	}()
 
@@ -71,9 +71,9 @@ func main() {
 	}
 
 	go func() {
-		postLog.Info(fmt.Sprintf("DN42-AutoPeer HTTP 服务已启动, 监听地址: %s", cfg.ListenAddr()))
+		postLog.Info(fmt.Sprintf("DN42-AutoPeer HTTP server started on %s", cfg.ListenAddr()))
 		if serveErr := httpServer.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			postLog.Fatal(fmt.Sprintf("HTTP 服务异常退出: %v", serveErr))
+			postLog.Fatal(fmt.Sprintf("HTTP server exited unexpectedly: %v", serveErr))
 			os.Exit(1)
 		}
 	}()
@@ -81,12 +81,12 @@ func main() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-sigCh
-	postLog.Info(fmt.Sprintf("收到退出信号 (%s), 正在优雅关闭服务...", sig))
+	postLog.Info(fmt.Sprintf("received signal (%s), shutting down gracefully...", sig))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := httpServer.Shutdown(ctx); err != nil {
-		postLog.Error(fmt.Sprintf("关闭 HTTP 服务失败: %v", err))
+		postLog.Error(fmt.Sprintf("failed to shutdown HTTP server: %v", err))
 	}
-	postLog.Info("DN42-AutoPeer 服务已停止")
+	postLog.Info("DN42-AutoPeer server stopped")
 }
