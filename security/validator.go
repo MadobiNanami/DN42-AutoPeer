@@ -38,11 +38,11 @@ var (
 // field: 被检查字段名称, 用于构造错误提示; value: 待检查的字段值.
 func CheckSQLInjection(field, value string) error {
 	if strings.ContainsRune(value, '\x00') {
-		return fmt.Errorf("字段 %s 包含非法空字符", field)
+		return fmt.Errorf("field %s contains illegal null byte", field)
 	}
 	for _, re := range sqliPatterns {
 		if re.MatchString(value) {
-			return fmt.Errorf("字段 %s 疑似包含 SQL 注入风险字符", field)
+			return fmt.Errorf("field %s contains potential SQL injection pattern", field)
 		}
 	}
 	return nil
@@ -52,11 +52,11 @@ func CheckSQLInjection(field, value string) error {
 // field: 被检查字段名称, 用于构造错误提示; value: 待检查的字段值.
 func CheckXSS(field, value string) error {
 	if strings.ContainsAny(value, "<>") {
-		return fmt.Errorf("字段 %s 包含非法 HTML 字符", field)
+		return fmt.Errorf("field %s contains forbidden HTML angle brackets", field)
 	}
 	for _, re := range xssPatterns {
 		if re.MatchString(value) {
-			return fmt.Errorf("字段 %s 疑似包含 XSS 注入特征", field)
+			return fmt.Errorf("field %s contains potential XSS pattern", field)
 		}
 	}
 	return nil
@@ -78,7 +78,7 @@ func ValidateUsername(username string) error {
 		return err
 	}
 	if !usernamePattern.MatchString(username) {
-		return fmt.Errorf("用户名需为 3-64 位字母、数字、下划线、点或连字符, 且以字母或数字开头")
+		return fmt.Errorf("username must be 3-64 characters of letters, digits, '_', '.', or '-', starting with a letter or digit")
 	}
 	return nil
 }
@@ -87,11 +87,11 @@ func ValidateUsername(username string) error {
 // password: 待校验的明文密码.
 func ValidatePassword(password string) error {
 	if len(password) < 8 || len(password) > 128 {
-		return fmt.Errorf("密码长度需在 8 到 128 个字符之间")
+		return fmt.Errorf("password must be between 8 and 128 characters")
 	}
 	for _, r := range password {
 		if r < 0x20 || r == 0x7f {
-			return fmt.Errorf("密码包含非法控制字符")
+			return fmt.Errorf("password contains illegal control characters")
 		}
 	}
 	return nil
@@ -102,18 +102,18 @@ func ValidatePassword(password string) error {
 func ValidateEmail(email string) error {
 	email = strings.TrimSpace(email)
 	if email == "" || len(email) > 128 {
-		return fmt.Errorf("邮箱不能为空且长度不能超过 128 个字符")
+		return fmt.Errorf("email is required and must be at most 128 characters")
 	}
 	if err := CheckSafeInput("email", email); err != nil {
 		return err
 	}
 	addr, err := mail.ParseAddress(email)
 	if err != nil || addr.Address != email {
-		return fmt.Errorf("邮箱格式不合法")
+		return fmt.Errorf("invalid email format")
 	}
 	parts := strings.Split(email, "@")
 	if len(parts) != 2 || !strings.Contains(parts[1], ".") || strings.HasPrefix(parts[1], ".") || strings.HasSuffix(parts[1], ".") {
-		return fmt.Errorf("邮箱域名不合法")
+		return fmt.Errorf("invalid email domain")
 	}
 	return nil
 }
@@ -122,7 +122,7 @@ func ValidateEmail(email string) error {
 // asn: 待校验的自治系统号.
 func ValidateDN42ASN(asn int64) error {
 	if asn < DN42ASNMin || asn > DN42ASNMax {
-		return fmt.Errorf("ASN %d 不在 DN42 合法范围 (%d - %d) 内", asn, DN42ASNMin, DN42ASNMax)
+		return fmt.Errorf("ASN %d is outside valid DN42 range (%d - %d)", asn, DN42ASNMin, DN42ASNMax)
 	}
 	return nil
 }
@@ -137,7 +137,7 @@ func ValidateMntner(mntner string) error {
 		return err
 	}
 	if !mntnerPattern.MatchString(mntner) {
-		return fmt.Errorf("mntner 格式不合法")
+		return fmt.Errorf("invalid mntner format")
 	}
 	return nil
 }
@@ -146,14 +146,14 @@ func ValidateMntner(mntner string) error {
 // field: 参数名称; value: 参数值.
 func ValidateOAuthParam(field, value string) error {
 	if value == "" || len(value) > 512 {
-		return fmt.Errorf("参数 %s 不能为空且长度不能超过 512 个字符", field)
+		return fmt.Errorf("parameter %s is required and must be at most 512 characters", field)
 	}
 	if strings.ContainsAny(value, " \t\r\n") {
-		return fmt.Errorf("参数 %s 不能包含空白字符", field)
+		return fmt.Errorf("parameter %s must not contain whitespace", field)
 	}
 	for _, r := range value {
 		if r < 0x20 || r == 0x7f {
-			return fmt.Errorf("参数 %s 包含非法控制字符", field)
+			return fmt.Errorf("parameter %s contains illegal control characters", field)
 		}
 	}
 	return CheckSafeInput(field, value)
