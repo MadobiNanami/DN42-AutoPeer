@@ -74,7 +74,9 @@ func (s *Server) Handler() http.Handler {
 
 // registerRoutes 统一注册所有 /api/v1 下的业务路由.
 func (s *Server) registerRoutes() {
-	// 路由将在对应业务模块提交中逐步挂载.
+	s.registerRoute(http.MethodPost, "/user/register", "user/register", s.handleUserRegister)
+	s.registerRoute(http.MethodPost, "/user/login", "user/login", s.handleUserLogin)
+	s.registerRoute(http.MethodPost, "/user/logout", "user/logout", s.handleUserLogout)
 }
 
 // registerRoute 向 ServeMux 注册单条带方法校验、安全响应头、异常恢复及权限清单鉴权的路由.
