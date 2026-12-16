@@ -39,3 +39,8 @@ go.work.sum
 # Built Visual Studio Code Extensions
 *.vsix
 
+# Custom
+init.md
+config.json
+userdata/
+dn42-autopeer
