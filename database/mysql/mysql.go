@@ -61,7 +61,7 @@ func (d *Driver) Connect() error {
 
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
-		return fmt.Errorf("打开 MySQL 连接失败: %w", err)
+		return fmt.Errorf("failed to open mysql connection: %w", err)
 	}
 
 	db.SetMaxOpenConns(20)
@@ -70,7 +70,7 @@ func (d *Driver) Connect() error {
 
 	if err := db.Ping(); err != nil {
 		_ = db.Close()
-		return fmt.Errorf("MySQL 连通性测试失败: %w", err)
+		return fmt.Errorf("mysql ping failed: %w", err)
 	}
 
 	d.DB = db
@@ -202,7 +202,7 @@ func (d *Driver) InitSchema() error {
 
 	for _, stmt := range stmts {
 		if _, err := d.DB.Exec(stmt); err != nil {
-			return fmt.Errorf("执行 MySQL 建表语句失败: %w", err)
+			return fmt.Errorf("failed to execute mysql schema statement: %w", err)
 		}
 	}
 	return nil

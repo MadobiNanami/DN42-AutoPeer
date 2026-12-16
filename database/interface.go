@@ -54,7 +54,7 @@ func getDriverFactory(name string) (DriverFactory, error) {
 	defer driversMu.RUnlock()
 	factory, ok := drivers[strings.ToLower(strings.TrimSpace(name))]
 	if !ok {
-		return nil, fmt.Errorf("未注册的数据库驱动类型: %s", name)
+		return nil, fmt.Errorf("unregistered database driver: %s", name)
 	}
 	return factory, nil
 }

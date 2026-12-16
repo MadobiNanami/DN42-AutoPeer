@@ -25,20 +25,20 @@ func NewController(cfg *config.Config) (*Controller, error) {
 
 	db := factory(cfg)
 	if err := db.Connect(); err != nil {
-		return nil, fmt.Errorf("连接 %s 数据库失败: %w", cfg.Database.Type, err)
+		return nil, fmt.Errorf("failed to connect to %s database: %w", cfg.Database.Type, err)
 	}
 
 	if err := db.SelfCheck(); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("数据库自检失败: %w", err)
+		return nil, fmt.Errorf("database self-check failed: %w", err)
 	}
 
 	if err := db.InitSchema(); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("初始化数据库表结构失败: %w", err)
+		return nil, fmt.Errorf("failed to initialize database schema: %w", err)
 	}
 
-	postLog.Info(fmt.Sprintf("数据库初始化与自检通过 (driver=%s)", cfg.Database.Type))
+	postLog.Info(fmt.Sprintf("database initialized and self-check passed (driver=%s)", cfg.Database.Type))
 	return &Controller{
 		db:     db,
 		dbType: cfg.Database.Type,

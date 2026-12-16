@@ -25,19 +25,19 @@ func (b *BaseSQL) Close() error {
 // SelfCheck 执行数据库连通性及建表/删表权限自检: 尝试创建 test 表, 成功后立即删除.
 func (b *BaseSQL) SelfCheck() error {
 	if b.DB == nil {
-		return errors.New("数据库尚未初始化连接")
+		return errors.New("database connection is not initialized")
 	}
 	if err := b.DB.Ping(); err != nil {
-		return fmt.Errorf("数据库连接检测失败: %w", err)
+		return fmt.Errorf("database ping failed: %w", err)
 	}
 	if _, err := b.DB.Exec(`DROP TABLE IF EXISTS test`); err != nil {
-		return fmt.Errorf("清理残留 test 表失败: %w", err)
+		return fmt.Errorf("failed to drop leftover test table: %w", err)
 	}
 	if _, err := b.DB.Exec(`CREATE TABLE test (id INT PRIMARY KEY)`); err != nil {
-		return fmt.Errorf("创建测试表 test 失败: %w", err)
+		return fmt.Errorf("failed to create test table: %w", err)
 	}
 	if _, err := b.DB.Exec(`DROP TABLE test`); err != nil {
-		return fmt.Errorf("删除测试表 test 失败: %w", err)
+		return fmt.Errorf("failed to drop test table: %w", err)
 	}
 	return nil
 }
@@ -47,13 +47,13 @@ func (b *BaseSQL) SelfCheck() error {
 func (b *BaseSQL) CreateLocalUser(user *User) (*User, error) {
 	tx, err := b.DB.Begin()
 	if err != nil {
-		return nil, fmt.Errorf("开启事务失败: %w", err)
+		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	var count int64
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
-		return nil, fmt.Errorf("查询用户总数失败: %w", err)
+		return nil, fmt.Errorf("failed to count users: %w", err)
 	}
 
 	now := time.Now().UTC()
@@ -73,15 +73,15 @@ func (b *BaseSQL) CreateLocalUser(user *User) (*User, error) {
 		if b.IsDuplicateErr != nil && b.IsDuplicateErr(err) {
 			return nil, ErrAlreadyExists
 		}
-		return nil, fmt.Errorf("创建本地用户失败: %w", err)
+		return nil, fmt.Errorf("failed to insert local user: %w", err)
 	}
 
 	id, err := res.LastInsertId()
 	if err != nil {
-		return nil, fmt.Errorf("获取新建用户 ID 失败: %w", err)
+		return nil, fmt.Errorf("failed to fetch inserted user id: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("提交事务失败: %w", err)
+		return nil, fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
 	created := *user
@@ -117,12 +117,12 @@ func (b *BaseSQL) CreateOAuthUser(user *User) (*User, error) {
 		if b.IsDuplicateErr != nil && b.IsDuplicateErr(err) {
 			return nil, ErrAlreadyExists
 		}
-		return nil, fmt.Errorf("创建 OAuth 用户失败: %w", err)
+		return nil, fmt.Errorf("failed to insert oauth user: %w", err)
 	}
 
 	id, err := res.LastInsertId()
 	if err != nil {
-		return nil, fmt.Errorf("获取新建 OAuth 用户 ID 失败: %w", err)
+		return nil, fmt.Errorf("failed to fetch inserted oauth user id: %w", err)
 	}
 
 	created := *user
@@ -147,7 +147,7 @@ func scanUserRow(row *sql.Row) (*User, error) {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
-		return nil, fmt.Errorf("读取用户记录失败: %w", err)
+		return nil, fmt.Errorf("failed to scan user row: %w", err)
 	}
 	return &u, nil
 }
@@ -213,7 +213,7 @@ func (b *BaseSQL) UpdateUser(id int64, email, passwordHash string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("更新用户信息失败: %w", err)
+		return fmt.Errorf("failed to update user: %w", err)
 	}
 	affected, err := res.RowsAffected()
 	if err == nil && affected == 0 {
@@ -227,7 +227,7 @@ func (b *BaseSQL) UpdateUser(id int64, email, passwordHash string) error {
 func (b *BaseSQL) DeleteUserAndRelatedData(userID int64) ([]Peer, error) {
 	tx, err := b.DB.Begin()
 	if err != nil {
-		return nil, fmt.Errorf("开启事务失败: %w", err)
+		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -239,7 +239,7 @@ func (b *BaseSQL) DeleteUserAndRelatedData(userID int64) ([]Peer, error) {
 		userID,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("查询用户名下 Peer 失败: %w", err)
+		return nil, fmt.Errorf("failed to query user peers: %w", err)
 	}
 	var peers []Peer
 	for rows.Next() {
@@ -251,30 +251,30 @@ func (b *BaseSQL) DeleteUserAndRelatedData(userID int64) ([]Peer, error) {
 			&p.LastActiveAt, &p.CreatedAt, &p.UpdatedAt,
 		); scanErr != nil {
 			_ = rows.Close()
-			return nil, fmt.Errorf("读取 Peer 记录失败: %w", scanErr)
+			return nil, fmt.Errorf("failed to scan peer row: %w", scanErr)
 		}
 		peers = append(peers, p)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("关闭 Peer 查询结果失败: %w", err)
+		return nil, fmt.Errorf("failed to close peer rows: %w", err)
 	}
 
 	if _, err := tx.Exec(`DELETE FROM peers WHERE user_id = ?`, userID); err != nil {
-		return nil, fmt.Errorf("删除用户名下 Peer 记录失败: %w", err)
+		return nil, fmt.Errorf("failed to delete user peers: %w", err)
 	}
 	if _, err := tx.Exec(`DELETE FROM user_asns WHERE user_id = ?`, userID); err != nil {
-		return nil, fmt.Errorf("删除用户 ASN 绑定记录失败: %w", err)
+		return nil, fmt.Errorf("failed to delete user ASNs: %w", err)
 	}
 	res, err := tx.Exec(`DELETE FROM users WHERE id = ?`, userID)
 	if err != nil {
-		return nil, fmt.Errorf("删除用户记录失败: %w", err)
+		return nil, fmt.Errorf("failed to delete user: %w", err)
 	}
 	affected, err := res.RowsAffected()
 	if err == nil && affected == 0 {
 		return nil, ErrNotFound
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("提交注销事务失败: %w", err)
+		return nil, fmt.Errorf("failed to commit user deletion transaction: %w", err)
 	}
 
 	return peers, nil
@@ -289,7 +289,7 @@ func (b *BaseSQL) ListUserASNs(userID int64) ([]UserASN, error) {
 		userID,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("查询用户 ASN 列表失败: %w", err)
+		return nil, fmt.Errorf("failed to list user ASNs: %w", err)
 	}
 	defer rows.Close()
 
@@ -297,12 +297,12 @@ func (b *BaseSQL) ListUserASNs(userID int64) ([]UserASN, error) {
 	for rows.Next() {
 		var item UserASN
 		if err := rows.Scan(&item.ID, &item.UserID, &item.ASN, &item.Mntner, &item.VerifiedBy, &item.CreatedAt); err != nil {
-			return nil, fmt.Errorf("读取用户 ASN 记录失败: %w", err)
+			return nil, fmt.Errorf("failed to scan user ASN row: %w", err)
 		}
 		result = append(result, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("遍历用户 ASN 结果集失败: %w", err)
+		return nil, fmt.Errorf("failed to iterate user ASN rows: %w", err)
 	}
 	return result, nil
 }
@@ -320,7 +320,7 @@ func (b *BaseSQL) GetUserASNByASN(asn int64) (*UserASN, error) {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
-		return nil, fmt.Errorf("查询 ASN 绑定记录失败: %w", err)
+		return nil, fmt.Errorf("failed to query user ASN binding: %w", err)
 	}
 	return &item, nil
 }
@@ -330,7 +330,7 @@ func (b *BaseSQL) GetUserASNByASN(asn int64) (*UserASN, error) {
 func (b *BaseSQL) UpsertUserASN(item *UserASN) error {
 	tx, err := b.DB.Begin()
 	if err != nil {
-		return fmt.Errorf("开启事务失败: %w", err)
+		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -347,13 +347,13 @@ func (b *BaseSQL) UpsertUserASN(item *UserASN) error {
 			if b.IsDuplicateErr != nil && b.IsDuplicateErr(insErr) {
 				return ErrAlreadyExists
 			}
-			return fmt.Errorf("绑定用户 ASN 失败: %w", insErr)
+			return fmt.Errorf("failed to insert user ASN binding: %w", insErr)
 		}
 		id, _ := res.LastInsertId()
 		item.ID = id
 		item.CreatedAt = now
 	case err != nil:
-		return fmt.Errorf("查询现有 ASN 绑定失败: %w", err)
+		return fmt.Errorf("failed to query existing ASN binding: %w", err)
 	default:
 		if existingUserID != item.UserID {
 			return ErrAlreadyExists
@@ -362,13 +362,13 @@ func (b *BaseSQL) UpsertUserASN(item *UserASN) error {
 			`UPDATE user_asns SET mntner = ?, verified_by = ? WHERE id = ?`,
 			item.Mntner, item.VerifiedBy, existingID,
 		); updErr != nil {
-			return fmt.Errorf("刷新用户 ASN 记录失败: %w", updErr)
+			return fmt.Errorf("failed to update user ASN binding: %w", updErr)
 		}
 		item.ID = existingID
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("提交 ASN 绑定事务失败: %w", err)
+		return fmt.Errorf("failed to commit ASN binding transaction: %w", err)
 	}
 	return nil
 }
@@ -383,7 +383,7 @@ func (b *BaseSQL) CreateAuditLog(entry *AuditLog) error {
 		entry.UserID, entry.Action, entry.TargetType, entry.TargetID, entry.Success, entry.Detail, now,
 	)
 	if err != nil {
-		return fmt.Errorf("写入审计日志失败: %w", err)
+		return fmt.Errorf("failed to insert audit log: %w", err)
 	}
 	id, _ := res.LastInsertId()
 	entry.ID = id

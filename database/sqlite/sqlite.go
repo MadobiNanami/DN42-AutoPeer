@@ -47,13 +47,13 @@ func (d *Driver) Connect() error {
 	dir := filepath.Dir(d.dbPath)
 	if dir != "." {
 		if err := os.MkdirAll(dir, 0750); err != nil {
-			return fmt.Errorf("创建 SQLite 目录失败: %w", err)
+			return fmt.Errorf("failed to create sqlite directory: %w", err)
 		}
 	}
 
 	db, err := sql.Open("sqlite", d.dbPath)
 	if err != nil {
-		return fmt.Errorf("打开 SQLite 数据库失败: %w", err)
+		return fmt.Errorf("failed to open sqlite database: %w", err)
 	}
 
 	// SQLite 串行写入, 限制单连接以避免 SQLITE_BUSY 锁冲突.
@@ -63,7 +63,7 @@ func (d *Driver) Connect() error {
 
 	if err := db.Ping(); err != nil {
 		_ = db.Close()
-		return fmt.Errorf("SQLite 连通性测试失败: %w", err)
+		return fmt.Errorf("sqlite ping failed: %w", err)
 	}
 
 	pragmas := []string{
@@ -74,7 +74,7 @@ func (d *Driver) Connect() error {
 	for _, stmt := range pragmas {
 		if _, err := db.Exec(stmt); err != nil {
 			_ = db.Close()
-			return fmt.Errorf("执行 SQLite PRAGMA (%s) 失败: %w", stmt, err)
+			return fmt.Errorf("failed to execute sqlite pragma (%s): %w", stmt, err)
 		}
 	}
 
@@ -203,7 +203,7 @@ func (d *Driver) InitSchema() error {
 
 	for _, stmt := range stmts {
 		if _, err := d.DB.Exec(stmt); err != nil {
-			return fmt.Errorf("执行 SQLite 建表语句失败: %w", err)
+			return fmt.Errorf("failed to execute sqlite schema statement: %w", err)
 		}
 	}
 	return nil
