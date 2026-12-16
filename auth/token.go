@@ -65,7 +65,7 @@ func NewTokenManager(secret string, ttl time.Duration) *TokenManager {
 func (tm *TokenManager) GenerateToken(userID int64, username string, role Role) (string, time.Time, error) {
 	jtiBytes := make([]byte, 16)
 	if _, err := rand.Read(jtiBytes); err != nil {
-		return "", time.Time{}, fmt.Errorf("生成令牌唯一标识失败: %w", err)
+		return "", time.Time{}, fmt.Errorf("failed to generate token id: %w", err)
 	}
 
 	now := time.Now().UTC()
@@ -83,7 +83,7 @@ func (tm *TokenManager) GenerateToken(userID int64, username string, role Role) 
 	headerJSON := `{"alg":"HS256","typ":"JWT"}`
 	payloadJSON, err := json.Marshal(claims)
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("序列化令牌载荷失败: %w", err)
+		return "", time.Time{}, fmt.Errorf("failed to marshal token claims: %w", err)
 	}
 
 	enc := base64.RawURLEncoding
@@ -185,7 +185,7 @@ func (tm *TokenManager) RevokeAllForUser(userID int64) {
 func HashPassword(password string) (string, error) {
 	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return "", fmt.Errorf("生成密码哈希失败: %w", err)
+		return "", fmt.Errorf("failed to hash password: %w", err)
 	}
 	return string(hashed), nil
 }
@@ -203,7 +203,7 @@ func VerifyPassword(hash, password string) bool {
 func GenerateRandomPlaceholderHash() (string, error) {
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("生成随机占位密码失败: %w", err)
+		return "", fmt.Errorf("failed to generate random placeholder password: %w", err)
 	}
 	return HashPassword(hex.EncodeToString(buf))
 }

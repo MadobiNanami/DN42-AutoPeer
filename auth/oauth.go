@@ -49,7 +49,7 @@ func NewKioubitClient(cfg config.KioubitOAuthConfig, httpClient *http.Client) *K
 // ctx: 请求上下文; code: OAuth2 授权回调码.
 func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAuthUserInfo, error) {
 	if c.cfg.ClientID == "" || c.cfg.ClientSecret == "" {
-		return nil, errors.New("Kioubit OAuth2 尚未配置 clientId 或 clientSecret")
+		return nil, errors.New("kioubit oauth2 clientId or clientSecret is not configured")
 	}
 
 	form := url.Values{}
@@ -63,23 +63,23 @@ func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAu
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, fmt.Errorf("构造 OAuth 令牌请求失败: %w", err)
+		return nil, fmt.Errorf("failed to build oauth token request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("请求 OAuth 令牌接口失败: %w", err)
+		return nil, fmt.Errorf("oauth token request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("读取 OAuth 令牌响应失败: %w", err)
+		return nil, fmt.Errorf("failed to read oauth token response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("OAuth 令牌接口返回异常状态码 %d", resp.StatusCode)
+		return nil, fmt.Errorf("oauth token endpoint returned status %d", resp.StatusCode)
 	}
 
 	var tokenResp struct {
@@ -88,13 +88,13 @@ func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAu
 		ErrorDesc   string `json:"error_description"`
 	}
 	if err := json.Unmarshal(body, &tokenResp); err != nil {
-		return nil, fmt.Errorf("解析 OAuth 令牌响应失败: %w", err)
+		return nil, fmt.Errorf("failed to parse oauth token response: %w", err)
 	}
 	if tokenResp.Error != "" {
-		return nil, fmt.Errorf("OAuth 授权失败: %s", tokenResp.Error)
+		return nil, fmt.Errorf("oauth authorization failed: %s", tokenResp.Error)
 	}
 	if tokenResp.AccessToken == "" {
-		return nil, errors.New("OAuth 响应缺少 access_token")
+		return nil, errors.New("oauth token response missing access_token")
 	}
 
 	return c.FetchUserInfo(ctx, tokenResp.AccessToken)
@@ -105,28 +105,28 @@ func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAu
 func (c *KioubitClient) FetchUserInfo(ctx context.Context, accessToken string) (*OAuthUserInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.UserInfoURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("构造 OAuth 用户信息请求失败: %w", err)
+		return nil, fmt.Errorf("failed to build oauth userinfo request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("请求 OAuth 用户信息接口失败: %w", err)
+		return nil, fmt.Errorf("oauth userinfo request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("读取 OAuth 用户信息响应失败: %w", err)
+		return nil, fmt.Errorf("failed to read oauth userinfo response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("OAuth 用户信息接口返回异常状态码 %d", resp.StatusCode)
+		return nil, fmt.Errorf("oauth userinfo endpoint returned status %d", resp.StatusCode)
 	}
 
 	var raw map[string]any
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, fmt.Errorf("解析 OAuth 用户信息失败: %w", err)
+		return nil, fmt.Errorf("failed to parse oauth userinfo response: %w", err)
 	}
 
 	info := &OAuthUserInfo{}
@@ -155,7 +155,7 @@ func (c *KioubitClient) FetchUserInfo(ctx context.Context, accessToken string) (
 		info.Sub = info.Mntner
 	}
 	if info.Sub == "" {
-		return nil, errors.New("OAuth 用户信息缺少唯一标识 sub")
+		return nil, errors.New("oauth userinfo response missing sub identifier")
 	}
 	if info.Username == "" {
 		info.Username = info.Mntner
