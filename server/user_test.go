@@ -267,3 +267,95 @@ func TestUserGetInfoAndEdit(t *testing.T) {
 		t.Fatalf("使用新密码重新登录失败: code=%d resp=%+v", code, newLogin)
 	}
 }
+
+// TestBindASNAndDestroyFlow 验证管理员免校验绑定 ASN、普通用户越权拦截以及注销账号后的令牌失效与数据清理.
+// t: Go 测试上下文对象.
+func TestBindASNAndDestroyFlow(t *testing.T) {
+	srv := newTestServer(t, nil)
+
+	// 注册管理员和普通用户.
+	_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
+		"username": "rootadmin",
+		"password": "AdminPassword123!",
+		"email":    "root@dn42.example",
+	})
+	_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
+		"username": "peeruser",
+		"password": "PeerPassword123!",
+		"email":    "peer@dn42.example",
+	})
+
+	_, adminLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "rootadmin",
+		"password": "AdminPassword123!",
+	})
+	adminToken := adminLogin.Data.(map[string]any)["token"].(string)
+
+	_, userLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "peeruser",
+		"password": "PeerPassword123!",
+	})
+	userToken := userLogin.Data.(map[string]any)["token"].(string)
+
+	// 1. 非法 DN42 ASN 应被拒绝.
+	code, _ := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", adminToken, map[string]any{
+		"asn": 65000,
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("非 DN42 范围 ASN 预期 400, 实际 %d", code)
+	}
+
+	// 2. 普通用户未经 OAuth 校验直接绑定新 ASN 应返回 403.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", userToken, map[string]any{
+		"asn": 4242423333,
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("普通用户无 OAuth 校验绑定新 ASN 预期 403, 实际 %d", code)
+	}
+
+	// 3. 管理员跳过校验绑定 ASN 应成功.
+	code, bindResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", adminToken, map[string]any{
+		"asn":    4242423333,
+		"mntner": "ROOT-MNT",
+	})
+	if code != http.StatusOK || !bindResp.Success {
+		t.Fatalf("管理员绑定 ASN 失败: code=%d resp=%+v", code, bindResp)
+	}
+	if len(bindResp.Data.(map[string]any)["asns"].([]any)) != 1 {
+		t.Fatalf("绑定后 ASN 列表长度应为 1: %+v", bindResp.Data)
+	}
+
+	// 4. 错误密码注销账号应返回 401.
+	code, _ = doJSONRequest(t, srv, http.MethodDelete, "/api/v1/user/destroy", userToken, map[string]any{
+		"password": "WrongPassword!",
+	})
+	if code != http.StatusUnauthorized {
+		t.Fatalf("错误密码注销预期 401, 实际 %d", code)
+	}
+
+	// 5. 正确密码注销账号成功, 注销后旧 Token 访问 getInfo 应返回 401 且无法重新登录.
+	code, destroyResp := doJSONRequest(t, srv, http.MethodDelete, "/api/v1/user/destroy", userToken, map[string]any{
+		"password": "PeerPassword123!",
+	})
+	if code != http.StatusOK || !destroyResp.Success {
+		t.Fatalf("注销账号失败: code=%d resp=%+v", code, destroyResp)
+	}
+
+	code, _ = doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", userToken, nil)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("注销后访问 getInfo 预期 401, 实际 %d", code)
+	}
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "peeruser",
+		"password": "PeerPassword123!",
+	})
+	if code != http.StatusUnauthorized {
+		t.Fatalf("注销后再次登录预期 401, 实际 %d", code)
+	}
+
+	// 6. 方法不匹配应返回统一 JSON 405 响应.
+	code, methodResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/register", "", nil)
+	if code != http.StatusMethodNotAllowed || methodResp.Success {
+		t.Fatalf("错误 HTTP 方法预期 405 JSON 失败响应, 实际 code=%d resp=%+v", code, methodResp)
+	}
+}
