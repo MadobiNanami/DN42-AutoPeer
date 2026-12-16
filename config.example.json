@@ -1,0 +1,40 @@
+{
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8080
+  },
+  "userdataDir": "./userdata",
+  "debug": false,
+  "database": {
+    "type": "sqlite",
+    "sqliteFile": "autopeer.db",
+    "mysql": {
+      "host": "127.0.0.1",
+      "port": 3306,
+      "user": "autopeer",
+      "password": "change_me",
+      "dbName": "dn42_autopeer",
+      "params": "charset=utf8mb4&parseTime=true&loc=UTC"
+    }
+  },
+  "auth": {
+    "jwtSecret": "replace-this-with-a-long-random-secret-key",
+    "tokenExpireHours": 24
+  },
+  "oauth": {
+    "kioubit": {
+      "clientId": "",
+      "clientSecret": "",
+      "redirectUri": "https://your-domain.example/oauth/callback",
+      "tokenUrl": "https://auth.kioubit.dn42/oauth/token",
+      "userInfoUrl": "https://auth.kioubit.dn42/oauth/userinfo"
+    }
+  },
+  "dn42": {
+    "zombieDays": 30,
+    "defaultRpkiServers": [
+      "rpki1.dn42.us:8082",
+      "rpki2.dn42.us:8082"
+    ]
+  }
+}
