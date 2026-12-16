@@ -298,3 +298,90 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 		"asns":     buildUserASNViews(asns),
 	})
 }
+
+// handleUserGetInfo 处理 GET /api/v1/user/getInfo 请求, 返回当前用户基础信息与已绑定 ASN 列表.
+// w: HTTP 响应写入器; r: HTTP 请求对象.
+func (s *Server) handleUserGetInfo(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	asns, err := s.db.ListUserASNs(user.ID)
+	if err != nil {
+		postLog.Error(fmt.Sprintf("获取用户 ASN 列表失败 (userId=%d): %v", user.ID, err))
+		writeError(w, http.StatusInternalServerError, "获取用户信息失败")
+		return
+	}
+
+	writeSuccess(w, "", map[string]any{
+		"userId":   user.ID,
+		"username": user.Username,
+		"email":    user.Email,
+		"role":     user.Role,
+		"asns":     buildUserASNViews(asns),
+	})
+}
+
+// handleUserEdit 处理 PUT /api/v1/user/edit 请求, 修改当前用户邮箱或密码; 修改密码后自动吊销旧令牌.
+// w: HTTP 响应写入器; r: HTTP 请求对象.
+func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	var req struct {
+		Email       string `json:"email"`
+		OldPassword string `json:"oldPassword"`
+		NewPassword string `json:"newPassword"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	req.Email = strings.TrimSpace(req.Email)
+	if req.Email == "" && req.NewPassword == "" {
+		writeError(w, http.StatusBadRequest, "请至少提供需要修改的 email 或 newPassword")
+		return
+	}
+
+	if req.Email != "" {
+		if err := security.ValidateEmail(req.Email); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+
+	var newHash string
+	if req.NewPassword != "" {
+		if req.OldPassword == "" {
+			writeError(w, http.StatusBadRequest, "修改密码时必须提供原密码 oldPassword")
+			return
+		}
+		if !auth.VerifyPassword(user.PasswordHash, req.OldPassword) {
+			s.recordAudit(user.ID, "user.edit", "user", user.ID, false, "old password mismatch")
+			writeError(w, http.StatusUnauthorized, "原密码校验失败")
+			return
+		}
+		if err := security.ValidatePassword(req.NewPassword); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		hashed, err := auth.HashPassword(req.NewPassword)
+		if err != nil {
+			postLog.Error(fmt.Sprintf("加密新密码失败 (userId=%d): %v", user.ID, err))
+			writeError(w, http.StatusInternalServerError, "密码加密失败")
+			return
+		}
+		newHash = hashed
+	}
+
+	if err := s.db.UpdateUser(user.ID, req.Email, newHash); err != nil {
+		postLog.Error(fmt.Sprintf("更新用户资料失败 (userId=%d): %v", user.ID, err))
+		writeError(w, http.StatusInternalServerError, "更新用户信息失败")
+		return
+	}
+
+	if newHash != "" {
+		s.tokens.RevokeAllForUser(user.ID)
+	}
+
+	s.recordAudit(user.ID, "user.edit", "user", user.ID, true, fmt.Sprintf("emailUpdated=%t passwordUpdated=%t", req.Email != "", newHash != ""))
+	postLog.Info(fmt.Sprintf("用户资料已更新: id=%d username=%s", user.ID, user.Username))
+
+	writeSuccess(w, "修改成功", nil)
+}

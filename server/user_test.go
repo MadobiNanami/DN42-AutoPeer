@@ -197,3 +197,73 @@ func TestOAuthLoginAndASNSync(t *testing.T) {
 		t.Fatalf("预期同步 2 个 ASN, 实际: %+v", asns)
 	}
 }
+
+// TestUserGetInfoAndEdit 验证用户信息查询、邮箱修改与修改密码后旧令牌自动失效行为.
+// t: Go 测试上下文对象.
+func TestUserGetInfoAndEdit(t *testing.T) {
+	srv := newTestServer(t, nil)
+
+	_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
+		"username": "edituser",
+		"password": "OldPassword123!",
+		"email":    "old@dn42.example",
+	})
+	_, loginResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "edituser",
+		"password": "OldPassword123!",
+	})
+	token := loginResp.Data.(map[string]any)["token"].(string)
+
+	// 1. 查询用户信息.
+	code, infoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", token, nil)
+	if code != http.StatusOK || !infoResp.Success {
+		t.Fatalf("获取用户信息失败: code=%d resp=%+v", code, infoResp)
+	}
+	infoMap := infoResp.Data.(map[string]any)
+	if infoMap["username"] != "edituser" || infoMap["email"] != "old@dn42.example" {
+		t.Fatalf("用户信息不符预期: %+v", infoMap)
+	}
+
+	// 2. 仅更新邮箱.
+	code, resp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", token, map[string]any{
+		"email": "new@dn42.example",
+	})
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("更新邮箱失败: code=%d resp=%+v", code, resp)
+	}
+	_, infoResp = doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", token, nil)
+	if infoResp.Data.(map[string]any)["email"] != "new@dn42.example" {
+		t.Fatalf("邮箱更新未生效: %+v", infoResp.Data)
+	}
+
+	// 3. 原密码错误修改密码应失败.
+	code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", token, map[string]any{
+		"oldPassword": "WrongOldPassword!",
+		"newPassword": "NewPassword456!",
+	})
+	if code != http.StatusUnauthorized {
+		t.Fatalf("错误原密码修改预期 401, 实际 %d", code)
+	}
+
+	// 4. 正确原密码修改密码后, 旧 Token 失效且可用新密码重新登录.
+	code, resp = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", token, map[string]any{
+		"oldPassword": "OldPassword123!",
+		"newPassword": "NewPassword456!",
+	})
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("修改密码失败: code=%d resp=%+v", code, resp)
+	}
+
+	code, _ = doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", token, nil)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("修改密码后旧令牌应失效, 实际状态码 %d", code)
+	}
+
+	code, newLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "edituser",
+		"password": "NewPassword456!",
+	})
+	if code != http.StatusOK || !newLogin.Success {
+		t.Fatalf("使用新密码重新登录失败: code=%d resp=%+v", code, newLogin)
+	}
+}

@@ -78,6 +78,8 @@ func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodPost, "/user/login", "user/login", s.handleUserLogin)
 	s.registerRoute(http.MethodPost, "/user/oauthLogin", "user/oauthLogin", s.handleUserOAuthLogin)
 	s.registerRoute(http.MethodPost, "/user/logout", "user/logout", s.handleUserLogout)
+	s.registerRoute(http.MethodGet, "/user/getInfo", "user/getInfo", s.handleUserGetInfo)
+	s.registerRoute(http.MethodPut, "/user/edit", "user/edit", s.handleUserEdit)
 }
 
 // registerRoute 向 ServeMux 注册单条带方法校验、安全响应头、异常恢复及权限清单鉴权的路由.
