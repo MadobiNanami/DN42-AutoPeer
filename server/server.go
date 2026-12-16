@@ -97,13 +97,13 @@ func (s *Server) registerRoute(method, endpoint, permission string, handler http
 
 		defer func() {
 			if rec := recover(); rec != nil {
-				postLog.Error(fmt.Sprintf("HTTP 处理发生 panic (%s %s): %v", r.Method, r.URL.Path, rec))
-				writeError(w, http.StatusInternalServerError, "服务器内部错误")
+				postLog.Error(fmt.Sprintf("HTTP handler panic (%s %s): %v", r.Method, r.URL.Path, rec))
+				writeError(w, http.StatusInternalServerError, "internal server error")
 			}
 		}()
 
 		if r.Method != method {
-			writeError(w, http.StatusMethodNotAllowed, "不支持的请求方法")
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
 
@@ -116,29 +116,29 @@ func (s *Server) registerRoute(method, endpoint, permission string, handler http
 		if auth.RequiresAuth(permission) {
 			authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
 			if !strings.HasPrefix(authHeader, "Bearer ") {
-				writeError(w, http.StatusUnauthorized, "缺少有效的 Authorization Bearer Token")
+				writeError(w, http.StatusUnauthorized, "missing valid Authorization Bearer token")
 				return
 			}
 			tokenStr := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 			claims, err := s.tokens.ParseAndValidate(tokenStr)
 			if err != nil {
-				writeError(w, http.StatusUnauthorized, "登录凭证无效或已过期")
+				writeError(w, http.StatusUnauthorized, "invalid or expired token")
 				return
 			}
 
 			user, err := s.db.GetUserByID(claims.UserID)
 			if err != nil {
 				if errors.Is(err, database.ErrNotFound) {
-					writeError(w, http.StatusUnauthorized, "用户不存在或已注销")
+					writeError(w, http.StatusUnauthorized, "user does not exist or has been deleted")
 					return
 				}
-				postLog.Error(fmt.Sprintf("鉴权查询用户失败 (userId=%d): %v", claims.UserID, err))
-				writeError(w, http.StatusInternalServerError, "鉴权服务异常")
+				postLog.Error(fmt.Sprintf("failed to load authenticated user (userId=%d): %v", claims.UserID, err))
+				writeError(w, http.StatusInternalServerError, "authentication service error")
 				return
 			}
 
 			if !auth.HasPermission(auth.Role(user.Role), permission) {
-				writeError(w, http.StatusForbidden, "当前账号无权执行该操作")
+				writeError(w, http.StatusForbidden, "permission denied")
 				return
 			}
 
@@ -180,14 +180,14 @@ func writeError(w http.ResponseWriter, statusCode int, message string) {
 // r: HTTP 请求对象; dst: 反序列化目标结构体指针.
 func decodeJSONBody(r *http.Request, dst any) error {
 	if r.Body == nil {
-		return errors.New("请求体不能为空")
+		return errors.New("request body must not be empty")
 	}
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(dst); err != nil {
-		return fmt.Errorf("请求 JSON 格式错误: %w", err)
+		return fmt.Errorf("invalid JSON request body: %w", err)
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return errors.New("请求体包含多余的 JSON 内容")
+		return errors.New("request body contains trailing JSON data")
 	}
 	return nil
 }
@@ -218,6 +218,6 @@ func (s *Server) recordAudit(userID int64, action, targetType string, targetID i
 		Detail:     detail,
 		CreatedAt:  time.Now().UTC(),
 	}); err != nil {
-		postLog.Warning(fmt.Sprintf("写入审计日志失败 (action=%s): %v", action, err))
+		postLog.Warning(fmt.Sprintf("failed to write audit log (action=%s): %v", action, err))
 	}
 }

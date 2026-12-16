@@ -68,8 +68,8 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 
 	hash, err := auth.HashPassword(req.Password)
 	if err != nil {
-		postLog.Error(fmt.Sprintf("注册密码加密失败: %v", err))
-		writeError(w, http.StatusInternalServerError, "密码加密失败")
+		postLog.Error(fmt.Sprintf("failed to hash password during registration: %v", err))
+		writeError(w, http.StatusInternalServerError, "failed to hash password")
 		return
 	}
 
@@ -80,18 +80,18 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if errors.Is(err, database.ErrAlreadyExists) {
-			writeError(w, http.StatusConflict, "用户名已存在")
+			writeError(w, http.StatusConflict, "username already exists")
 			return
 		}
-		postLog.Error(fmt.Sprintf("创建本地用户失败 (username=%s): %v", req.Username, err))
-		writeError(w, http.StatusInternalServerError, "注册失败")
+		postLog.Error(fmt.Sprintf("failed to create local user (username=%s): %v", req.Username, err))
+		writeError(w, http.StatusInternalServerError, "registration failed")
 		return
 	}
 
 	s.recordAudit(created.ID, "user.register", "user", created.ID, true, fmt.Sprintf("role=%s creator=%s", created.Role, created.Creator))
-	postLog.Info(fmt.Sprintf("用户注册成功: id=%d username=%s role=%s", created.ID, created.Username, created.Role))
+	postLog.Info(fmt.Sprintf("user registered: id=%d username=%s role=%s", created.ID, created.Username, created.Role))
 
-	writeSuccess(w, "注册成功", map[string]any{
+	writeSuccess(w, "registration successful", map[string]any{
 		"userId": created.ID,
 		"role":   created.Role,
 	})
@@ -111,7 +111,7 @@ func (s *Server) handleUserLogin(w http.ResponseWriter, r *http.Request) {
 
 	req.Username = strings.TrimSpace(req.Username)
 	if req.Username == "" || req.Password == "" {
-		writeError(w, http.StatusBadRequest, "用户名和密码不能为空")
+		writeError(w, http.StatusBadRequest, "username and password are required")
 		return
 	}
 	if err := security.CheckSafeInput("username", req.Username); err != nil {
@@ -122,31 +122,31 @@ func (s *Server) handleUserLogin(w http.ResponseWriter, r *http.Request) {
 	user, err := s.db.GetUserByUsername(req.Username)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
-			writeError(w, http.StatusUnauthorized, "用户名或密码错误")
+			writeError(w, http.StatusUnauthorized, "invalid username or password")
 			return
 		}
-		postLog.Error(fmt.Sprintf("登录查询用户失败 (username=%s): %v", req.Username, err))
-		writeError(w, http.StatusInternalServerError, "登录服务异常")
+		postLog.Error(fmt.Sprintf("failed to query user during login (username=%s): %v", req.Username, err))
+		writeError(w, http.StatusInternalServerError, "login service error")
 		return
 	}
 
 	if !auth.VerifyPassword(user.PasswordHash, req.Password) {
 		s.recordAudit(user.ID, "user.login", "user", user.ID, false, "invalid password")
-		writeError(w, http.StatusUnauthorized, "用户名或密码错误")
+		writeError(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
 
 	token, expireAt, err := s.tokens.GenerateToken(user.ID, user.Username, auth.Role(user.Role))
 	if err != nil {
-		postLog.Error(fmt.Sprintf("签发登录令牌失败 (userId=%d): %v", user.ID, err))
-		writeError(w, http.StatusInternalServerError, "签发令牌失败")
+		postLog.Error(fmt.Sprintf("failed to generate login token (userId=%d): %v", user.ID, err))
+		writeError(w, http.StatusInternalServerError, "failed to generate token")
 		return
 	}
 
 	s.recordAudit(user.ID, "user.login", "user", user.ID, true, "local login")
-	postLog.Info(fmt.Sprintf("用户登录成功: id=%d username=%s", user.ID, user.Username))
+	postLog.Info(fmt.Sprintf("user logged in: id=%d username=%s", user.ID, user.Username))
 
-	writeSuccess(w, "登录成功", map[string]any{
+	writeSuccess(w, "login successful", map[string]any{
 		"token":    token,
 		"expireAt": expireAt.UTC().Format(time.RFC3339),
 		"role":     user.Role,
@@ -161,9 +161,9 @@ func (s *Server) handleUserLogout(w http.ResponseWriter, r *http.Request) {
 	s.tokens.RevokeToken(claims.JTI, claims.ExpireAt)
 
 	s.recordAudit(user.ID, "user.logout", "user", user.ID, true, "token revoked")
-	postLog.Info(fmt.Sprintf("用户已注销当前令牌: id=%d username=%s", user.ID, user.Username))
+	postLog.Info(fmt.Sprintf("user logged out: id=%d username=%s", user.ID, user.Username))
 
-	writeSuccess(w, "已退出登录", nil)
+	writeSuccess(w, "logout successful", nil)
 }
 
 // handleUserOAuthLogin 处理 POST /api/v1/user/oauthLogin Kioubit DN42 OAuth2 回调登录并自动同步 ASN 列表.
@@ -191,23 +191,23 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 	oauthInfo, err := s.oauth.ExchangeAndFetch(r.Context(), req.Code)
 	if err != nil {
-		postLog.Warning(fmt.Sprintf("Kioubit OAuth2 登录校验失败: %v", err))
-		writeError(w, http.StatusUnauthorized, fmt.Sprintf("OAuth2 校验失败: %v", err))
+		postLog.Warning(fmt.Sprintf("kioubit oauth2 login verification failed: %v", err))
+		writeError(w, http.StatusUnauthorized, fmt.Sprintf("oauth2 verification failed: %v", err))
 		return
 	}
 
 	user, err := s.db.GetUserByOAuth("kioubit", oauthInfo.Sub)
 	if err != nil {
 		if !errors.Is(err, database.ErrNotFound) {
-			postLog.Error(fmt.Sprintf("查询 OAuth 用户失败 (sub=%s): %v", oauthInfo.Sub, err))
-			writeError(w, http.StatusInternalServerError, "查询用户失败")
+			postLog.Error(fmt.Sprintf("failed to query oauth user (sub=%s): %v", oauthInfo.Sub, err))
+			writeError(w, http.StatusInternalServerError, "failed to query user")
 			return
 		}
 
 		placeholderHash, hashErr := auth.GenerateRandomPlaceholderHash()
 		if hashErr != nil {
-			postLog.Error(fmt.Sprintf("生成 OAuth 占位密码失败: %v", hashErr))
-			writeError(w, http.StatusInternalServerError, "初始化用户失败")
+			postLog.Error(fmt.Sprintf("failed to generate oauth placeholder password: %v", hashErr))
+			writeError(w, http.StatusInternalServerError, "failed to initialize user")
 			return
 		}
 
@@ -254,8 +254,8 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if createErr != nil {
-			postLog.Error(fmt.Sprintf("创建 OAuth 用户失败 (sub=%s): %v", oauthInfo.Sub, createErr))
-			writeError(w, http.StatusInternalServerError, "创建 OAuth 用户失败")
+			postLog.Error(fmt.Sprintf("failed to create oauth user (sub=%s): %v", oauthInfo.Sub, createErr))
+			writeError(w, http.StatusInternalServerError, "failed to create oauth user")
 			return
 		}
 	}
@@ -271,28 +271,28 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 			Mntner:     mntner,
 			VerifiedBy: "kioubit_oauth",
 		}); syncErr != nil {
-			postLog.Warning(fmt.Sprintf("同步 OAuth ASN 跳过 (userId=%d asn=%d): %v", user.ID, asn, syncErr))
+			postLog.Warning(fmt.Sprintf("skipped syncing oauth ASN (userId=%d asn=%d): %v", user.ID, asn, syncErr))
 		}
 	}
 
 	asns, err := s.db.ListUserASNs(user.ID)
 	if err != nil {
-		postLog.Error(fmt.Sprintf("查询 OAuth 用户 ASN 列表失败 (userId=%d): %v", user.ID, err))
-		writeError(w, http.StatusInternalServerError, "读取 ASN 列表失败")
+		postLog.Error(fmt.Sprintf("failed to list oauth user ASNs (userId=%d): %v", user.ID, err))
+		writeError(w, http.StatusInternalServerError, "failed to load ASN list")
 		return
 	}
 
 	token, expireAt, err := s.tokens.GenerateToken(user.ID, user.Username, auth.Role(user.Role))
 	if err != nil {
-		postLog.Error(fmt.Sprintf("签发 OAuth 登录令牌失败 (userId=%d): %v", user.ID, err))
-		writeError(w, http.StatusInternalServerError, "签发令牌失败")
+		postLog.Error(fmt.Sprintf("failed to generate oauth login token (userId=%d): %v", user.ID, err))
+		writeError(w, http.StatusInternalServerError, "failed to generate token")
 		return
 	}
 
 	s.recordAudit(user.ID, "user.oauth_login", "user", user.ID, true, fmt.Sprintf("provider=kioubit synced_asns=%d", len(oauthInfo.ASNs)))
-	postLog.Info(fmt.Sprintf("OAuth 用户登录并同步 ASN 完成: id=%d username=%s asns=%d", user.ID, user.Username, len(asns)))
+	postLog.Info(fmt.Sprintf("oauth user logged in and synced ASNs: id=%d username=%s asns=%d", user.ID, user.Username, len(asns)))
 
-	writeSuccess(w, "OAuth 登录成功", map[string]any{
+	writeSuccess(w, "oauth login successful", map[string]any{
 		"token":    token,
 		"expireAt": expireAt.UTC().Format(time.RFC3339),
 		"asns":     buildUserASNViews(asns),
@@ -305,8 +305,8 @@ func (s *Server) handleUserGetInfo(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	asns, err := s.db.ListUserASNs(user.ID)
 	if err != nil {
-		postLog.Error(fmt.Sprintf("获取用户 ASN 列表失败 (userId=%d): %v", user.ID, err))
-		writeError(w, http.StatusInternalServerError, "获取用户信息失败")
+		postLog.Error(fmt.Sprintf("failed to list user ASNs (userId=%d): %v", user.ID, err))
+		writeError(w, http.StatusInternalServerError, "failed to get user info")
 		return
 	}
 
@@ -335,7 +335,7 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 
 	req.Email = strings.TrimSpace(req.Email)
 	if req.Email == "" && req.NewPassword == "" {
-		writeError(w, http.StatusBadRequest, "请至少提供需要修改的 email 或 newPassword")
+		writeError(w, http.StatusBadRequest, "at least one of email or newPassword must be provided")
 		return
 	}
 
@@ -349,12 +349,12 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 	var newHash string
 	if req.NewPassword != "" {
 		if req.OldPassword == "" {
-			writeError(w, http.StatusBadRequest, "修改密码时必须提供原密码 oldPassword")
+			writeError(w, http.StatusBadRequest, "oldPassword is required when changing password")
 			return
 		}
 		if !auth.VerifyPassword(user.PasswordHash, req.OldPassword) {
 			s.recordAudit(user.ID, "user.edit", "user", user.ID, false, "old password mismatch")
-			writeError(w, http.StatusUnauthorized, "原密码校验失败")
+			writeError(w, http.StatusUnauthorized, "old password is incorrect")
 			return
 		}
 		if err := security.ValidatePassword(req.NewPassword); err != nil {
@@ -363,16 +363,16 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 		}
 		hashed, err := auth.HashPassword(req.NewPassword)
 		if err != nil {
-			postLog.Error(fmt.Sprintf("加密新密码失败 (userId=%d): %v", user.ID, err))
-			writeError(w, http.StatusInternalServerError, "密码加密失败")
+			postLog.Error(fmt.Sprintf("failed to hash new password (userId=%d): %v", user.ID, err))
+			writeError(w, http.StatusInternalServerError, "failed to hash password")
 			return
 		}
 		newHash = hashed
 	}
 
 	if err := s.db.UpdateUser(user.ID, req.Email, newHash); err != nil {
-		postLog.Error(fmt.Sprintf("更新用户资料失败 (userId=%d): %v", user.ID, err))
-		writeError(w, http.StatusInternalServerError, "更新用户信息失败")
+		postLog.Error(fmt.Sprintf("failed to update user profile (userId=%d): %v", user.ID, err))
+		writeError(w, http.StatusInternalServerError, "failed to update user profile")
 		return
 	}
 
@@ -381,9 +381,9 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.recordAudit(user.ID, "user.edit", "user", user.ID, true, fmt.Sprintf("emailUpdated=%t passwordUpdated=%t", req.Email != "", newHash != ""))
-	postLog.Info(fmt.Sprintf("用户资料已更新: id=%d username=%s", user.ID, user.Username))
+	postLog.Info(fmt.Sprintf("user profile updated: id=%d username=%s", user.ID, user.Username))
 
-	writeSuccess(w, "修改成功", nil)
+	writeSuccess(w, "profile updated", nil)
 }
 
 // handleUserBindASN 处理 POST /api/v1/user/bindAsn 请求, 支持管理员免校验绑定以及普通用户通过 OAuth 校验或刷新名下 ASN.
@@ -420,10 +420,10 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 		if req.UserID > 0 && req.UserID != user.ID {
 			if _, err := s.db.GetUserByID(req.UserID); err != nil {
 				if errors.Is(err, database.ErrNotFound) {
-					writeError(w, http.StatusNotFound, "指定的目标用户不存在")
+					writeError(w, http.StatusNotFound, "target user not found")
 					return
 				}
-				writeError(w, http.StatusInternalServerError, "查询目标用户失败")
+				writeError(w, http.StatusInternalServerError, "failed to query target user")
 				return
 			}
 			targetUserID = req.UserID
@@ -438,7 +438,7 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 			}
 			oauthInfo, err := s.oauth.FetchUserInfo(r.Context(), req.OAuthAccessToken)
 			if err != nil {
-				writeError(w, http.StatusUnauthorized, fmt.Sprintf("Kioubit OAuth ASN 校验失败: %v", err))
+				writeError(w, http.StatusUnauthorized, fmt.Sprintf("kioubit oauth ASN verification failed: %v", err))
 				return
 			}
 			matched := false
@@ -449,7 +449,7 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if !matched {
-				writeError(w, http.StatusForbidden, "该 ASN 不在当前 Kioubit OAuth Maintainer 名下")
+				writeError(w, http.StatusForbidden, "ASN is not owned by the authenticated Kioubit OAuth maintainer")
 				return
 			}
 			if mntner == "" && security.ValidateMntner(oauthInfo.Mntner) == nil {
@@ -459,14 +459,14 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 			existing, err := s.db.GetUserASNByASN(req.ASN)
 			if err != nil {
 				if errors.Is(err, database.ErrNotFound) {
-					writeError(w, http.StatusForbidden, "普通用户绑定新 ASN 需通过 Kioubit OAuth 验证或由管理员操作")
+					writeError(w, http.StatusForbidden, "binding a new ASN requires Kioubit OAuth verification or admin privileges")
 					return
 				}
-				writeError(w, http.StatusInternalServerError, "查询 ASN 绑定状态失败")
+				writeError(w, http.StatusInternalServerError, "failed to query ASN binding status")
 				return
 			}
 			if existing.UserID != user.ID {
-				writeError(w, http.StatusConflict, "该 ASN 已被其他用户绑定")
+				writeError(w, http.StatusConflict, "ASN is already bound to another user")
 				return
 			}
 			if mntner == "" {
@@ -483,25 +483,25 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 		VerifiedBy: verifiedBy,
 	}); err != nil {
 		if errors.Is(err, database.ErrAlreadyExists) {
-			writeError(w, http.StatusConflict, "该 ASN 已被其他用户绑定")
+			writeError(w, http.StatusConflict, "ASN is already bound to another user")
 			return
 		}
-		postLog.Error(fmt.Sprintf("绑定用户 ASN 失败 (userId=%d asn=%d): %v", targetUserID, req.ASN, err))
-		writeError(w, http.StatusInternalServerError, "绑定 ASN 失败")
+		postLog.Error(fmt.Sprintf("failed to bind user ASN (userId=%d asn=%d): %v", targetUserID, req.ASN, err))
+		writeError(w, http.StatusInternalServerError, "failed to bind ASN")
 		return
 	}
 
 	asns, err := s.db.ListUserASNs(targetUserID)
 	if err != nil {
-		postLog.Error(fmt.Sprintf("查询绑定后 ASN 列表失败 (userId=%d): %v", targetUserID, err))
-		writeError(w, http.StatusInternalServerError, "读取 ASN 列表失败")
+		postLog.Error(fmt.Sprintf("failed to list bound ASNs (userId=%d): %v", targetUserID, err))
+		writeError(w, http.StatusInternalServerError, "failed to load ASN list")
 		return
 	}
 
 	s.recordAudit(user.ID, "user.bind_asn", "user", targetUserID, true, fmt.Sprintf("asn=%d verifiedBy=%s", req.ASN, verifiedBy))
-	postLog.Info(fmt.Sprintf("ASN 绑定成功: operator=%d targetUser=%d asn=%d verifiedBy=%s", user.ID, targetUserID, req.ASN, verifiedBy))
+	postLog.Info(fmt.Sprintf("ASN bound: operator=%d targetUser=%d asn=%d verifiedBy=%s", user.ID, targetUserID, req.ASN, verifiedBy))
 
-	writeSuccess(w, "ASN 绑定成功", map[string]any{
+	writeSuccess(w, "ASN bound successfully", map[string]any{
 		"asns": buildUserASNViews(asns),
 	})
 }
@@ -520,26 +520,26 @@ func (s *Server) handleUserDestroy(w http.ResponseWriter, r *http.Request) {
 
 	if req.Password == "" || !auth.VerifyPassword(user.PasswordHash, req.Password) {
 		s.recordAudit(user.ID, "user.destroy", "user", user.ID, false, "invalid password")
-		writeError(w, http.StatusUnauthorized, "密码校验失败")
+		writeError(w, http.StatusUnauthorized, "invalid password")
 		return
 	}
 
 	deletedPeers, err := s.db.DeleteUserAndRelatedData(user.ID)
 	if err != nil {
-		postLog.Error(fmt.Sprintf("注销账号及清理数据失败 (userId=%d): %v", user.ID, err))
-		writeError(w, http.StatusInternalServerError, "注销账号失败")
+		postLog.Error(fmt.Sprintf("failed to destroy user account (userId=%d): %v", user.ID, err))
+		writeError(w, http.StatusInternalServerError, "failed to destroy account")
 		return
 	}
 
 	if s.peerCleanup != nil && len(deletedPeers) > 0 {
 		if hookErr := s.peerCleanup(r.Context(), deletedPeers); hookErr != nil {
-			postLog.Warning(fmt.Sprintf("注销账号后远端 Peer 清理钩子返回异常 (userId=%d): %v", user.ID, hookErr))
+			postLog.Warning(fmt.Sprintf("remote peer cleanup hook failed after user deletion (userId=%d): %v", user.ID, hookErr))
 		}
 	}
 
 	s.tokens.RevokeAllForUser(user.ID)
 	s.recordAudit(user.ID, "user.destroy", "user", user.ID, true, fmt.Sprintf("removed_peers=%d", len(deletedPeers)))
-	postLog.Info(fmt.Sprintf("用户已注销账号: id=%d username=%s removedPeers=%d", user.ID, user.Username, len(deletedPeers)))
+	postLog.Info(fmt.Sprintf("user account destroyed: id=%d username=%s removedPeers=%d", user.ID, user.Username, len(deletedPeers)))
 
-	writeSuccess(w, "账号已注销", nil)
+	writeSuccess(w, "account destroyed", nil)
 }
