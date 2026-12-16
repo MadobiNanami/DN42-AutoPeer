@@ -165,3 +165,136 @@ func (s *Server) handleUserLogout(w http.ResponseWriter, r *http.Request) {
 
 	writeSuccess(w, "已退出登录", nil)
 }
+
+// handleUserOAuthLogin 处理 POST /api/v1/user/oauthLogin Kioubit DN42 OAuth2 回调登录并自动同步 ASN 列表.
+// w: HTTP 响应写入器; r: HTTP 请求对象.
+func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Code  string `json:"code"`
+		State string `json:"state"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	req.Code = strings.TrimSpace(req.Code)
+	req.State = strings.TrimSpace(req.State)
+	if err := security.ValidateOAuthParam("code", req.Code); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := security.ValidateOAuthParam("state", req.State); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	oauthInfo, err := s.oauth.ExchangeAndFetch(r.Context(), req.Code)
+	if err != nil {
+		postLog.Warning(fmt.Sprintf("Kioubit OAuth2 登录校验失败: %v", err))
+		writeError(w, http.StatusUnauthorized, fmt.Sprintf("OAuth2 校验失败: %v", err))
+		return
+	}
+
+	user, err := s.db.GetUserByOAuth("kioubit", oauthInfo.Sub)
+	if err != nil {
+		if !errors.Is(err, database.ErrNotFound) {
+			postLog.Error(fmt.Sprintf("查询 OAuth 用户失败 (sub=%s): %v", oauthInfo.Sub, err))
+			writeError(w, http.StatusInternalServerError, "查询用户失败")
+			return
+		}
+
+		placeholderHash, hashErr := auth.GenerateRandomPlaceholderHash()
+		if hashErr != nil {
+			postLog.Error(fmt.Sprintf("生成 OAuth 占位密码失败: %v", hashErr))
+			writeError(w, http.StatusInternalServerError, "初始化用户失败")
+			return
+		}
+
+		// 清洗外部用户名以符合本地用户名规范, 冲突时追加数字后缀.
+		var cleanBuf strings.Builder
+		for _, ch := range oauthInfo.Username {
+			if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.' {
+				cleanBuf.WriteRune(ch)
+			}
+		}
+		baseName := strings.TrimLeft(cleanBuf.String(), "_-.")
+		if len(baseName) < 3 {
+			baseName = "dn42user"
+		}
+		if len(baseName) > 48 {
+			baseName = baseName[:48]
+		}
+
+		email := strings.TrimSpace(oauthInfo.Email)
+		if email != "" && security.ValidateEmail(email) != nil {
+			email = ""
+		}
+
+		var createErr error
+		candidate := baseName
+		for i := 0; i < 5; i++ {
+			if i > 0 {
+				candidate = fmt.Sprintf("%s_%d", baseName, time.Now().UTC().UnixNano()%100000+int64(i))
+			}
+			user, createErr = s.db.CreateOAuthUser(&database.User{
+				Username:      candidate,
+				PasswordHash:  placeholderHash,
+				Email:         email,
+				Role:          string(auth.RoleUser),
+				OAuthProvider: "kioubit",
+				OAuthSub:      oauthInfo.Sub,
+				Creator:       "oauth",
+			})
+			if createErr == nil {
+				break
+			}
+			if !errors.Is(createErr, database.ErrAlreadyExists) {
+				break
+			}
+		}
+		if createErr != nil {
+			postLog.Error(fmt.Sprintf("创建 OAuth 用户失败 (sub=%s): %v", oauthInfo.Sub, createErr))
+			writeError(w, http.StatusInternalServerError, "创建 OAuth 用户失败")
+			return
+		}
+	}
+
+	mntner := oauthInfo.Mntner
+	if security.ValidateMntner(mntner) != nil {
+		mntner = ""
+	}
+	for _, asn := range oauthInfo.ASNs {
+		if syncErr := s.db.UpsertUserASN(&database.UserASN{
+			UserID:     user.ID,
+			ASN:        asn,
+			Mntner:     mntner,
+			VerifiedBy: "kioubit_oauth",
+		}); syncErr != nil {
+			postLog.Warning(fmt.Sprintf("同步 OAuth ASN 跳过 (userId=%d asn=%d): %v", user.ID, asn, syncErr))
+		}
+	}
+
+	asns, err := s.db.ListUserASNs(user.ID)
+	if err != nil {
+		postLog.Error(fmt.Sprintf("查询 OAuth 用户 ASN 列表失败 (userId=%d): %v", user.ID, err))
+		writeError(w, http.StatusInternalServerError, "读取 ASN 列表失败")
+		return
+	}
+
+	token, expireAt, err := s.tokens.GenerateToken(user.ID, user.Username, auth.Role(user.Role))
+	if err != nil {
+		postLog.Error(fmt.Sprintf("签发 OAuth 登录令牌失败 (userId=%d): %v", user.ID, err))
+		writeError(w, http.StatusInternalServerError, "签发令牌失败")
+		return
+	}
+
+	s.recordAudit(user.ID, "user.oauth_login", "user", user.ID, true, fmt.Sprintf("provider=kioubit synced_asns=%d", len(oauthInfo.ASNs)))
+	postLog.Info(fmt.Sprintf("OAuth 用户登录并同步 ASN 完成: id=%d username=%s asns=%d", user.ID, user.Username, len(asns)))
+
+	writeSuccess(w, "OAuth 登录成功", map[string]any{
+		"token":    token,
+		"expireAt": expireAt.UTC().Format(time.RFC3339),
+		"asns":     buildUserASNViews(asns),
+	})
+}

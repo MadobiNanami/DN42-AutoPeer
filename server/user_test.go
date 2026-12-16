@@ -151,3 +151,49 @@ func TestRegisterLoginLogoutFlow(t *testing.T) {
 		t.Fatalf("已注销令牌再次请求预期 401, 实际 %d", code)
 	}
 }
+
+// TestOAuthLoginAndASNSync 验证 Kioubit OAuth2 回调登录、用户自动创建与多 ASN 同步.
+// t: Go 测试上下文对象.
+func TestOAuthLoginAndASNSync(t *testing.T) {
+	oauthMux := http.NewServeMux()
+	oauthMux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok_kioubit"})
+	})
+	oauthMux.HandleFunc("/oauth/userinfo", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"sub":      "sub-kioubit-42",
+			"username": "kioubit_peer",
+			"email":    "peer@kioubit.dn42",
+			"mntner":   "PEER-MNT",
+			"asns":     []any{4242422001, "AS4242422002"},
+		})
+	})
+	oauthTS := httptest.NewServer(oauthMux)
+	defer oauthTS.Close()
+
+	oauthClient := auth.NewKioubitClient(config.KioubitOAuthConfig{
+		ClientID:     "cid",
+		ClientSecret: "csecret",
+		TokenURL:     oauthTS.URL + "/oauth/token",
+		UserInfoURL:  oauthTS.URL + "/oauth/userinfo",
+	}, oauthTS.Client())
+
+	srv := newTestServer(t, oauthClient)
+
+	code, resp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/oauthLogin", "", map[string]any{
+		"code":  "auth_code_xyz",
+		"state": "csrf_state_123",
+	})
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("OAuth 登录失败: code=%d resp=%+v", code, resp)
+	}
+
+	dataMap := resp.Data.(map[string]any)
+	if dataMap["token"].(string) == "" {
+		t.Fatalf("OAuth 登录未返回 token")
+	}
+	asns := dataMap["asns"].([]any)
+	if len(asns) != 2 {
+		t.Fatalf("预期同步 2 个 ASN, 实际: %+v", asns)
+	}
+}

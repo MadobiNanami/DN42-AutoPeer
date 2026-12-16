@@ -76,6 +76,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodPost, "/user/register", "user/register", s.handleUserRegister)
 	s.registerRoute(http.MethodPost, "/user/login", "user/login", s.handleUserLogin)
+	s.registerRoute(http.MethodPost, "/user/oauthLogin", "user/oauthLogin", s.handleUserOAuthLogin)
 	s.registerRoute(http.MethodPost, "/user/logout", "user/logout", s.handleUserLogout)
 }
 
