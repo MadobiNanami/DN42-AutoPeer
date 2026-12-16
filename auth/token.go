@@ -1,0 +1,209 @@
+// 本文件实现 HS256 JWT 令牌签发、校验、吊销管理以及基于 bcrypt 的密码哈希工具函数.
+package auth
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+var (
+	// ErrInvalidToken 表示令牌格式非法或签名无效.
+	ErrInvalidToken = errors.New("invalid token")
+	// ErrTokenExpired 表示令牌已过期.
+	ErrTokenExpired = errors.New("token expired")
+	// ErrTokenRevoked 表示令牌已被注销或吊销.
+	ErrTokenRevoked = errors.New("token revoked")
+)
+
+// Claims JWT 令牌载荷声明结构.
+type Claims struct {
+	JTI        string `json:"jti"`
+	UserID     int64  `json:"userId"`
+	Username   string `json:"username"`
+	Role       Role   `json:"role"`
+	IssuedAt   int64  `json:"iat"`
+	IssuedAtNs int64  `json:"iatNs"`
+	ExpireAt   int64  `json:"exp"`
+}
+
+// TokenManager 管理 JWT 令牌签发、验证与内存吊销表.
+type TokenManager struct {
+	secret        []byte
+	ttl           time.Duration
+	mu            sync.RWMutex
+	revokedJTIs   map[string]int64
+	revokedBefore map[int64]int64
+}
+
+// NewTokenManager 创建 JWT 令牌管理器实例.
+// secret: HS256 签名密钥; ttl: 令牌有效期时长.
+func NewTokenManager(secret string, ttl time.Duration) *TokenManager {
+	if ttl <= 0 {
+		ttl = 24 * time.Hour
+	}
+	return &TokenManager{
+		secret:        []byte(secret),
+		ttl:           ttl,
+		revokedJTIs:   make(map[string]int64),
+		revokedBefore: make(map[int64]int64),
+	}
+}
+
+// GenerateToken 为指定用户签发新的 HS256 JWT 令牌及过期时间.
+// userID: 用户唯一 ID; username: 用户名; role: 用户当前角色.
+func (tm *TokenManager) GenerateToken(userID int64, username string, role Role) (string, time.Time, error) {
+	jtiBytes := make([]byte, 16)
+	if _, err := rand.Read(jtiBytes); err != nil {
+		return "", time.Time{}, fmt.Errorf("生成令牌唯一标识失败: %w", err)
+	}
+
+	now := time.Now().UTC()
+	exp := now.Add(tm.ttl)
+	claims := Claims{
+		JTI:        hex.EncodeToString(jtiBytes),
+		UserID:     userID,
+		Username:   username,
+		Role:       role,
+		IssuedAt:   now.Unix(),
+		IssuedAtNs: now.UnixNano(),
+		ExpireAt:   exp.Unix(),
+	}
+
+	headerJSON := `{"alg":"HS256","typ":"JWT"}`
+	payloadJSON, err := json.Marshal(claims)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("序列化令牌载荷失败: %w", err)
+	}
+
+	enc := base64.RawURLEncoding
+	unsigned := enc.EncodeToString([]byte(headerJSON)) + "." + enc.EncodeToString(payloadJSON)
+
+	mac := hmac.New(sha256.New, tm.secret)
+	_, _ = mac.Write([]byte(unsigned))
+	sig := enc.EncodeToString(mac.Sum(nil))
+
+	return unsigned + "." + sig, exp, nil
+}
+
+// ParseAndValidate 解析并校验 JWT 令牌签名、有效期与吊销状态.
+// tokenStr: 待校验的 JWT 字符串.
+func (tm *TokenManager) ParseAndValidate(tokenStr string) (*Claims, error) {
+	parts := strings.Split(tokenStr, ".")
+	if len(parts) != 3 {
+		return nil, ErrInvalidToken
+	}
+
+	enc := base64.RawURLEncoding
+	headerBytes, err := enc.DecodeString(parts[0])
+	if err != nil {
+		return nil, ErrInvalidToken
+	}
+	var header struct {
+		Alg string `json:"alg"`
+		Typ string `json:"typ"`
+	}
+	if err := json.Unmarshal(headerBytes, &header); err != nil || header.Alg != "HS256" {
+		return nil, ErrInvalidToken
+	}
+
+	unsigned := parts[0] + "." + parts[1]
+	mac := hmac.New(sha256.New, tm.secret)
+	_, _ = mac.Write([]byte(unsigned))
+	expectedSig := mac.Sum(nil)
+
+	actualSig, err := enc.DecodeString(parts[2])
+	if err != nil || !hmac.Equal(expectedSig, actualSig) {
+		return nil, ErrInvalidToken
+	}
+
+	payloadBytes, err := enc.DecodeString(parts[1])
+	if err != nil {
+		return nil, ErrInvalidToken
+	}
+	var claims Claims
+	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
+		return nil, ErrInvalidToken
+	}
+	if claims.UserID <= 0 || claims.JTI == "" {
+		return nil, ErrInvalidToken
+	}
+
+	nowUnix := time.Now().UTC().Unix()
+	if nowUnix >= claims.ExpireAt {
+		return nil, ErrTokenExpired
+	}
+
+	tm.mu.RLock()
+	_, jtiRevoked := tm.revokedJTIs[claims.JTI]
+	cutoff, hasCutoff := tm.revokedBefore[claims.UserID]
+	tm.mu.RUnlock()
+
+	if jtiRevoked || (hasCutoff && claims.IssuedAtNs <= cutoff) {
+		return nil, ErrTokenRevoked
+	}
+
+	return &claims, nil
+}
+
+// RevokeToken 将单个令牌标识加入吊销列表并顺带清理已过期条目.
+// jti: 令牌唯一标识; expireAtUnix: 该令牌的过期 Unix 时间戳.
+func (tm *TokenManager) RevokeToken(jti string, expireAtUnix int64) {
+	nowUnix := time.Now().UTC().Unix()
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	for k, exp := range tm.revokedJTIs {
+		if exp <= nowUnix {
+			delete(tm.revokedJTIs, k)
+		}
+	}
+	if jti != "" && expireAtUnix > nowUnix {
+		tm.revokedJTIs[jti] = expireAtUnix
+	}
+}
+
+// RevokeAllForUser 吊销指定用户在当前时刻及之前签发的所有令牌.
+// userID: 目标用户 ID.
+func (tm *TokenManager) RevokeAllForUser(userID int64) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	tm.revokedBefore[userID] = time.Now().UTC().UnixNano()
+}
+
+// HashPassword 使用 bcrypt 对明文密码进行单向哈希加密.
+// password: 待加密的明文密码.
+func HashPassword(password string) (string, error) {
+	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", fmt.Errorf("生成密码哈希失败: %w", err)
+	}
+	return string(hashed), nil
+}
+
+// VerifyPassword 校验明文密码是否与存储的 bcrypt 哈希值匹配.
+// hash: 数据库中存储的密码哈希; password: 用户提交的明文密码.
+func VerifyPassword(hash, password string) bool {
+	if hash == "" || password == "" {
+		return false
+	}
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+}
+
+// GenerateRandomPlaceholderHash 为 OAuth 自动创建的用户生成随机不可猜测的占位密码哈希.
+func GenerateRandomPlaceholderHash() (string, error) {
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("生成随机占位密码失败: %w", err)
+	}
+	return HashPassword(hex.EncodeToString(buf))
+}
