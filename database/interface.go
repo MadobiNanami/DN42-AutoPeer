@@ -35,6 +35,8 @@ type Database interface {
 
 	CreateSSHKey(key *SSHKey) (*SSHKey, error)
 	GetSSHKeyByKeyID(keyID string) (*SSHKey, error)
+	ListSSHKeys() ([]SSHKey, error)
+	DeleteSSHKeyByKeyID(keyID string) (string, error)
 
 	CreateNode(node *Node, managedKeyID string) (*Node, error)
 	GetNodeByID(id int64) (*Node, error)

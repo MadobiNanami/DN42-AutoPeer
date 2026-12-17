@@ -127,6 +127,9 @@ func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodGet, "/utils/sshKey/algorithms", "utils/sshKey/algorithms", false, s.handleSSHKeyAlgorithms)
 	s.registerRoute(http.MethodPost, "/utils/sshKey/generate", "utils/sshKey/generate", false, s.handleSSHKeyGenerate)
 	s.registerRoute(http.MethodPost, "/utils/sshKey/validate", "utils/sshKey/validate", false, s.handleSSHKeyValidate)
+	s.registerRoute(http.MethodGet, "/utils/sshKey/list", "utils/sshKey/list", false, s.handleSSHKeyList)
+	s.registerRoute(http.MethodPost, "/utils/sshKey/import", "utils/sshKey/import", false, s.handleSSHKeyImport)
+	s.registerRoute(http.MethodDelete, "/utils/sshKey/delete", "utils/sshKey/delete", false, s.handleSSHKeyDelete)
 
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {

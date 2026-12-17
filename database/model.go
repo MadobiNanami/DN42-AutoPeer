@@ -128,5 +128,6 @@ type SSHKey struct {
 	PrivateKeyPath string
 	Comment        string
 	NodeID         *int64
+	NodeName       string
 	CreatedAt      time.Time
 }

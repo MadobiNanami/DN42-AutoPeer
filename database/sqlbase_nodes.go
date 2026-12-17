@@ -88,6 +88,75 @@ func (b *BaseSQL) GetSSHKeyByKeyID(keyID string) (*SSHKey, error) {
 	return &item, nil
 }
 
+// ListSSHKeys 查询全部托管 SSH 密钥元数据及其关联节点名称 (不涉及私钥内容).
+func (b *BaseSQL) ListSSHKeys() ([]SSHKey, error) {
+	rows, err := b.DB.Query(
+		`SELECT k.id, k.key_id, k.algorithm, k.fingerprint, k.public_key, k.private_key_path,
+		        k.comment, k.node_id, COALESCE(n.name, ''), k.created_at
+		 FROM ssh_keys k
+		 LEFT JOIN nodes n ON n.id = k.node_id
+		 ORDER BY k.id DESC`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list managed ssh keys: %w", err)
+	}
+	defer rows.Close()
+
+	result := make([]SSHKey, 0)
+	for rows.Next() {
+		var item SSHKey
+		var nodeID sql.NullInt64
+		if err := rows.Scan(
+			&item.ID, &item.KeyID, &item.Algorithm, &item.Fingerprint,
+			&item.PublicKey, &item.PrivateKeyPath, &item.Comment,
+			&nodeID, &item.NodeName, &item.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("failed to scan ssh key row: %w", err)
+		}
+		if nodeID.Valid {
+			v := nodeID.Int64
+			item.NodeID = &v
+		}
+		result = append(result, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate ssh key rows: %w", err)
+	}
+	return result, nil
+}
+
+// DeleteSSHKeyByKeyID 在事务中删除未绑定节点的托管 SSH 密钥记录并返回待清理的私钥相对路径; 若仍被节点绑定则返回 ErrSSHKeyInUse.
+func (b *BaseSQL) DeleteSSHKeyByKeyID(keyID string) (string, error) {
+	tx, err := b.DB.Begin()
+	if err != nil {
+		return "", fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var keyPath string
+	var nodeID sql.NullInt64
+	if err := tx.QueryRow(
+		`SELECT private_key_path, node_id FROM ssh_keys WHERE key_id = ?`,
+		keyID,
+	).Scan(&keyPath, &nodeID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrNotFound
+		}
+		return "", fmt.Errorf("failed to query managed ssh key before deletion: %w", err)
+	}
+	if nodeID.Valid && nodeID.Int64 > 0 {
+		return "", ErrSSHKeyInUse
+	}
+
+	if _, err := tx.Exec(`DELETE FROM ssh_keys WHERE key_id = ?`, keyID); err != nil {
+		return "", fmt.Errorf("failed to delete managed ssh key metadata: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("failed to commit ssh key deletion transaction: %w", err)
+	}
+	return keyPath, nil
+}
+
 // CreateNode 在事务中创建边缘节点记录; 若引用了托管密钥 managedKeyID, 同步校验其未被其他节点占用并完成绑定.
 func (b *BaseSQL) CreateNode(node *Node, managedKeyID string) (*Node, error) {
 	tx, err := b.DB.Begin()

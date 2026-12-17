@@ -255,6 +255,19 @@ func (c *Controller) GetSSHKeyByKeyID(keyID string) (*SSHKey, error) {
 	return c.db.GetSSHKeyByKeyID(keyID)
 }
 
+// ListSSHKeys 查询全部托管 SSH 密钥列表.
+func (c *Controller) ListSSHKeys() ([]SSHKey, error) {
+	return c.db.ListSSHKeys()
+}
+
+// DeleteSSHKeyByKeyID 校验 keyID 安全性后删除未绑定的托管 SSH 密钥并返回相对私钥路径.
+func (c *Controller) DeleteSSHKeyByKeyID(keyID string) (string, error) {
+	if err := security.CheckSQLInjection("key_id", keyID); err != nil {
+		return "", err
+	}
+	return c.db.DeleteSSHKeyByKeyID(keyID)
+}
+
 // checkNodeSQLSafety 在写入数据库前对节点所有文本与列表字段执行 SQL 注入安全检查.
 func checkNodeSQLSafety(node *Node) error {
 	if node == nil {

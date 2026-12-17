@@ -119,6 +119,28 @@ func TestSSHKeyUtilsAndNodesFullFlow(t *testing.T) {
 		t.Fatalf("sshKey validate failed: code=%d resp=%+v", code, valResp)
 	}
 
+	// 导入私钥为托管密钥, 查询列表并删除未绑定密钥.
+	code, importResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/utils/sshKey/import", adminToken, map[string]any{
+		"privateKey": statelessPriv,
+		"comment":    "imported-test",
+	})
+	if code != http.StatusOK || !importResp.Success {
+		t.Fatalf("sshKey import failed: code=%d resp=%+v", code, importResp)
+	}
+	importedKeyID := importResp.Data.(map[string]any)["sshKeyId"].(string)
+
+	code, keysResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/utils/sshKey/list", adminToken, nil)
+	if code != http.StatusOK || len(keysResp.Data.(map[string]any)["keys"].([]any)) != 2 {
+		t.Fatalf("sshKey list unexpected: code=%d resp=%+v", code, keysResp)
+	}
+
+	code, delKeyResp := doJSONRequest(t, srv, http.MethodDelete, "/api/v1/utils/sshKey/delete", adminToken, map[string]any{
+		"sshKeyId": importedKeyID,
+	})
+	if code != http.StatusOK || !delKeyResp.Success {
+		t.Fatalf("sshKey delete unbound key failed: code=%d resp=%+v", code, delKeyResp)
+	}
+
 	wgPub := base64.StdEncoding.EncodeToString(make([]byte, 32))
 	wgPriv := base64.StdEncoding.EncodeToString(make([]byte, 32))
 

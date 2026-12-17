@@ -71,6 +71,9 @@ var permissionManifest = map[string]Role{
 	"utils/sshKey/algorithms": RoleAdmin,
 	"utils/sshKey/generate":   RoleAdmin,
 	"utils/sshKey/validate":   RoleAdmin,
+	"utils/sshKey/list":       RoleAdmin,
+	"utils/sshKey/import":     RoleAdmin,
+	"utils/sshKey/delete":     RoleAdmin,
 
 	// 系统运维 (system)
 	"system/settings":       RoleAdmin,
