@@ -42,7 +42,7 @@ func newTestServer(t *testing.T, oauthProvider auth.OAuthProvider) *Server {
 	if oauthProvider != nil {
 		registry.Register(oauthProvider)
 	} else {
-		registry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, nil))
+		registry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.OAuthCallbackURL(), nil))
 	}
 	return New(cfg, db, tokens, registry)
 }
@@ -177,7 +177,7 @@ func TestOAuthLoginAndASNSync(t *testing.T) {
 		ClientSecret: "csecret",
 		TokenURL:     oauthTS.URL + "/oauth/token",
 		UserInfoURL:  oauthTS.URL + "/oauth/userinfo",
-	}, oauthTS.Client())
+	}, "https://autopeer.example/oauth/callback", oauthTS.Client())
 
 	srv := newTestServer(t, oauthClient)
 
@@ -390,7 +390,7 @@ func TestOAuthReplayAndMultiASNManagement(t *testing.T) {
 		ClientSecret: "csecret",
 		TokenURL:     oauthTS.URL + "/oauth/token",
 		UserInfoURL:  oauthTS.URL + "/oauth/userinfo",
-	}, oauthTS.Client())
+	}, "https://autopeer.example/oauth/callback", oauthTS.Client())
 
 	srv := newTestServer(t, oauthClient)
 

@@ -65,11 +65,10 @@ func TestKioubitOAuthExchangeAndFetch(t *testing.T) {
 	client := NewKioubitClient(config.KioubitOAuthConfig{
 		ClientID:     "cid",
 		ClientSecret: "csecret",
-		RedirectURI:  "https://autopeer.example/callback",
 		AuthURL:      ts.URL + "/oauth/authorize",
 		TokenURL:     ts.URL + "/oauth/token",
 		UserInfoURL:  ts.URL + "/oauth/userinfo",
-	}, ts.Client())
+	}, "https://autopeer.example/oauth/callback", ts.Client())
 
 	if authURL := client.AuthCodeURL("state_abc"); authURL == "" {
 		t.Fatalf("expected non-empty oauth authorize URL")

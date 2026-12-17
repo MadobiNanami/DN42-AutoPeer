@@ -123,15 +123,15 @@ type KioubitClient struct {
 }
 
 // NewKioubitClient 创建 Kioubit DN42 OAuth2 客户端实例.
-// httpClient: 可选自定义客户端 (nil 时使用默认超时客户端).
-func NewKioubitClient(cfg config.KioubitOAuthConfig, httpClient *http.Client) *KioubitClient {
+// redirectURL: 由全局 domain 推导出的 OAuth2 回调地址; httpClient: 可选自定义客户端 (nil 时使用默认超时客户端).
+func NewKioubitClient(cfg config.KioubitOAuthConfig, redirectURL string, httpClient *http.Client) *KioubitClient {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 10 * time.Second}
 	}
 	oauthCfg := &oauth2.Config{
 		ClientID:     cfg.ClientID,
 		ClientSecret: cfg.ClientSecret,
-		RedirectURL:  cfg.RedirectURI,
+		RedirectURL:  redirectURL,
 		Scopes:       []string{"openid", "profile", "email", "dn42"},
 		Endpoint: oauth2.Endpoint{
 			AuthURL:  cfg.AuthURL,

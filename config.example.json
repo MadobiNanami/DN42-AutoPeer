@@ -1,4 +1,5 @@
 {
+  "domain": "autopeer.example.com",
   "server": {
     "host": "0.0.0.0",
     "port": 8080,
@@ -28,7 +29,6 @@
     "kioubit": {
       "clientId": "",
       "clientSecret": "",
-      "redirectUri": "https://your-domain.example/oauth/callback",
       "authUrl": "https://auth.kioubit.dn42/oauth/authorize",
       "tokenUrl": "https://auth.kioubit.dn42/oauth/token",
       "userInfoUrl": "https://auth.kioubit.dn42/oauth/userinfo"

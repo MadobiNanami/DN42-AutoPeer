@@ -53,7 +53,7 @@ func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager,
 	if oauthRegistry == nil {
 		oauthRegistry = auth.NewOAuthRegistry(auth.ProviderKioubit)
 		if cfg != nil {
-			oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, nil))
+			oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.OAuthCallbackURL(), nil))
 		}
 	}
 	s := &Server{

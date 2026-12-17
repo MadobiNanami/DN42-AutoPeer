@@ -14,6 +14,7 @@ func TestLoadAndEnsureUserdataDir(t *testing.T) {
 	cfgPath := filepath.Join(tmpDir, "config.json")
 
 	content := `{
+		"domain": "autopeer.dn42.example/",
 		"server": { "host": "127.0.0.1", "port": 8080 },
 		"userdataDir": "` + userdataDir + `",
 		"debug": true,
@@ -30,6 +31,12 @@ func TestLoadAndEnsureUserdataDir(t *testing.T) {
 	}
 	if cfg.ListenAddr() != "127.0.0.1:8080" {
 		t.Fatalf("监听地址不符合预期: %s", cfg.ListenAddr())
+	}
+	if cfg.BaseURL() != "https://autopeer.dn42.example" {
+		t.Fatalf("unexpected base URL: %s", cfg.BaseURL())
+	}
+	if cfg.OAuthCallbackURL() != "https://autopeer.dn42.example/oauth/callback" {
+		t.Fatalf("unexpected OAuth callback URL: %s", cfg.OAuthCallbackURL())
 	}
 	if cfg.Auth.TokenExpireHours != 24 {
 		t.Fatalf("默认过期时间不符合预期: %d", cfg.Auth.TokenExpireHours)
@@ -62,6 +69,7 @@ func TestLoadInvalidConfig(t *testing.T) {
 		{"invalid_db_type", `{"server":{"port":8080},"database":{"type":"postgres"},"auth":{"jwtSecret":"1234567890123456"}}`},
 		{"short_secret", `{"server":{"port":8080},"auth":{"jwtSecret":"short"}}`},
 		{"incomplete_mysql", `{"server":{"port":8080},"database":{"type":"mysql"},"auth":{"jwtSecret":"1234567890123456"}}`},
+		{"invalid_domain", `{"domain":"ftp://bad.example","server":{"port":8080},"auth":{"jwtSecret":"1234567890123456"}}`},
 	}
 
 	for _, tc := range cases {

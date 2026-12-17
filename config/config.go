@@ -4,6 +4,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,7 +46,6 @@ type AuthConfig struct {
 type KioubitOAuthConfig struct {
 	ClientID     string `json:"clientId"`
 	ClientSecret string `json:"clientSecret"`
-	RedirectURI  string `json:"redirectUri"`
 	AuthURL      string `json:"authUrl"`
 	TokenURL     string `json:"tokenUrl"`
 	UserInfoURL  string `json:"userInfoUrl"`
@@ -64,6 +64,7 @@ type DN42Config struct {
 
 // Config 服务端完整配置结构.
 type Config struct {
+	Domain      string         `json:"domain"`
 	Server      ServerConfig   `json:"server"`
 	UserdataDir string         `json:"userdataDir"`
 	Debug       bool           `json:"debug"`
@@ -90,6 +91,21 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Server.Port <= 0 || cfg.Server.Port > 65535 {
 		return nil, fmt.Errorf("invalid server port: %d", cfg.Server.Port)
+	}
+
+	cfg.Domain = strings.TrimRight(strings.TrimSpace(cfg.Domain), "/")
+	if cfg.Domain != "" {
+		if strings.ContainsAny(cfg.Domain, " \t\r\n") {
+			return nil, fmt.Errorf("invalid domain: must not contain whitespace")
+		}
+		rawURL := cfg.Domain
+		if !strings.Contains(rawURL, "://") {
+			rawURL = "https://" + rawURL
+		}
+		u, err := url.Parse(rawURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("invalid domain: %s", cfg.Domain)
+		}
 	}
 
 	cfg.UserdataDir = strings.TrimSpace(cfg.UserdataDir)
@@ -199,6 +215,27 @@ func EnsureUserdataDir(cfg *Config) error {
 // ListenAddr 返回 HTTP 服务的监听地址字符串.
 func (c *Config) ListenAddr() string {
 	return fmt.Sprintf("%s:%d", c.Server.Host, c.Server.Port)
+}
+
+// BaseURL 根据统一的 domain 配置返回标准化基础访问地址 (无协议前缀时默认补全 https://).
+func (c *Config) BaseURL() string {
+	d := strings.TrimRight(strings.TrimSpace(c.Domain), "/")
+	if d == "" {
+		return ""
+	}
+	if strings.HasPrefix(d, "http://") || strings.HasPrefix(d, "https://") {
+		return d
+	}
+	return "https://" + d
+}
+
+// OAuthCallbackURL 根据统一的 domain 配置构造 OAuth2 回调地址.
+func (c *Config) OAuthCallbackURL() string {
+	base := c.BaseURL()
+	if base == "" {
+		return ""
+	}
+	return base + "/oauth/callback"
 }
 
 // SQLitePath 返回位于 userdataDir 内的本地 SQLite 数据库完整路径.

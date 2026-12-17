@@ -81,7 +81,7 @@ func main() {
 	tokenMgr.StartCleaner(appCtx, 10*time.Minute)
 
 	oauthRegistry := auth.NewOAuthRegistry(auth.ProviderKioubit)
-	oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, nil))
+	oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.OAuthCallbackURL(), nil))
 
 	apiServer := server.New(cfg, dbCtrl, tokenMgr, oauthRegistry)
 
