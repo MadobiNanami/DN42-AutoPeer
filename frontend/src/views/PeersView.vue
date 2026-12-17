@@ -164,33 +164,41 @@
           </div>
         </div>
 
-        <div class="grid-3">
-          <div class="field">
-            <label class="field-label" for="pf-ipv4">Peer DN42 IPv4</label>
-            <input
-              id="pf-ipv4"
-              v-model.trim="form.ipv4"
-              class="input mono"
-              placeholder="172.22.0.2"
-            />
+        <div class="addr-group">
+          <div class="addr-group-head">
+            <span class="field-label">Peer tunnel addresses (provide at least one of the three)</span>
+            <span class="field-hint">
+              For MP-BGP with Extended Next Hop, providing only Link-local IPv6 (<span class="mono">fe80::</span>) is sufficient; DN42 IPv4 and IPv6 are optional.
+            </span>
           </div>
-          <div class="field">
-            <label class="field-label" for="pf-ipv6">Peer DN42 IPv6</label>
-            <input
-              id="pf-ipv6"
-              v-model.trim="form.ipv6"
-              class="input mono"
-              placeholder="fd42:1234::2"
-            />
-          </div>
-          <div class="field">
-            <label class="field-label" for="pf-ll">Peer link-local IPv6</label>
-            <input
-              id="pf-ll"
-              v-model.trim="form.linkLocalIpv6"
-              class="input mono"
-              placeholder="fe80::2"
-            />
+          <div class="grid-3">
+            <div class="field">
+              <label class="field-label" for="pf-ll">Peer link-local IPv6 (recommended)</label>
+              <input
+                id="pf-ll"
+                v-model.trim="form.linkLocalIpv6"
+                class="input mono"
+                placeholder="fe80::2"
+              />
+            </div>
+            <div class="field">
+              <label class="field-label" for="pf-ipv4">Peer DN42 IPv4 (optional)</label>
+              <input
+                id="pf-ipv4"
+                v-model.trim="form.ipv4"
+                class="input mono"
+                placeholder="172.22.0.2"
+              />
+            </div>
+            <div class="field">
+              <label class="field-label" for="pf-ipv6">Peer DN42 IPv6 (optional)</label>
+              <input
+                id="pf-ipv6"
+                v-model.trim="form.ipv6"
+                class="input mono"
+                placeholder="fd42:1234::2"
+              />
+            </div>
           </div>
         </div>
 
@@ -758,6 +766,22 @@ onMounted(loadAll)
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
+}
+
+.addr-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.addr-group-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .check-group {

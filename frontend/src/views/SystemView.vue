@@ -253,6 +253,71 @@
       </form>
     </section>
 
+    <!-- 全局 WireGuard Peer 默认参数 -->
+    <section class="section-block">
+      <div class="section-head">
+        <div>
+          <h2>WireGuard peer defaults</h2>
+          <p class="muted">
+            Global AllowedIPs and extra PostUp/PostDown hooks automatically written into every peer WireGuard configuration file.
+          </p>
+        </div>
+      </div>
+
+      <div v-if="wgError" class="notice notice-error block-gap" role="alert">
+        {{ wgError }}
+      </div>
+      <div v-if="wgSuccess" class="notice notice-ok block-gap">
+        {{ wgSuccess }}
+      </div>
+
+      <form class="settings-form" @submit.prevent="saveWgDefaults">
+        <div class="field">
+          <label class="field-label" for="wg-allowed-ips">Global AllowedIPs (comma-separated CIDRs)</label>
+          <input
+            id="wg-allowed-ips"
+            v-model.trim="wgForm.allowedIps"
+            class="input mono"
+            placeholder="10.0.0.0/8, 172.20.0.0/14, 172.31.0.0/16, fd00::/8, fe80::/64"
+            required
+          />
+          <span class="field-hint">Written to the [Peer] AllowedIPs directive when deploying peers or creating WireGuard interfaces.</span>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label" for="wg-postup">Global PostUp commands (one per line, optional)</label>
+            <textarea
+              id="wg-postup"
+              v-model="wgForm.postUpText"
+              class="input mono textarea"
+              rows="4"
+              placeholder="ip link set dev %i mtu 1420"
+            ></textarea>
+            <span class="field-hint">Appended as PostUp = ... under [Interface]. Use %i for the interface name.</span>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="wg-postdown">Global PostDown commands (one per line, optional)</label>
+            <textarea
+              id="wg-postdown"
+              v-model="wgForm.postDownText"
+              class="input mono textarea"
+              rows="4"
+              placeholder="ip link delete dev %i || true"
+            ></textarea>
+            <span class="field-hint">Appended as PostDown = ... under [Interface].</span>
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" :disabled="savingWg">
+            {{ savingWg ? 'Saving...' : 'Save WireGuard defaults' }}
+          </button>
+        </div>
+      </form>
+    </section>
+
     <!-- 僵尸 Peer 清理 -->
     <section class="section-block">
       <div class="section-head">
@@ -437,6 +502,15 @@ const smtpPasswordConfigured = ref(false)
 const testEmailTo = ref('')
 const sendingTest = ref(false)
 
+const savingWg = ref(false)
+const wgError = ref('')
+const wgSuccess = ref('')
+const wgForm = reactive({
+  allowedIps: '10.0.0.0/8, 172.20.0.0/14, 172.31.0.0/16, fd00::/8, fe80::/64',
+  postUpText: '',
+  postDownText: ''
+})
+
 const smtpForm = reactive({
   enabled: false,
   host: '',
@@ -516,6 +590,11 @@ async function loadSettings() {
     smtpForm.encryption = sm.encryption || 'starttls'
     smtpForm.skipTlsVerify = Boolean(sm.skipTlsVerify)
     smtpPasswordConfigured.value = Boolean(sm.passwordConfigured)
+
+    const wg = s.wireguard || {}
+    wgForm.allowedIps = wg.allowedIps || '10.0.0.0/8, 172.20.0.0/14, 172.31.0.0/16, fd00::/8, fe80::/64'
+    wgForm.postUpText = (wg.postUp || []).join('\n')
+    wgForm.postDownText = (wg.postDown || []).join('\n')
   } catch (err) {
     settingsError.value = err.message || 'Failed to load system settings'
   } finally {
@@ -628,6 +707,39 @@ async function sendTestEmail() {
     smtpError.value = err.message || 'Failed to send test email'
   } finally {
     sendingTest.value = false
+  }
+}
+
+// 保存全局 WireGuard Peer 默认 AllowedIPs 与 PostUp/PostDown 钩子命令.
+async function saveWgDefaults() {
+  savingWg.value = true
+  wgError.value = ''
+  wgSuccess.value = ''
+  try {
+    const splitLines = (text) =>
+      String(text || '')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+
+    const res = await systemApi.updateSettings({
+      wireguard: {
+        allowedIps: wgForm.allowedIps,
+        postUp: splitLines(wgForm.postUpText),
+        postDown: splitLines(wgForm.postDownText)
+      }
+    })
+    const wg = res.data?.settings?.wireguard || {}
+    wgForm.allowedIps = wg.allowedIps || wgForm.allowedIps
+    wgForm.postUpText = (wg.postUp || []).join('\n')
+    wgForm.postDownText = (wg.postDown || []).join('\n')
+    wgSuccess.value = 'WireGuard peer defaults saved.'
+    pushToast('WireGuard defaults saved', 'ok')
+    await loadAuditLogs()
+  } catch (err) {
+    wgError.value = err.message || 'Failed to save WireGuard defaults'
+  } finally {
+    savingWg.value = false
   }
 }
 

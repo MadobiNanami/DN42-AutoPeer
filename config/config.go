@@ -74,18 +74,29 @@ type SMTPConfig struct {
 	SkipTLSVerify bool   `json:"skipTlsVerify"`
 }
 
+// DefaultWireGuardAllowedIPs 默认允许通过 DN42 Peer WireGuard 隧道的网段列表.
+const DefaultWireGuardAllowedIPs = "10.0.0.0/8, 172.20.0.0/14, 172.31.0.0/16, fd00::/8, fe80::/64"
+
+// WireGuardConfig 全局 WireGuard Peer 隧道默认参数 (AllowedIPs 与自定义 PostUp/PostDown 命令).
+type WireGuardConfig struct {
+	AllowedIPs string   `json:"allowedIps"`
+	PostUp     []string `json:"postUp"`
+	PostDown   []string `json:"postDown"`
+}
+
 // Config 服务端完整配置结构.
 type Config struct {
-	SiteName    string         `json:"siteName"`
-	Domain      string         `json:"domain"`
-	Server      ServerConfig   `json:"server"`
-	UserdataDir string         `json:"userdataDir"`
-	Debug       bool           `json:"debug"`
-	Database    DatabaseConfig `json:"database"`
-	Auth        AuthConfig     `json:"auth"`
-	OAuth       OAuthConfig    `json:"oauth"`
-	SMTP        SMTPConfig     `json:"smtp"`
-	DN42        DN42Config     `json:"dn42"`
+	SiteName    string          `json:"siteName"`
+	Domain      string          `json:"domain"`
+	Server      ServerConfig    `json:"server"`
+	UserdataDir string          `json:"userdataDir"`
+	Debug       bool            `json:"debug"`
+	Database    DatabaseConfig  `json:"database"`
+	Auth        AuthConfig      `json:"auth"`
+	OAuth       OAuthConfig     `json:"oauth"`
+	SMTP        SMTPConfig      `json:"smtp"`
+	WireGuard   WireGuardConfig `json:"wireguard"`
+	DN42        DN42Config      `json:"dn42"`
 }
 
 // EffectiveSiteName 返回生效的站点名称 (优先 siteName, 其次 server.name, 默认 DN42-AutoPeer).
@@ -186,6 +197,17 @@ func Load(path string) (*Config, error) {
 
 	if cfg.DN42.ZombieDays <= 0 {
 		cfg.DN42.ZombieDays = 30
+	}
+
+	cfg.WireGuard.AllowedIPs = strings.TrimSpace(cfg.WireGuard.AllowedIPs)
+	if cfg.WireGuard.AllowedIPs == "" {
+		cfg.WireGuard.AllowedIPs = DefaultWireGuardAllowedIPs
+	}
+	if cfg.WireGuard.PostUp == nil {
+		cfg.WireGuard.PostUp = []string{}
+	}
+	if cfg.WireGuard.PostDown == nil {
+		cfg.WireGuard.PostDown = []string{}
 	}
 
 	cfg.SMTP.Host = strings.TrimSpace(cfg.SMTP.Host)

@@ -15,6 +15,7 @@ import (
 	"text/template"
 	"time"
 
+	"autopeer/config"
 	"autopeer/postLog"
 	"autopeer/sshclient"
 )
@@ -88,10 +89,11 @@ type BirdInitResult struct {
 	BirdCheckOutput string `json:"birdCheckOutput"`
 }
 
-// Deployer 封装模板目录路径、默认 RPKI 列表与 SSH 连接拨号器.
+// Deployer 封装模板目录路径、默认 RPKI 列表、全局 WireGuard 默认配置读取器与 SSH 连接拨号器.
 type Deployer struct {
 	templateDir        string
 	defaultRPKIServers []string
+	wgConfigProvider   func() config.WireGuardConfig
 	dial               sshclient.DialFunc
 }
 
@@ -108,6 +110,21 @@ func New(templateDir string, defaultRPKIServers []string, dial sshclient.DialFun
 		templateDir:        templateDir,
 		defaultRPKIServers: defaultRPKIServers,
 		dial:               dial,
+	}
+}
+
+// SetWGConfigProvider 注册动态读取全局 WireGuard 默认配置 (AllowedIPs / PostUp / PostDown) 的回调.
+func (d *Deployer) SetWGConfigProvider(fn func() config.WireGuardConfig) {
+	d.wgConfigProvider = fn
+}
+
+// effectiveWGConfig 获取当前生效的全局 WireGuard 默认配置.
+func (d *Deployer) effectiveWGConfig() config.WireGuardConfig {
+	if d.wgConfigProvider != nil {
+		return d.wgConfigProvider()
+	}
+	return config.WireGuardConfig{
+		AllowedIPs: config.DefaultWireGuardAllowedIPs,
 	}
 }
 

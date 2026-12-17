@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"autopeer/config"
 	"autopeer/database"
 )
 
@@ -25,6 +26,16 @@ func TestPeerRenderAndClientConfig(t *testing.T) {
 	wgConf := RenderPeerWGConfig(node, peer)
 	if !strings.Contains(wgConf, "ListenPort = 20001") || !strings.Contains(wgConf, "PublicKey = PEERPUBKEY") {
 		t.Fatalf("unexpected WG peer conf:\n%s", wgConf)
+	}
+	customWG := RenderPeerWGConfigWithDefaults(node, peer, config.WireGuardConfig{
+		AllowedIPs: "172.20.0.0/14, fd00::/8, fe80::/64",
+		PostUp:     []string{"ip link set dev %i mtu 1420"},
+		PostDown:   []string{"ip link delete dev %i || true"},
+	})
+	if !strings.Contains(customWG, "AllowedIPs = 172.20.0.0/14, fd00::/8, fe80::/64") ||
+		!strings.Contains(customWG, "PostUp = ip link set dev %i mtu 1420") ||
+		!strings.Contains(customWG, "PostDown = ip link delete dev %i || true") {
+		t.Fatalf("expected custom global WG AllowedIPs/PostUp/PostDown in rendered conf:\n%s", customWG)
 	}
 	birdConf := RenderPeerBirdConfig(node, peer)
 	if !strings.Contains(birdConf, "protocol bgp dn42_1234 from dnpeers") || !strings.Contains(birdConf, "extended next hop on;") {

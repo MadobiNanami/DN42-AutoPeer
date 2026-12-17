@@ -45,6 +45,11 @@
     "encryption": "starttls",
     "skipTlsVerify": false
   },
+  "wireguard": {
+    "allowedIps": "10.0.0.0/8, 172.20.0.0/14, 172.31.0.0/16, fd00::/8, fe80::/64",
+    "postUp": [],
+    "postDown": []
+  },
   "dn42": {
     "zombieDays": 30,
     "defaultRpkiServers": [

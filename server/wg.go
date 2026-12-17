@@ -133,7 +133,7 @@ func (s *Server) handleWGCreate(w http.ResponseWriter, r *http.Request) {
 	req.Address = strings.TrimSpace(req.Address)
 	req.AllowedIPs = strings.TrimSpace(req.AllowedIPs)
 	if req.AllowedIPs == "" {
-		req.AllowedIPs = "10.0.0.0/8, 172.20.0.0/14, fd00::/8, fe80::/64"
+		req.AllowedIPs = effectiveAllowedIPs(s.cfg.WireGuard.AllowedIPs)
 	}
 
 	if err := security.ValidateWGInterfaceName(req.IfName); err != nil {

@@ -74,6 +74,12 @@ func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager,
 		userdataDir = cfg.UserdataDir
 	}
 	d := deployer.New("", defaultRPKI, nil)
+	d.SetWGConfigProvider(func() config.WireGuardConfig {
+		if cfg == nil {
+			return config.WireGuardConfig{AllowedIPs: config.DefaultWireGuardAllowedIPs}
+		}
+		return cfg.WireGuard
+	})
 	s := &Server{
 		cfg:           cfg,
 		db:            db,
@@ -112,6 +118,12 @@ func (s *Server) SetRegistryResolver(r auth.RegistryResolver) {
 // SetDeployer 替换远程节点 SSH/BIRD 部署器实例并同步更新探针与清理管理器.
 func (s *Server) SetDeployer(d *deployer.Deployer) {
 	if d != nil {
+		d.SetWGConfigProvider(func() config.WireGuardConfig {
+			if s.cfg == nil {
+				return config.WireGuardConfig{AllowedIPs: config.DefaultWireGuardAllowedIPs}
+			}
+			return s.cfg.WireGuard
+		})
 		s.deployer = d
 		s.monitor = monitor.New(s.cfg, s.db, d)
 	}

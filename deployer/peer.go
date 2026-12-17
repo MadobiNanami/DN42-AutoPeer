@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 
+	"autopeer/config"
 	"autopeer/database"
 	"autopeer/postLog"
 	"autopeer/security"
@@ -25,8 +26,13 @@ type ClientConfigResult struct {
 	BGPConfigText string `json:"bgpConfigText"`
 }
 
-// RenderPeerWGConfig 根据节点与 Peer 参数渲染远端 WireGuard 接口配置文件 (/etc/wireguard/<ifName>.conf).
+// RenderPeerWGConfig 使用默认 AllowedIPs 渲染远端 WireGuard 接口配置文件 (/etc/wireguard/<ifName>.conf).
 func RenderPeerWGConfig(node *database.Node, peer *database.Peer) string {
+	return RenderPeerWGConfigWithDefaults(node, peer, config.WireGuardConfig{})
+}
+
+// RenderPeerWGConfigWithDefaults 结合管理员全局 WireGuard AllowedIPs 与 PostUp/PostDown 配置渲染远端接口文件.
+func RenderPeerWGConfigWithDefaults(node *database.Node, peer *database.Peer, wgCfg config.WireGuardConfig) string {
 	var b strings.Builder
 	b.WriteString("# Managed by DN42-AutoPeer\n")
 	b.WriteString("[Interface]\n")
@@ -45,12 +51,26 @@ func RenderPeerWGConfig(node *database.Node, peer *database.Peer) string {
 		b.WriteString(fmt.Sprintf("PostUp = ip -6 addr replace %s/64 dev %%i\n", node.LocalLinkLocal))
 	}
 	b.WriteString("PostUp = sysctl -w net.ipv6.conf.%i.autoconf=0\n")
+	for _, cmd := range wgCfg.PostUp {
+		if trimmed := strings.TrimSpace(cmd); trimmed != "" {
+			b.WriteString(fmt.Sprintf("PostUp = %s\n", trimmed))
+		}
+	}
+	for _, cmd := range wgCfg.PostDown {
+		if trimmed := strings.TrimSpace(cmd); trimmed != "" {
+			b.WriteString(fmt.Sprintf("PostDown = %s\n", trimmed))
+		}
+	}
 	b.WriteString("\n[Peer]\n")
 	b.WriteString(fmt.Sprintf("PublicKey = %s\n", peer.PeerWGPubKey))
 	if strings.TrimSpace(peer.PeerWGEndpoint) != "" {
 		b.WriteString(fmt.Sprintf("Endpoint = %s\n", strings.TrimSpace(peer.PeerWGEndpoint)))
 	}
-	b.WriteString("AllowedIPs = 10.0.0.0/8, 172.20.0.0/14, 172.31.0.0/16, fd00::/8, fe80::/64\n")
+	allowedIPs := strings.TrimSpace(wgCfg.AllowedIPs)
+	if allowedIPs == "" {
+		allowedIPs = config.DefaultWireGuardAllowedIPs
+	}
+	b.WriteString(fmt.Sprintf("AllowedIPs = %s\n", allowedIPs))
 	b.WriteString("PersistentKeepalive = 25\n")
 	return b.String()
 }
@@ -132,7 +152,7 @@ func (d *Deployer) DeployPeer(ctx context.Context, sshCfg sshclient.ConnectConfi
 		_, _, _ = exec.Run(ctx, fmt.Sprintf("if [ -f %s ]; then mv -f %s %s; else rm -f %s; fi", wgBak, wgBak, wgPath, wgPath))
 	}
 
-	if err := exec.WriteFile(wgPath, []byte(RenderPeerWGConfig(node, peer)), 0600); err != nil {
+	if err := exec.WriteFile(wgPath, []byte(RenderPeerWGConfigWithDefaults(node, peer, d.effectiveWGConfig())), 0600); err != nil {
 		rollback()
 		return &PeerDeployResult{DeployStatus: "error", BirdCheckOutput: err.Error()}, err
 	}

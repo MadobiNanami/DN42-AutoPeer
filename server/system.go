@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"autopeer/auth"
+	"autopeer/config"
 	"autopeer/email"
 	"autopeer/global"
 	"autopeer/postLog"
@@ -58,6 +60,11 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 			Encryption    *string `json:"encryption"`
 			SkipTLSVerify *bool   `json:"skipTlsVerify"`
 		} `json:"smtp"`
+		WireGuard *struct {
+			AllowedIPs *string   `json:"allowedIps"`
+			PostUp     *[]string `json:"postUp"`
+			PostDown   *[]string `json:"postDown"`
+		} `json:"wireguard"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -202,6 +209,34 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		s.cfg.SMTP = nextSMTP
 	}
+	if req.WireGuard != nil {
+		nextWG := s.cfg.WireGuard
+		if req.WireGuard.AllowedIPs != nil {
+			cleaned, err := validateWireGuardAllowedIPs(*req.WireGuard.AllowedIPs)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			nextWG.AllowedIPs = cleaned
+		}
+		if req.WireGuard.PostUp != nil {
+			cmds, err := sanitizeWireGuardHookCommands("wireguard.postUp", *req.WireGuard.PostUp)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			nextWG.PostUp = cmds
+		}
+		if req.WireGuard.PostDown != nil {
+			cmds, err := sanitizeWireGuardHookCommands("wireguard.postDown", *req.WireGuard.PostDown)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			nextWG.PostDown = cmds
+		}
+		s.cfg.WireGuard = nextWG
+	}
 
 	// 热更新 OAuth 客户端与全局配置快照.
 	s.oauthRegistry.Register(auth.NewKioubitClient(s.cfg.OAuth.Kioubit, s.cfg.OAuthCallbackURL(), nil))
@@ -250,7 +285,72 @@ func (s *Server) buildSettingsView() map[string]any {
 			"encryption":         s.cfg.SMTP.Encryption,
 			"skipTlsVerify":      s.cfg.SMTP.SkipTLSVerify,
 		},
+		"wireguard": map[string]any{
+			"allowedIps": effectiveAllowedIPs(s.cfg.WireGuard.AllowedIPs),
+			"postUp":     nonNilSlice(s.cfg.WireGuard.PostUp),
+			"postDown":   nonNilSlice(s.cfg.WireGuard.PostDown),
+		},
 	}
+}
+
+func effectiveAllowedIPs(raw string) string {
+	if s := strings.TrimSpace(raw); s != "" {
+		return s
+	}
+	return config.DefaultWireGuardAllowedIPs
+}
+
+func nonNilSlice(items []string) []string {
+	if items == nil {
+		return []string{}
+	}
+	return items
+}
+
+// validateWireGuardAllowedIPs 校验逗号分隔的 WireGuard AllowedIPs 是否均为合法 IPv4/IPv6 CIDR.
+func validateWireGuardAllowedIPs(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return config.DefaultWireGuardAllowedIPs, nil
+	}
+	if strings.ContainsAny(raw, "\r\n") {
+		return "", errors.New("wireguard.allowedIps must not contain newlines")
+	}
+	parts := strings.Split(raw, ",")
+	cleaned := make([]string, 0, len(parts))
+	for _, p := range parts {
+		cidr := strings.TrimSpace(p)
+		if cidr == "" {
+			continue
+		}
+		if _, _, err := net.ParseCIDR(cidr); err != nil {
+			return "", fmt.Errorf("invalid CIDR in wireguard.allowedIps: %s", cidr)
+		}
+		cleaned = append(cleaned, cidr)
+	}
+	if len(cleaned) == 0 {
+		return "", errors.New("wireguard.allowedIps must contain at least one valid CIDR")
+	}
+	return strings.Join(cleaned, ", "), nil
+}
+
+// sanitizeWireGuardHookCommands 清洗管理员配置的全局 WireGuard PostUp / PostDown 命令列表并防止多行注入.
+func sanitizeWireGuardHookCommands(field string, cmds []string) ([]string, error) {
+	out := make([]string, 0, len(cmds))
+	for _, c := range cmds {
+		if strings.ContainsAny(c, "\r\n") {
+			return nil, fmt.Errorf("%s entries must not contain embedded newlines", field)
+		}
+		trimmed := strings.TrimSpace(c)
+		if trimmed == "" {
+			continue
+		}
+		if len(trimmed) > 512 {
+			return nil, fmt.Errorf("%s command is too long (max 512 characters)", field)
+		}
+		out = append(out, trimmed)
+	}
+	return out, nil
 }
 
 // handleSystemTestSMTP 处理 POST /api/v1/system/testSmtp 管理员请求, 校验当前表单或已保存的 SMTP 连接与认证是否有效.

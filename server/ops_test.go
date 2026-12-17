@@ -420,14 +420,36 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 			"fromAddress": "noreply@dn42.example",
 			"encryption":  "starttls",
 		},
+		"wireguard": map[string]any{
+			"allowedIps": "172.20.0.0/14, fd00::/8, fe80::/64",
+			"postUp":     []string{"ip link set dev %i mtu 1420"},
+			"postDown":   []string{"ip link delete dev %i || true"},
+		},
 	})
 	if code != http.StatusOK || !sysPut.Success {
 		t.Fatalf("PUT system/settings failed: code=%d resp=%+v", code, sysPut)
 	}
 	settingsData := sysPut.Data.(map[string]any)["settings"].(map[string]any)
 	smtpView := settingsData["smtp"].(map[string]any)
-	if settingsData["siteName"] != "Nanami DN42 AutoPeer" || int(settingsData["zombieDays"].(float64)) != 45 || settingsData["oauthCallbackUrl"] != "https://peer.dn42.example/oauth/callback" || smtpView["enabled"] != true || smtpView["passwordConfigured"] != true {
+	wgView := settingsData["wireguard"].(map[string]any)
+	if settingsData["siteName"] != "Nanami DN42 AutoPeer" || int(settingsData["zombieDays"].(float64)) != 45 || settingsData["oauthCallbackUrl"] != "https://peer.dn42.example/oauth/callback" || smtpView["enabled"] != true || smtpView["passwordConfigured"] != true || wgView["allowedIps"] != "172.20.0.0/14, fd00::/8, fe80::/64" {
 		t.Fatalf("unexpected updated settings: %+v", settingsData)
+	}
+
+	// 同步 Peer 验证全局 WireGuard AllowedIPs 与 PostUp/PostDown 已自动写入远端 WG 配置文件.
+	code, syncWGResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/sync", userToken, map[string]any{
+		"peerId": peerID,
+	})
+	if code != http.StatusOK || !syncWGResp.Success {
+		t.Fatalf("peers/sync after WG settings update failed: code=%d resp=%+v", code, syncWGResp)
+	}
+	mockSSH.mu.Lock()
+	renderedPeerWG := mockSSH.writtenFiles["/etc/wireguard/dn42_2001.conf"]
+	mockSSH.mu.Unlock()
+	if !strings.Contains(renderedPeerWG, "AllowedIPs = 172.20.0.0/14, fd00::/8, fe80::/64") ||
+		!strings.Contains(renderedPeerWG, "PostUp = ip link set dev %i mtu 1420") ||
+		!strings.Contains(renderedPeerWG, "PostDown = ip link delete dev %i || true") {
+		t.Fatalf("expected global WG defaults in deployed peer config:\n%s", renderedPeerWG)
 	}
 
 	code, infoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/system/info", "", nil)
