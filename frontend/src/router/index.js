@@ -3,6 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import AuthView from '../views/AuthView.vue'
 import OAuthCallbackView from '../views/OAuthCallbackView.vue'
 import AppShell from '../components/AppShell.vue'
+import NodesView from '../views/NodesView.vue'
 import AsnView from '../views/AsnView.vue'
 import AccountView from '../views/AccountView.vue'
 import SecurityView from '../views/SecurityView.vue'
@@ -32,6 +33,11 @@ const routes = [
     meta: { requiresAuth: true },
     redirect: '/asns',
     children: [
+      {
+        path: 'nodes',
+        name: 'nodes',
+        component: NodesView
+      },
       {
         path: 'asns',
         name: 'asns',

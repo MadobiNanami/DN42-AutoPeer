@@ -9,6 +9,9 @@
         </div>
 
         <nav class="rail-nav" aria-label="Console sections">
+          <router-link to="/nodes" class="rail-link" active-class="active">
+            Edge nodes
+          </router-link>
           <router-link to="/asns" class="rail-link" active-class="active">
             Bound ASNs
           </router-link>

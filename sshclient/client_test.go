@@ -33,8 +33,8 @@ func TestTestNodeConnectivity(t *testing.T) {
 			out string
 			err error
 		}{
-			"bird --version 2>&1":                 {out: "BIRD version 2.16.1"},
-			"command -v wg >/dev/null 2>&1":       {out: ""},
+			"bird --version 2>&1":                    {out: "BIRD version 2.16.1"},
+			"command -v wg >/dev/null 2>&1":          {out: ""},
 			"test -d /etc/bird && test -w /etc/bird": {out: ""},
 		},
 	}
