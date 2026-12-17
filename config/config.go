@@ -9,10 +9,13 @@ import (
 	"strings"
 )
 
-// ServerConfig HTTP 服务监听配置.
+// ServerConfig HTTP 服务监听及站点展示信息配置.
 type ServerConfig struct {
-	Host string `json:"host"`
-	Port int    `json:"port"`
+	Host   string `json:"host"`
+	Port   int    `json:"port"`
+	Name   string `json:"name"`
+	Hoster string `json:"hoster"`
+	Notes  string `json:"notes"`
 }
 
 // MySQLConfig MySQL 数据库连接配置.

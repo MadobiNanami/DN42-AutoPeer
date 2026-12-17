@@ -17,13 +17,23 @@ import (
 	"autopeer/database"
 	_ "autopeer/database/mysql"
 	_ "autopeer/database/sqlite"
+	"autopeer/global"
 	"autopeer/postLog"
 	"autopeer/server"
 )
 
-// main 按初始化顺序加载配置、检查数据目录、执行数据库自检并启动 HTTP 服务.
+// CommitHash 与 BuildTime 在编译阶段通过 -ldflags 注入.
+var (
+	CommitHash string
+	BuildTime  string
+)
+
+// main 按初始化顺序加载配置、写入全局信息、检查数据目录、执行数据库自检并启动 HTTP 服务.
 func main() {
-	configPath := flag.String("config", "config.json", "path to server configuration file")
+	global.SetBuildInfo(CommitHash, BuildTime)
+
+	configPath := flag.String("c", "config.json", "path to server configuration file")
+	flag.StringVar(configPath, "config", "config.json", "path to server configuration file")
 	flag.Parse()
 
 	postLog.InitLogBroadcaster()
@@ -33,7 +43,14 @@ func main() {
 		postLog.Fatal(fmt.Sprintf("failed to load config (%s): %v", *configPath, err))
 		os.Exit(1)
 	}
+
+	global.InitRuntime(*configPath, cfg)
+	global.ApplyServerMetadata(cfg.Server.Name, cfg.Server.Hoster, cfg.Server.Notes)
 	postLog.SetDebugMode(cfg.Debug)
+
+	sw := global.GetSoftwareInfo()
+	postLog.Info(fmt.Sprintf("%s %s starting...", sw.Name, sw.FullVersion()))
+	postLog.Info(fmt.Sprintf("build time: %s, hoster: %s", sw.BuildTime, sw.ServerHoster))
 
 	if err := config.EnsureUserdataDir(cfg); err != nil {
 		postLog.Fatal(fmt.Sprintf("failed to check or initialize userdataDir: %v", err))
@@ -71,8 +88,10 @@ func main() {
 	}
 
 	go func() {
-		postLog.Info(fmt.Sprintf("DN42-AutoPeer HTTP server started on %s", cfg.ListenAddr()))
+		global.SetOnline(true)
+		postLog.Info(fmt.Sprintf("%s HTTP server started on %s", sw.Name, cfg.ListenAddr()))
 		if serveErr := httpServer.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			global.SetOnline(false)
 			postLog.Fatal(fmt.Sprintf("HTTP server exited unexpectedly: %v", serveErr))
 			os.Exit(1)
 		}
@@ -81,6 +100,7 @@ func main() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-sigCh
+	global.SetOnline(false)
 	postLog.Info(fmt.Sprintf("received signal (%s), shutting down gracefully...", sig))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -88,5 +108,5 @@ func main() {
 	if err := httpServer.Shutdown(ctx); err != nil {
 		postLog.Error(fmt.Sprintf("failed to shutdown HTTP server: %v", err))
 	}
-	postLog.Info("DN42-AutoPeer server stopped")
+	postLog.Info(fmt.Sprintf("%s server stopped", sw.Name))
 }
