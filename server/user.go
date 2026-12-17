@@ -1,4 +1,4 @@
-// 本文件实现用户与鉴权模块的全部 HTTP 接口处理函数, 包括本地注册登录、OAuth2 回调、资料编辑、ASN 绑定与账号注销.
+// 本文件实现用户与鉴权模块的全部 HTTP 接口处理函数, 包括本地注册登录、多源 OAuth2 回调与原子多 ASN 同步、资料编辑、多 ASN 绑定/解绑与账号注销.
 package server
 
 import (
@@ -97,7 +97,7 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleUserLogin 处理 POST /api/v1/user/login 本地账号登录请求并签发 Bearer Token.
+// handleUserLogin 处理 POST /api/v1/user/login 本地账号登录请求并签发 Bearer Token, 对未知用户执行等时防枚举校验.
 // w: HTTP 响应写入器; r: HTTP 请求对象.
 func (s *Server) handleUserLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -122,6 +122,8 @@ func (s *Server) handleUserLogin(w http.ResponseWriter, r *http.Request) {
 	user, err := s.db.GetUserByUsername(req.Username)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
+			// 执行虚拟 bcrypt 校验以消除用户名存在性时序差异.
+			_ = auth.VerifyPassword("", req.Password)
 			writeError(w, http.StatusUnauthorized, "invalid username or password")
 			return
 		}
@@ -166,12 +168,13 @@ func (s *Server) handleUserLogout(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, "logout successful", nil)
 }
 
-// handleUserOAuthLogin 处理 POST /api/v1/user/oauthLogin Kioubit DN42 OAuth2 回调登录并自动同步 ASN 列表.
+// handleUserOAuthLogin 处理 POST /api/v1/user/oauthLogin 多源 OAuth2 (默认 Kioubit DN42) 回调登录并原子同步名下全部有效 ASN.
 // w: HTTP 响应写入器; r: HTTP 请求对象.
 func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Code  string `json:"code"`
-		State string `json:"state"`
+		Code     string `json:"code"`
+		State    string `json:"state"`
+		Provider string `json:"provider"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -180,6 +183,7 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 	req.Code = strings.TrimSpace(req.Code)
 	req.State = strings.TrimSpace(req.State)
+	req.Provider = strings.TrimSpace(req.Provider)
 	if err := security.ValidateOAuthParam("code", req.Code); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -188,24 +192,37 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if req.Provider != "" {
+		if err := security.CheckSafeInput("provider", req.Provider); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 
-	provider, err := s.oauthRegistry.Get(auth.ProviderKioubit)
+	provider, err := s.oauthRegistry.Get(req.Provider)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
+	if err := s.oauthRegistry.ConsumeCode(provider.Name(), req.Code); err != nil {
+		postLog.Warning(fmt.Sprintf("rejected replayed oauth code (provider=%s): %v", provider.Name(), err))
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
 	oauthInfo, err := provider.ExchangeAndFetch(r.Context(), req.Code)
 	if err != nil {
-		postLog.Warning(fmt.Sprintf("kioubit oauth2 login verification failed: %v", err))
+		postLog.Warning(fmt.Sprintf("oauth2 login verification failed (provider=%s): %v", provider.Name(), err))
 		writeError(w, http.StatusUnauthorized, fmt.Sprintf("oauth2 verification failed: %v", err))
 		return
 	}
 
-	user, err := s.db.GetUserByOAuth("kioubit", oauthInfo.Sub)
+	providerName := provider.Name()
+	user, err := s.db.GetUserByOAuth(providerName, oauthInfo.Sub)
 	if err != nil {
 		if !errors.Is(err, database.ErrNotFound) {
-			postLog.Error(fmt.Sprintf("failed to query oauth user (sub=%s): %v", oauthInfo.Sub, err))
+			postLog.Error(fmt.Sprintf("failed to query oauth user (provider=%s sub=%s): %v", providerName, oauthInfo.Sub, err))
 			writeError(w, http.StatusInternalServerError, "failed to query user")
 			return
 		}
@@ -248,7 +265,7 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 				PasswordHash:  placeholderHash,
 				Email:         email,
 				Role:          string(auth.RoleUser),
-				OAuthProvider: "kioubit",
+				OAuthProvider: providerName,
 				OAuthSub:      oauthInfo.Sub,
 				Creator:       "oauth",
 			})
@@ -258,9 +275,15 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 			if !errors.Is(createErr, database.ErrAlreadyExists) {
 				break
 			}
+			// 若因并发回调已由另一请求创建同一外部账号, 直接回查复用.
+			if existingUser, fetchErr := s.db.GetUserByOAuth(providerName, oauthInfo.Sub); fetchErr == nil {
+				user = existingUser
+				createErr = nil
+				break
+			}
 		}
 		if createErr != nil {
-			postLog.Error(fmt.Sprintf("failed to create oauth user (sub=%s): %v", oauthInfo.Sub, createErr))
+			postLog.Error(fmt.Sprintf("failed to create oauth user (provider=%s sub=%s): %v", providerName, oauthInfo.Sub, createErr))
 			writeError(w, http.StatusInternalServerError, "failed to create oauth user")
 			return
 		}
@@ -270,15 +293,17 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if security.ValidateMntner(mntner) != nil {
 		mntner = ""
 	}
-	for _, asn := range oauthInfo.ASNs {
-		if syncErr := s.db.UpsertUserASN(&database.UserASN{
-			UserID:     user.ID,
-			ASN:        asn,
-			Mntner:     mntner,
-			VerifiedBy: "kioubit_oauth",
-		}); syncErr != nil {
-			postLog.Warning(fmt.Sprintf("skipped syncing oauth ASN (userId=%d asn=%d): %v", user.ID, asn, syncErr))
-		}
+	normalizedASNs := auth.NormalizeDN42ASNs(oauthInfo.ASNs)
+	verifiedBy := providerName + "_oauth"
+
+	syncRes, err := s.db.SyncOAuthASNs(user.ID, mntner, verifiedBy, normalizedASNs)
+	if err != nil {
+		postLog.Error(fmt.Sprintf("failed to sync oauth ASNs (userId=%d provider=%s): %v", user.ID, providerName, err))
+		writeError(w, http.StatusInternalServerError, "failed to sync ASN list")
+		return
+	}
+	if len(syncRes.Conflicts) > 0 {
+		postLog.Warning(fmt.Sprintf("oauth ASN sync skipped conflicting ASNs already owned by other users (userId=%d conflicts=%v)", user.ID, syncRes.Conflicts))
 	}
 
 	asns, err := s.db.ListUserASNs(user.ID)
@@ -295,8 +320,11 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.recordAudit(user.ID, "user.oauth_login", "user", user.ID, true, fmt.Sprintf("provider=kioubit synced_asns=%d", len(oauthInfo.ASNs)))
-	postLog.Info(fmt.Sprintf("oauth user logged in and synced ASNs: id=%d username=%s asns=%d", user.ID, user.Username, len(asns)))
+	s.recordAudit(user.ID, "user.oauth_login", "user", user.ID, true,
+		fmt.Sprintf("provider=%s added=%d updated=%d removed=%d conflicts=%d",
+			providerName, len(syncRes.Added), len(syncRes.Updated), len(syncRes.Removed), len(syncRes.Conflicts)))
+	postLog.Info(fmt.Sprintf("oauth user logged in and synced ASNs: id=%d username=%s provider=%s totalAsns=%d",
+		user.ID, user.Username, providerName, len(asns)))
 
 	writeSuccess(w, "oauth login successful", map[string]any{
 		"token":    token,
@@ -392,82 +420,178 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, "profile updated", nil)
 }
 
-// handleUserBindASN 处理 POST /api/v1/user/bindAsn 请求, 支持管理员免校验绑定以及普通用户通过 OAuth 校验或刷新名下 ASN.
+// handleUserBindASN 处理 POST /api/v1/user/bindAsn 请求, 支持管理员免校验绑定/解绑, 普通用户通过 OAuth 验证绑定或全量刷新名下 ASN.
 // w: HTTP 响应写入器; r: HTTP 请求对象.
 func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	var req struct {
-		ASN              int64  `json:"asn"`
-		Mntner           string `json:"mntner"`
-		OAuthAccessToken string `json:"oauthAccessToken"`
-		UserID           int64  `json:"userId"`
+		ASN              auth.FlexASN `json:"asn"`
+		Action           string       `json:"action"`
+		Mntner           string       `json:"mntner"`
+		Provider         string       `json:"provider"`
+		OAuthAccessToken string       `json:"oauthAccessToken"`
+		UserID           int64        `json:"userId"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	if err := security.ValidateDN42ASN(req.ASN); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action == "" {
+		action = "bind"
+	}
+	if action != "bind" && action != "unbind" {
+		writeError(w, http.StatusBadRequest, "action must be either 'bind' or 'unbind'")
 		return
 	}
+
 	req.Mntner = strings.TrimSpace(req.Mntner)
 	if err := security.ValidateMntner(req.Mntner); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	req.Provider = strings.TrimSpace(req.Provider)
+	if req.Provider != "" {
+		if err := security.CheckSafeInput("provider", req.Provider); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 
+	isAdmin := auth.Role(user.Role) == auth.RoleAdmin
 	targetUserID := user.ID
+	if isAdmin && req.UserID > 0 && req.UserID != user.ID {
+		if _, err := s.db.GetUserByID(req.UserID); err != nil {
+			if errors.Is(err, database.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "target user not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to query target user")
+			return
+		}
+		targetUserID = req.UserID
+	}
+
+	asn := req.ASN.Int64()
+
+	// 支持安全解绑无活跃 Peer 占用的 ASN.
+	if action == "unbind" {
+		if err := security.ValidateDN42ASN(asn); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := s.db.DeleteUserASN(targetUserID, asn); err != nil {
+			if errors.Is(err, database.ErrASNInUse) {
+				writeError(w, http.StatusConflict, err.Error())
+				return
+			}
+			if errors.Is(err, database.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "ASN binding not found")
+				return
+			}
+			postLog.Error(fmt.Sprintf("failed to unbind user ASN (userId=%d asn=%d): %v", targetUserID, asn, err))
+			writeError(w, http.StatusInternalServerError, "failed to unbind ASN")
+			return
+		}
+
+		asns, err := s.db.ListUserASNs(targetUserID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load ASN list")
+			return
+		}
+		s.recordAudit(user.ID, "user.unbind_asn", "user", targetUserID, true, fmt.Sprintf("asn=%d", asn))
+		postLog.Info(fmt.Sprintf("ASN unbound: operator=%d targetUser=%d asn=%d", user.ID, targetUserID, asn))
+		writeSuccess(w, "ASN unbound successfully", map[string]any{
+			"asns": buildUserASNViews(asns),
+		})
+		return
+	}
+
+	// 普通用户若未指定单个 ASN 但提供了 OAuth AccessToken, 执行全量多 ASN 原子刷新.
+	req.OAuthAccessToken = strings.TrimSpace(req.OAuthAccessToken)
+	if asn == 0 && req.OAuthAccessToken != "" {
+		if err := security.ValidateOAuthParam("oauthAccessToken", req.OAuthAccessToken); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		provider, pErr := s.oauthRegistry.Get(req.Provider)
+		if pErr != nil {
+			writeError(w, http.StatusBadRequest, pErr.Error())
+			return
+		}
+		oauthInfo, err := provider.FetchUserInfo(r.Context(), req.OAuthAccessToken)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, fmt.Sprintf("oauth ASN refresh failed: %v", err))
+			return
+		}
+		mntner := req.Mntner
+		if mntner == "" && security.ValidateMntner(oauthInfo.Mntner) == nil {
+			mntner = oauthInfo.Mntner
+		}
+		syncRes, err := s.db.SyncOAuthASNs(targetUserID, mntner, provider.Name()+"_oauth", auth.NormalizeDN42ASNs(oauthInfo.ASNs))
+		if err != nil {
+			postLog.Error(fmt.Sprintf("failed to refresh user ASNs via oauth (userId=%d): %v", targetUserID, err))
+			writeError(w, http.StatusInternalServerError, "failed to refresh ASN list")
+			return
+		}
+		asns, err := s.db.ListUserASNs(targetUserID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load ASN list")
+			return
+		}
+		s.recordAudit(user.ID, "user.refresh_asns", "user", targetUserID, true,
+			fmt.Sprintf("provider=%s added=%d updated=%d removed=%d", provider.Name(), len(syncRes.Added), len(syncRes.Updated), len(syncRes.Removed)))
+		writeSuccess(w, "ASN list refreshed successfully", map[string]any{
+			"asns": buildUserASNViews(asns),
+		})
+		return
+	}
+
+	if err := security.ValidateDN42ASN(asn); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	verifiedBy := "kioubit_oauth"
 	mntner := req.Mntner
 
-	if auth.Role(user.Role) == auth.RoleAdmin {
+	if isAdmin {
 		verifiedBy = "admin"
-		if req.UserID > 0 && req.UserID != user.ID {
-			if _, err := s.db.GetUserByID(req.UserID); err != nil {
-				if errors.Is(err, database.ErrNotFound) {
-					writeError(w, http.StatusNotFound, "target user not found")
-					return
-				}
-				writeError(w, http.StatusInternalServerError, "failed to query target user")
-				return
-			}
-			targetUserID = req.UserID
-		}
 	} else {
 		// 普通用户不可绕过所有权校验直接声明未认证 ASN.
-		req.OAuthAccessToken = strings.TrimSpace(req.OAuthAccessToken)
 		if req.OAuthAccessToken != "" {
 			if err := security.ValidateOAuthParam("oauthAccessToken", req.OAuthAccessToken); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			provider, pErr := s.oauthRegistry.Get(auth.ProviderKioubit)
+			provider, pErr := s.oauthRegistry.Get(req.Provider)
 			if pErr != nil {
 				writeError(w, http.StatusBadRequest, pErr.Error())
 				return
 			}
 			oauthInfo, err := provider.FetchUserInfo(r.Context(), req.OAuthAccessToken)
 			if err != nil {
-				writeError(w, http.StatusUnauthorized, fmt.Sprintf("kioubit oauth ASN verification failed: %v", err))
+				writeError(w, http.StatusUnauthorized, fmt.Sprintf("oauth ASN verification failed: %v", err))
 				return
 			}
 			matched := false
 			for _, a := range oauthInfo.ASNs {
-				if a == req.ASN {
+				if a == asn {
 					matched = true
 					break
 				}
 			}
 			if !matched {
-				writeError(w, http.StatusForbidden, "ASN is not owned by the authenticated Kioubit OAuth maintainer")
+				writeError(w, http.StatusForbidden, "ASN is not owned by the authenticated OAuth maintainer")
 				return
 			}
+			verifiedBy = provider.Name() + "_oauth"
 			if mntner == "" && security.ValidateMntner(oauthInfo.Mntner) == nil {
 				mntner = oauthInfo.Mntner
 			}
 		} else {
-			existing, err := s.db.GetUserASNByASN(req.ASN)
+			existing, err := s.db.GetUserASNByASN(asn)
 			if err != nil {
 				if errors.Is(err, database.ErrNotFound) {
 					writeError(w, http.StatusForbidden, "binding a new ASN requires Kioubit OAuth verification or admin privileges")
@@ -489,7 +613,7 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.db.UpsertUserASN(&database.UserASN{
 		UserID:     targetUserID,
-		ASN:        req.ASN,
+		ASN:        asn,
 		Mntner:     mntner,
 		VerifiedBy: verifiedBy,
 	}); err != nil {
@@ -497,7 +621,7 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "ASN is already bound to another user")
 			return
 		}
-		postLog.Error(fmt.Sprintf("failed to bind user ASN (userId=%d asn=%d): %v", targetUserID, req.ASN, err))
+		postLog.Error(fmt.Sprintf("failed to bind user ASN (userId=%d asn=%d): %v", targetUserID, asn, err))
 		writeError(w, http.StatusInternalServerError, "failed to bind ASN")
 		return
 	}
@@ -509,8 +633,8 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.recordAudit(user.ID, "user.bind_asn", "user", targetUserID, true, fmt.Sprintf("asn=%d verifiedBy=%s", req.ASN, verifiedBy))
-	postLog.Info(fmt.Sprintf("ASN bound: operator=%d targetUser=%d asn=%d verifiedBy=%s", user.ID, targetUserID, req.ASN, verifiedBy))
+	s.recordAudit(user.ID, "user.bind_asn", "user", targetUserID, true, fmt.Sprintf("asn=%d verifiedBy=%s", asn, verifiedBy))
+	postLog.Info(fmt.Sprintf("ASN bound: operator=%d targetUser=%d asn=%d verifiedBy=%s", user.ID, targetUserID, asn, verifiedBy))
 
 	writeSuccess(w, "ASN bound successfully", map[string]any{
 		"asns": buildUserASNViews(asns),

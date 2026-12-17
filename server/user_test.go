@@ -362,3 +362,105 @@ func TestBindASNAndDestroyFlow(t *testing.T) {
 		t.Fatalf("错误 HTTP 方法预期 405 JSON 失败响应, 实际 code=%d resp=%+v", code, methodResp)
 	}
 }
+
+// TestOAuthReplayAndMultiASNManagement 验证 OAuth 授权码防重放、二次登录多 ASN 增量/清理同步、FlexASN 绑定解绑以及限流与查询参数 XSS 防护.
+// t: Go 测试上下文对象.
+func TestOAuthReplayAndMultiASNManagement(t *testing.T) {
+	oauthCall := 0
+	oauthMux := http.NewServeMux()
+	oauthMux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok_multi"})
+	})
+	oauthMux.HandleFunc("/oauth/userinfo", func(w http.ResponseWriter, r *http.Request) {
+		oauthCall++
+		asns := []any{4242424001, "AS4242424002"}
+		if oauthCall >= 2 {
+			// 第二次同步移除了 4002 并新增了 4003.
+			asns = []any{4242424001, 4242424003}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"sub":      "sub-multi-asn",
+			"username": "multiasn_peer",
+			"email":    "multi@dn42.example",
+			"mntner":   "MULTI-MNT",
+			"asns":     asns,
+		})
+	})
+	oauthTS := httptest.NewServer(oauthMux)
+	defer oauthTS.Close()
+
+	oauthClient := auth.NewKioubitClient(config.KioubitOAuthConfig{
+		ClientID:     "cid",
+		ClientSecret: "csecret",
+		TokenURL:     oauthTS.URL + "/oauth/token",
+		UserInfoURL:  oauthTS.URL + "/oauth/userinfo",
+	}, oauthTS.Client())
+
+	srv := newTestServer(t, oauthClient)
+
+	// 1. 首次 OAuth 登录同步 4001 和 4002.
+	code, resp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/oauthLogin", "", map[string]any{
+		"code":  "code_once_1",
+		"state": "state_1",
+	})
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("first oauth login failed: code=%d resp=%+v", code, resp)
+	}
+	token := resp.Data.(map[string]any)["token"].(string)
+
+	// 2. 重放同一 OAuth code 应被拦截返回 401.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/oauthLogin", "", map[string]any{
+		"code":  "code_once_1",
+		"state": "state_1",
+	})
+	if code != http.StatusUnauthorized {
+		t.Fatalf("replayed oauth code expected 401, got %d", code)
+	}
+
+	// 3. 使用新 code 再次登录触发多 ASN 对账同步 (保留 4001, 移除 4002, 新增 4003).
+	code, resp2 := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/oauthLogin", "", map[string]any{
+		"code":  "code_once_2",
+		"state": "state_2",
+	})
+	if code != http.StatusOK || !resp2.Success {
+		t.Fatalf("second oauth login failed: code=%d resp=%+v", code, resp2)
+	}
+	asns := resp2.Data.(map[string]any)["asns"].([]any)
+	if len(asns) != 2 {
+		t.Fatalf("expected 2 reconciled ASNs after second login, got %+v", asns)
+	}
+
+	// 4. 使用带 AS 前缀的 FlexASN 解绑 4003.
+	code, unbindResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", token, map[string]any{
+		"asn":    "AS4242424003",
+		"action": "unbind",
+	})
+	if code != http.StatusOK || !unbindResp.Success {
+		t.Fatalf("unbind ASN failed: code=%d resp=%+v", code, unbindResp)
+	}
+	if len(unbindResp.Data.(map[string]any)["asns"].([]any)) != 1 {
+		t.Fatalf("expected 1 ASN remaining after unbind, got %+v", unbindResp.Data)
+	}
+
+	// 5. URL 查询参数含 XSS 载荷应被中间件直接拒绝.
+	code, _ = doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo?x=<script>alert(1)</script>", token, nil)
+	if code != http.StatusBadRequest {
+		t.Fatalf("XSS query param expected 400, got %d", code)
+	}
+
+	// 6. 鉴权接口超出限流阈值应返回 429.
+	srv.SetAuthRateLimit(2, time.Minute)
+	for i := 0; i < 2; i++ {
+		_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+			"username": "nobody",
+			"password": "WrongPassword123!",
+		})
+	}
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "nobody",
+		"password": "WrongPassword123!",
+	})
+	if code != http.StatusTooManyRequests {
+		t.Fatalf("rate limit exceeded expected 429, got %d", code)
+	}
+}
