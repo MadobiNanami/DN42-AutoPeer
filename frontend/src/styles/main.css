@@ -1,0 +1,328 @@
+/* 本文件定义 DN42-AutoPeer 前端的颜色与字体设计令牌、基础排版以及通用表单与表格样式. */
+
+:root {
+  --paper: #f6f8fa;
+  --surface: #ffffff;
+  --plate: #14212b;
+  --plate-surface: #1b2d3b;
+  --plate-line: #2b4254;
+  --plate-text: #eef3f7;
+  --plate-muted: #9db0c0;
+  --ink: #14212b;
+  --muted: #526475;
+  --signal: #0b5cad;
+  --signal-hover: #084785;
+  --signal-soft: #e9f2fb;
+  --line: #d4dee7;
+  --line-strong: #b4c4d3;
+  --ok: #157347;
+  --ok-soft: #e8f5ee;
+  --warn: #9a5b00;
+  --warn-soft: #fdf3e3;
+  --danger: #b42318;
+  --danger-hover: #8f1b12;
+  --danger-soft: #fdeceb;
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius: 4px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+h2 {
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+h3 {
+  font-size: 0.98rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+p {
+  max-width: 72ch;
+}
+
+a {
+  color: var(--signal);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+/* 协议编号、ASN 与代码类文本使用等宽对齐数字. */
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* 通用表单控件 */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.field-hint {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  background-color: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--ink);
+}
+
+.input::placeholder {
+  color: #8294a5;
+}
+
+.input:focus {
+  border-color: var(--signal);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--signal-soft);
+}
+
+.input:disabled {
+  background-color: var(--paper);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+/* 按钮层级: 主操作、次级描边、危险操作 */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background-color: var(--signal);
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--signal-hover);
+}
+
+.btn-secondary {
+  background-color: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background-color: var(--paper);
+}
+
+.btn-danger {
+  background-color: var(--danger);
+  color: #ffffff;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: var(--danger-hover);
+}
+
+.btn-ghost-danger {
+  background-color: transparent;
+  border-color: var(--line);
+  color: var(--danger);
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 0.825rem;
+}
+
+.btn-ghost-danger:hover:not(:disabled) {
+  background-color: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+/* 状态反馈条与内联标签 */
+.notice {
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border-left: 3px solid var(--signal);
+  background-color: var(--signal-soft);
+  font-size: 0.875rem;
+  color: var(--ink);
+}
+
+.notice-error {
+  border-left-color: var(--danger);
+  background-color: var(--danger-soft);
+  color: var(--danger);
+}
+
+.notice-ok {
+  border-left-color: var(--ok);
+  background-color: var(--ok-soft);
+  color: var(--ok);
+}
+
+.notice-warn {
+  border-left-color: var(--warn);
+  background-color: var(--warn-soft);
+  color: var(--warn);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  font-size: 0.78rem;
+  font-weight: 500;
+  border: 1px solid var(--line);
+  background-color: var(--paper);
+  color: var(--ink);
+}
+
+.badge-ok {
+  border-color: #b7dfc9;
+  background-color: var(--ok-soft);
+  color: var(--ok);
+}
+
+.badge-signal {
+  border-color: #bdd6f0;
+  background-color: var(--signal-soft);
+  color: var(--signal);
+}
+
+/* 结构化分割与数据表 */
+.section-block {
+  padding: 28px 0;
+  border-top: 1px solid var(--line);
+}
+
+.section-block:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.data-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-top: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line);
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.9rem;
+}
+
+.data-table th {
+  padding: 10px 12px;
+  font-weight: 500;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  background-color: var(--paper);
+  white-space: nowrap;
+}
+
+.data-table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
