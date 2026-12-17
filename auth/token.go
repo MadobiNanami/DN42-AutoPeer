@@ -1,7 +1,8 @@
-// 本文件实现 HS256 JWT 令牌签发、校验、吊销管理以及基于 bcrypt 的密码哈希工具函数.
+// 本文件实现 HS256 JWT 令牌签发、校验、后台吊销清理以及防时序攻击的 bcrypt 密码哈希工具.
 package auth
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -17,13 +18,18 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+const maxFutureSkewSeconds = 60
+
 var (
-	// ErrInvalidToken 表示令牌格式非法或签名无效.
+	// ErrInvalidToken 表示令牌格式非法、签名无效或签发时间异常.
 	ErrInvalidToken = errors.New("invalid token")
 	// ErrTokenExpired 表示令牌已过期.
 	ErrTokenExpired = errors.New("token expired")
 	// ErrTokenRevoked 表示令牌已被注销或吊销.
 	ErrTokenRevoked = errors.New("token revoked")
+
+	dummyHashOnce sync.Once
+	dummyHash     []byte
 )
 
 // Claims JWT 令牌载荷声明结构.
@@ -37,7 +43,7 @@ type Claims struct {
 	ExpireAt   int64  `json:"exp"`
 }
 
-// TokenManager 管理 JWT 令牌签发、验证与内存吊销表.
+// TokenManager 管理 JWT 令牌签发、验证与带过期回收的内存吊销表.
 type TokenManager struct {
 	secret        []byte
 	ttl           time.Duration
@@ -60,9 +66,53 @@ func NewTokenManager(secret string, ttl time.Duration) *TokenManager {
 	}
 }
 
+// StartCleaner 启动后台定时协程清理已过期的吊销记录, 防止长期运行内存无限增长.
+// ctx: 控制清理协程退出的上下文; interval: 清理周期 (小于等于 0 时默认 10 分钟).
+func (tm *TokenManager) StartCleaner(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = 10 * time.Minute
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				tm.PruneExpired()
+			}
+		}
+	}()
+}
+
+// PruneExpired 立即清理已过期的单令牌吊销条目以及超过令牌有效期上限的用户级吊销时间戳.
+func (tm *TokenManager) PruneExpired() {
+	now := time.Now().UTC()
+	nowUnix := now.Unix()
+	cutoffLimit := now.Add(-tm.ttl - time.Minute).UnixNano()
+
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	for jti, exp := range tm.revokedJTIs {
+		if exp <= nowUnix {
+			delete(tm.revokedJTIs, jti)
+		}
+	}
+	for uid, revokedAtNs := range tm.revokedBefore {
+		if revokedAtNs < cutoffLimit {
+			delete(tm.revokedBefore, uid)
+		}
+	}
+}
+
 // GenerateToken 为指定用户签发新的 HS256 JWT 令牌及过期时间.
 // userID: 用户唯一 ID; username: 用户名; role: 用户当前角色.
 func (tm *TokenManager) GenerateToken(userID int64, username string, role Role) (string, time.Time, error) {
+	if userID <= 0 {
+		return "", time.Time{}, errors.New("invalid user id for token generation")
+	}
+
 	jtiBytes := make([]byte, 16)
 	if _, err := rand.Read(jtiBytes); err != nil {
 		return "", time.Time{}, fmt.Errorf("failed to generate token id: %w", err)
@@ -96,7 +146,7 @@ func (tm *TokenManager) GenerateToken(userID int64, username string, role Role) 
 	return unsigned + "." + sig, exp, nil
 }
 
-// ParseAndValidate 解析并校验 JWT 令牌签名、有效期与吊销状态.
+// ParseAndValidate 解析并校验 JWT 令牌签名、头部类型、签发时间、有效期与吊销状态.
 // tokenStr: 待校验的 JWT 字符串.
 func (tm *TokenManager) ParseAndValidate(tokenStr string) (*Claims, error) {
 	parts := strings.Split(tokenStr, ".")
@@ -113,7 +163,7 @@ func (tm *TokenManager) ParseAndValidate(tokenStr string) (*Claims, error) {
 		Alg string `json:"alg"`
 		Typ string `json:"typ"`
 	}
-	if err := json.Unmarshal(headerBytes, &header); err != nil || header.Alg != "HS256" {
+	if err := json.Unmarshal(headerBytes, &header); err != nil || header.Alg != "HS256" || (header.Typ != "" && header.Typ != "JWT") {
 		return nil, ErrInvalidToken
 	}
 
@@ -140,6 +190,9 @@ func (tm *TokenManager) ParseAndValidate(tokenStr string) (*Claims, error) {
 	}
 
 	nowUnix := time.Now().UTC().Unix()
+	if claims.IssuedAt > nowUnix+maxFutureSkewSeconds {
+		return nil, ErrInvalidToken
+	}
 	if nowUnix >= claims.ExpireAt {
 		return nil, ErrTokenExpired
 	}
@@ -156,7 +209,7 @@ func (tm *TokenManager) ParseAndValidate(tokenStr string) (*Claims, error) {
 	return &claims, nil
 }
 
-// RevokeToken 将单个令牌标识加入吊销列表并顺带清理已过期条目.
+// RevokeToken 将单个令牌标识加入吊销列表并清理已过期条目.
 // jti: 令牌唯一标识; expireAtUnix: 该令牌的过期 Unix 时间戳.
 func (tm *TokenManager) RevokeToken(jti string, expireAtUnix int64) {
 	nowUnix := time.Now().UTC().Unix()
@@ -190,10 +243,22 @@ func HashPassword(password string) (string, error) {
 	return string(hashed), nil
 }
 
-// VerifyPassword 校验明文密码是否与存储的 bcrypt 哈希值匹配.
-// hash: 数据库中存储的密码哈希; password: 用户提交的明文密码.
+// VerifyPassword 校验明文密码是否与存储的 bcrypt 哈希值匹配; 当 hash 为空时仍执行等时虚拟校验以防止用户名时序枚举.
+// hash: 数据库中存储的密码哈希 (为空时执行虚拟哈希比对并返回 false); password: 用户提交的明文密码.
 func VerifyPassword(hash, password string) bool {
-	if hash == "" || password == "" {
+	if hash == "" {
+		dummyHashOnce.Do(func() {
+			h, err := bcrypt.GenerateFromPassword([]byte("autopeer-dummy-timing-guard"), bcrypt.DefaultCost)
+			if err == nil {
+				dummyHash = h
+			}
+		})
+		if len(dummyHash) > 0 {
+			_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		}
+		return false
+	}
+	if password == "" {
 		return false
 	}
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
