@@ -121,3 +121,97 @@ func TestSQLiteLifecycleAndUserCRUD(t *testing.T) {
 		t.Fatalf("注销后关联 ASN 应一并删除, 实际: %v", err)
 	}
 }
+
+// TestMultiASNSyncAndDeleteProtection 验证多 ASN 事务同步、冲突跳过、管理员绑定保留以及活跃 Peer 删除保护.
+// t: Go 测试上下文对象.
+func TestMultiASNSyncAndDeleteProtection(t *testing.T) {
+	cfg := &config.Config{
+		UserdataDir: t.TempDir(),
+		Database: config.DatabaseConfig{
+			Type:       "sqlite",
+			SQLiteFile: "multi_asn.db",
+		},
+	}
+
+	ctrl, err := database.NewController(cfg)
+	if err != nil {
+		t.Fatalf("failed to init sqlite controller: %v", err)
+	}
+	defer ctrl.Close()
+
+	u1, err := ctrl.CreateOAuthUser(&database.User{
+		Username:      "oauth_u1",
+		PasswordHash:  "hash1",
+		Email:         "u1@dn42.example",
+		OAuthProvider: "kioubit",
+		OAuthSub:      "sub-u1",
+	})
+	if err != nil {
+		t.Fatalf("failed to create u1: %v", err)
+	}
+	u2, err := ctrl.CreateOAuthUser(&database.User{
+		Username:      "oauth_u2",
+		PasswordHash:  "hash2",
+		Email:         "u2@dn42.example",
+		OAuthProvider: "kioubit",
+		OAuthSub:      "sub-u2",
+	})
+	if err != nil {
+		t.Fatalf("failed to create u2: %v", err)
+	}
+
+	// 1. 管理员为 u1 绑定一个固定 ASN, u2 占有一个冲突 ASN.
+	if err := ctrl.UpsertUserASN(&database.UserASN{
+		UserID:     u1.ID,
+		ASN:        4242421000,
+		Mntner:     "ADMIN-PINNED",
+		VerifiedBy: "admin",
+	}); err != nil {
+		t.Fatalf("failed to bind admin ASN: %v", err)
+	}
+	if err := ctrl.UpsertUserASN(&database.UserASN{
+		UserID:     u2.ID,
+		ASN:        4242422000,
+		Mntner:     "U2-MNT",
+		VerifiedBy: "kioubit_oauth",
+	}); err != nil {
+		t.Fatalf("failed to bind u2 ASN: %v", err)
+	}
+
+	// 2. 初次 OAuth 同步: u1 获得 1001 和 1002, 2000 冲突被跳过.
+	res1, err := ctrl.SyncOAuthASNs(u1.ID, "U1-MNT", "kioubit_oauth", []int64{4242421001, 4242421002, 4242422000})
+	if err != nil {
+		t.Fatalf("first sync failed: %v", err)
+	}
+	if len(res1.Added) != 2 || len(res1.Conflicts) != 1 || res1.Conflicts[0] != 4242422000 {
+		t.Fatalf("unexpected first sync result: %+v", res1)
+	}
+
+	owned, err := ctrl.HasUserASN(u1.ID, 4242421001)
+	if err != nil || !owned {
+		t.Fatalf("expected u1 to own 4242421001, owned=%v err=%v", owned, err)
+	}
+
+	// 3. 二次 OAuth 同步: 1002 被移出 Maintainer, 新增 1003; admin 绑定的 1000 必须保留.
+	res2, err := ctrl.SyncOAuthASNs(u1.ID, "U1-MNT-V2", "kioubit_oauth", []int64{4242421001, 4242421003})
+	if err != nil {
+		t.Fatalf("second sync failed: %v", err)
+	}
+	if len(res2.Added) != 1 || len(res2.Updated) != 1 || len(res2.Removed) != 1 || res2.Removed[0] != 4242421002 {
+		t.Fatalf("unexpected second sync result: %+v", res2)
+	}
+
+	stillAdminOwned, _ := ctrl.HasUserASN(u1.ID, 4242421000)
+	if !stillAdminOwned {
+		t.Fatalf("admin-bound ASN 4242421000 must not be pruned by OAuth sync")
+	}
+
+	// 4. 删除无活跃 Peer 的 ASN 应成功.
+	if err := ctrl.DeleteUserASN(u1.ID, 4242421003); err != nil {
+		t.Fatalf("failed to unbind unused ASN: %v", err)
+	}
+	ownedAfterDel, _ := ctrl.HasUserASN(u1.ID, 4242421003)
+	if ownedAfterDel {
+		t.Fatalf("ASN 4242421003 should no longer be owned after delete")
+	}
+}

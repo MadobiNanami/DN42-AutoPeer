@@ -11,7 +11,17 @@ var (
 	ErrNotFound = errors.New("record not found")
 	// ErrAlreadyExists 表示违反唯一约束导致记录冲突.
 	ErrAlreadyExists = errors.New("record already exists")
+	// ErrASNInUse 表示目标 ASN 仍关联有活跃 Peer, 禁止解绑.
+	ErrASNInUse = errors.New("ASN is currently in use by peers")
 )
+
+// ASNSyncResult 记录一次 OAuth 多 ASN 事务同步的变更摘要.
+type ASNSyncResult struct {
+	Added     []int64
+	Updated   []int64
+	Removed   []int64
+	Conflicts []int64
+}
 
 // User 对应 users 表中的系统用户记录.
 type User struct {

@@ -56,6 +56,9 @@ func (c *Controller) Close() error {
 // CreateLocalUser 校验字段安全性后创建本地用户 (首用户自动设为 admin).
 // user: 待创建的本地用户对象.
 func (c *Controller) CreateLocalUser(user *User) (*User, error) {
+	if user == nil {
+		return nil, fmt.Errorf("user must not be nil")
+	}
 	if err := security.CheckSQLInjection("username", user.Username); err != nil {
 		return nil, err
 	}
@@ -68,6 +71,9 @@ func (c *Controller) CreateLocalUser(user *User) (*User, error) {
 // CreateOAuthUser 校验字段安全性后创建 OAuth 用户.
 // user: 待创建的 OAuth 用户对象.
 func (c *Controller) CreateOAuthUser(user *User) (*User, error) {
+	if user == nil {
+		return nil, fmt.Errorf("user must not be nil")
+	}
 	if err := security.CheckSQLInjection("username", user.Username); err != nil {
 		return nil, err
 	}
@@ -157,6 +163,9 @@ func (c *Controller) GetUserASNByASN(asn int64) (*UserASN, error) {
 // UpsertUserASN 校验 ASN 与 Maintainer 安全性后绑定或刷新用户 ASN.
 // item: 待绑定或刷新的 UserASN 对象.
 func (c *Controller) UpsertUserASN(item *UserASN) error {
+	if item == nil {
+		return fmt.Errorf("user ASN record must not be nil")
+	}
 	if err := security.ValidateDN42ASN(item.ASN); err != nil {
 		return err
 	}
@@ -169,9 +178,56 @@ func (c *Controller) UpsertUserASN(item *UserASN) error {
 	return c.db.UpsertUserASN(item)
 }
 
+// HasUserASN 校验参数后检查指定用户是否已持有目标 DN42 ASN.
+// userID: 目标用户 ID; asn: 目标 DN42 ASN.
+func (c *Controller) HasUserASN(userID, asn int64) (bool, error) {
+	if userID <= 0 {
+		return false, nil
+	}
+	if err := security.ValidateDN42ASN(asn); err != nil {
+		return false, err
+	}
+	return c.db.HasUserASN(userID, asn)
+}
+
+// DeleteUserASN 校验参数后安全解绑用户的 DN42 ASN (若仍有活跃 Peer 使用则拒绝).
+// userID: 目标用户 ID; asn: 待解绑的 DN42 ASN.
+func (c *Controller) DeleteUserASN(userID, asn int64) error {
+	if userID <= 0 {
+		return ErrNotFound
+	}
+	if err := security.ValidateDN42ASN(asn); err != nil {
+		return err
+	}
+	return c.db.DeleteUserASN(userID, asn)
+}
+
+// SyncOAuthASNs 校验全部输入字段后, 原子同步 OAuth 返回的权威 DN42 ASN 列表.
+// userID: 目标用户 ID; mntner: Maintainer 名称; verifiedBy: 验证方式标识; asns: 待同步的 DN42 ASN 列表.
+func (c *Controller) SyncOAuthASNs(userID int64, mntner, verifiedBy string, asns []int64) (*ASNSyncResult, error) {
+	if userID <= 0 {
+		return nil, ErrNotFound
+	}
+	if err := security.CheckSQLInjection("mntner", mntner); err != nil {
+		return nil, err
+	}
+	if err := security.CheckSQLInjection("verified_by", verifiedBy); err != nil {
+		return nil, err
+	}
+	for _, asn := range asns {
+		if err := security.ValidateDN42ASN(asn); err != nil {
+			return nil, err
+		}
+	}
+	return c.db.SyncOAuthASNs(userID, mntner, verifiedBy, asns)
+}
+
 // CreateAuditLog 校验输入安全性后写入操作审计日志.
 // entry: 待写入的审计日志对象.
 func (c *Controller) CreateAuditLog(entry *AuditLog) error {
+	if entry == nil {
+		return fmt.Errorf("audit log entry must not be nil")
+	}
 	if err := security.CheckSQLInjection("action", entry.Action); err != nil {
 		return err
 	}

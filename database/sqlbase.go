@@ -95,9 +95,28 @@ func (b *BaseSQL) CreateLocalUser(user *User) (*User, error) {
 	return &created, nil
 }
 
-// CreateOAuthUser 创建通过第三方 OAuth 登录自动生成的用户记录.
+// CreateOAuthUser 在事务中创建通过第三方 OAuth 登录自动生成的用户记录, 并防止同一外部标识重复建号.
 // user: 待写入的 OAuth 用户实体.
 func (b *BaseSQL) CreateOAuthUser(user *User) (*User, error) {
+	tx, err := b.DB.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if user.OAuthProvider != "" && user.OAuthSub != "" {
+		var existing int64
+		if err := tx.QueryRow(
+			`SELECT COUNT(*) FROM users WHERE oauth_provider = ? AND oauth_sub = ?`,
+			user.OAuthProvider, user.OAuthSub,
+		).Scan(&existing); err != nil {
+			return nil, fmt.Errorf("failed to check existing oauth user: %w", err)
+		}
+		if existing > 0 {
+			return nil, ErrAlreadyExists
+		}
+	}
+
 	now := time.Now().UTC()
 	role := user.Role
 	if role == "" {
@@ -108,7 +127,7 @@ func (b *BaseSQL) CreateOAuthUser(user *User) (*User, error) {
 		creator = "oauth"
 	}
 
-	res, err := b.DB.Exec(
+	res, err := tx.Exec(
 		`INSERT INTO users (username, password_hash, email, role, oauth_provider, oauth_sub, creator, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		user.Username, user.PasswordHash, user.Email, role, user.OAuthProvider, user.OAuthSub, creator, now, now,
@@ -123,6 +142,9 @@ func (b *BaseSQL) CreateOAuthUser(user *User) (*User, error) {
 	id, err := res.LastInsertId()
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch inserted oauth user id: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("failed to commit oauth user transaction: %w", err)
 	}
 
 	created := *user
@@ -371,6 +393,170 @@ func (b *BaseSQL) UpsertUserASN(item *UserASN) error {
 		return fmt.Errorf("failed to commit ASN binding transaction: %w", err)
 	}
 	return nil
+}
+
+// HasUserASN 检查指定用户是否已绑定目标 DN42 ASN.
+// userID: 目标用户 ID; asn: 目标 DN42 ASN.
+func (b *BaseSQL) HasUserASN(userID, asn int64) (bool, error) {
+	var count int64
+	if err := b.DB.QueryRow(
+		`SELECT COUNT(*) FROM user_asns WHERE user_id = ? AND asn = ?`,
+		userID, asn,
+	).Scan(&count); err != nil {
+		return false, fmt.Errorf("failed to check user ASN ownership: %w", err)
+	}
+	return count > 0, nil
+}
+
+// DeleteUserASN 在事务中解绑指定用户的 DN42 ASN; 若名下仍有使用该 ASN 的 Peer 记录则返回 ErrASNInUse.
+// userID: 目标用户 ID; asn: 待解绑的 DN42 ASN.
+func (b *BaseSQL) DeleteUserASN(userID, asn int64) error {
+	tx, err := b.DB.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var peerCount int64
+	if err := tx.QueryRow(
+		`SELECT COUNT(*) FROM peers WHERE user_id = ? AND asn = ?`,
+		userID, asn,
+	).Scan(&peerCount); err != nil {
+		return fmt.Errorf("failed to count peers using ASN: %w", err)
+	}
+	if peerCount > 0 {
+		return ErrASNInUse
+	}
+
+	res, err := tx.Exec(`DELETE FROM user_asns WHERE user_id = ? AND asn = ?`, userID, asn)
+	if err != nil {
+		return fmt.Errorf("failed to delete user ASN binding: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err == nil && affected == 0 {
+		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit ASN deletion transaction: %w", err)
+	}
+	return nil
+}
+
+// SyncOAuthASNs 在单个事务中将 OAuth 返回的权威 ASN 列表同步至指定用户: 新增/更新有效项, 跳过他人冲突项, 清理无关联 Peer 的过期 OAuth 绑定且保留 admin 绑定.
+// userID: 目标用户 ID; mntner: Maintainer 名称; verifiedBy: 验证方式标识 (如 kioubit_oauth); asns: 已过滤去重的有效 DN42 ASN 列表.
+func (b *BaseSQL) SyncOAuthASNs(userID int64, mntner, verifiedBy string, asns []int64) (*ASNSyncResult, error) {
+	tx, err := b.DB.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	result := &ASNSyncResult{
+		Added:     make([]int64, 0),
+		Updated:   make([]int64, 0),
+		Removed:   make([]int64, 0),
+		Conflicts: make([]int64, 0),
+	}
+
+	incomingSet := make(map[int64]struct{}, len(asns))
+	now := time.Now().UTC()
+
+	for _, asn := range asns {
+		if _, dup := incomingSet[asn]; dup {
+			continue
+		}
+		incomingSet[asn] = struct{}{}
+
+		var existingID, existingUserID int64
+		var existingVerifiedBy string
+		qErr := tx.QueryRow(
+			`SELECT id, user_id, verified_by FROM user_asns WHERE asn = ?`,
+			asn,
+		).Scan(&existingID, &existingUserID, &existingVerifiedBy)
+
+		switch {
+		case errors.Is(qErr, sql.ErrNoRows):
+			if _, insErr := tx.Exec(
+				`INSERT INTO user_asns (user_id, asn, mntner, verified_by, created_at) VALUES (?, ?, ?, ?, ?)`,
+				userID, asn, mntner, verifiedBy, now,
+			); insErr != nil {
+				if b.IsDuplicateErr != nil && b.IsDuplicateErr(insErr) {
+					result.Conflicts = append(result.Conflicts, asn)
+					continue
+				}
+				return nil, fmt.Errorf("failed to insert synced ASN %d: %w", asn, insErr)
+			}
+			result.Added = append(result.Added, asn)
+		case qErr != nil:
+			return nil, fmt.Errorf("failed to query ASN %d during sync: %w", asn, qErr)
+		default:
+			if existingUserID != userID {
+				result.Conflicts = append(result.Conflicts, asn)
+				continue
+			}
+			// 保留管理员手动绑定标记, 仅刷新 Maintainer 与普通 OAuth 绑定记录.
+			nextVerifiedBy := verifiedBy
+			if existingVerifiedBy == "admin" {
+				nextVerifiedBy = "admin"
+			}
+			if _, updErr := tx.Exec(
+				`UPDATE user_asns SET mntner = ?, verified_by = ? WHERE id = ?`,
+				mntner, nextVerifiedBy, existingID,
+			); updErr != nil {
+				return nil, fmt.Errorf("failed to update synced ASN %d: %w", asn, updErr)
+			}
+			result.Updated = append(result.Updated, asn)
+		}
+	}
+
+	// 清理该用户下不再由当前 OAuth 返回且无活跃 Peer 依赖的旧 OAuth 绑定.
+	rows, err := tx.Query(
+		`SELECT id, asn FROM user_asns WHERE user_id = ? AND verified_by = ?`,
+		userID, verifiedBy,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query existing oauth ASNs for reconciliation: %w", err)
+	}
+	type staleBinding struct {
+		id  int64
+		asn int64
+	}
+	var staleList []staleBinding
+	for rows.Next() {
+		var sb staleBinding
+		if scanErr := rows.Scan(&sb.id, &sb.asn); scanErr != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("failed to scan existing oauth ASN: %w", scanErr)
+		}
+		if _, stillPresent := incomingSet[sb.asn]; !stillPresent {
+			staleList = append(staleList, sb)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("failed to close existing oauth ASN rows: %w", err)
+	}
+
+	for _, sb := range staleList {
+		var peerCount int64
+		if cntErr := tx.QueryRow(
+			`SELECT COUNT(*) FROM peers WHERE user_id = ? AND asn = ?`,
+			userID, sb.asn,
+		).Scan(&peerCount); cntErr != nil {
+			return nil, fmt.Errorf("failed to check active peers before pruning ASN %d: %w", sb.asn, cntErr)
+		}
+		if peerCount > 0 {
+			continue
+		}
+		if _, delErr := tx.Exec(`DELETE FROM user_asns WHERE id = ?`, sb.id); delErr != nil {
+			return nil, fmt.Errorf("failed to prune stale oauth ASN %d: %w", sb.asn, delErr)
+		}
+		result.Removed = append(result.Removed, sb.asn)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("failed to commit oauth ASN sync transaction: %w", err)
+	}
+	return result, nil
 }
 
 // CreateAuditLog 写入一条系统操作审计日志记录.

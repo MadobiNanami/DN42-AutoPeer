@@ -26,7 +26,10 @@ type Database interface {
 
 	ListUserASNs(userID int64) ([]UserASN, error)
 	GetUserASNByASN(asn int64) (*UserASN, error)
+	HasUserASN(userID, asn int64) (bool, error)
 	UpsertUserASN(item *UserASN) error
+	DeleteUserASN(userID, asn int64) error
+	SyncOAuthASNs(userID int64, mntner, verifiedBy string, asns []int64) (*ASNSyncResult, error)
 
 	CreateAuditLog(entry *AuditLog) error
 }
