@@ -65,19 +65,20 @@ type BirdTemplateData struct {
 
 // BirdNodeParams 传入 BIRD 2 模板渲染的节点配置参数.
 type BirdNodeParams struct {
-	Name          string
-	Region        string
-	RouterID      string
-	DN42ASN       int64
-	LocalDN42IPv4 string
-	LocalDN42IPv6 string
-	OwnNetsV4     []string
-	OwnNetsV6     []string
-	IntraNetsV4   []string
-	IntraNetsV6   []string
-	RPKIServers   []string
-	InitSystem    string
-	BirdService   string
+	Name           string
+	Region         string
+	RouterID       string
+	DN42ASN        int64
+	LocalDN42IPv4  string
+	LocalDN42IPv6  string
+	OwnNetsV4      []string
+	OwnNetsV6      []string
+	IntraNetsV4    []string
+	IntraNetsV6    []string
+	RPKIServers    []string
+	InitSystem     string
+	BirdService    string
+	LocalMirrorDir string
 }
 
 // BirdInitResult 记录一次节点 BIRD 2 初始化部署的返回结果.
@@ -245,6 +246,13 @@ func (d *Deployer) InitNodeBird(ctx context.Context, sshCfg sshclient.ConnectCon
 		if startErr != nil {
 			detail := strings.TrimSpace(strings.Join([]string{reloadOut, reloadErrOut, startOut, startErrOut}, " "))
 			return result, fmt.Errorf("bird config validated but reload/start failed: %s", detail)
+		}
+	}
+
+	// 下发并重载成功后, 在本地持久化完全一致的 BIRD 配置镜像, 供后续参数编辑按原文区间精确替换并同步.
+	if params.LocalMirrorDir != "" {
+		if mirrorErr := SaveLocalBirdMirror(params.LocalMirrorDir, rendered); mirrorErr != nil {
+			postLog.Warning(fmt.Sprintf("bird initialized on node %s but failed to save local config mirror: %v", params.Name, mirrorErr))
 		}
 	}
 

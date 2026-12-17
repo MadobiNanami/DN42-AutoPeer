@@ -346,9 +346,16 @@ async function handleSubmit() {
       if (form.wgPrivKey) {
         payload.wgPrivKey = form.wgPrivKey
       }
-      await nodesApi.edit(payload)
-      pushToast('Node changes saved', 'ok')
-      emit('saved', null)
+      const res = await nodesApi.edit(payload)
+      const data = res.data || {}
+      if (data.birdSyncError) {
+        pushToast('Node saved, but BIRD 2 config sync failed. Check node details.', 'error', 5000)
+      } else if (data.birdSynced) {
+        pushToast('Node changes saved and BIRD 2 synced', 'ok')
+      } else {
+        pushToast('Node changes saved', 'ok')
+      }
+      emit('saved', { ...data, isEdit: true })
     } else {
       payload.wgPrivKey = form.wgPrivKey
       payload.autoInitBird = form.autoInitBird

@@ -18,22 +18,23 @@ import (
 	"autopeer/sshclient"
 )
 
-// nodeBirdParams 将数据库 Node 实体转换为 deployer 使用的 BIRD 2 渲染参数 (含已探测的 Init System 与服务名).
-func nodeBirdParams(n *database.Node) deployer.BirdNodeParams {
+// nodeBirdParams 将数据库 Node 实体转换为 deployer 使用的 BIRD 2 渲染参数 (含已探测的 Init System、服务名与本地配置镜像目录).
+func (s *Server) nodeBirdParams(n *database.Node) deployer.BirdNodeParams {
 	return deployer.BirdNodeParams{
-		Name:          n.Name,
-		Region:        n.Region,
-		RouterID:      n.RouterID,
-		DN42ASN:       n.DN42ASN,
-		LocalDN42IPv4: n.LocalDN42IPv4,
-		LocalDN42IPv6: n.LocalDN42IPv6,
-		OwnNetsV4:     n.DN42OwnNetsV4,
-		OwnNetsV6:     n.DN42OwnNetsV6,
-		IntraNetsV4:   n.IntraNetsV4,
-		IntraNetsV6:   n.IntraNetsV6,
-		RPKIServers:   n.RPKIServers,
-		InitSystem:    n.SystemInfo.InitSystem,
-		BirdService:   n.SystemInfo.BirdService,
+		Name:           n.Name,
+		Region:         n.Region,
+		RouterID:       n.RouterID,
+		DN42ASN:        n.DN42ASN,
+		LocalDN42IPv4:  n.LocalDN42IPv4,
+		LocalDN42IPv6:  n.LocalDN42IPv6,
+		OwnNetsV4:      n.DN42OwnNetsV4,
+		OwnNetsV6:      n.DN42OwnNetsV6,
+		IntraNetsV4:    n.IntraNetsV4,
+		IntraNetsV6:    n.IntraNetsV6,
+		RPKIServers:    n.RPKIServers,
+		InitSystem:     n.SystemInfo.InitSystem,
+		BirdService:    n.SystemInfo.BirdService,
+		LocalMirrorDir: deployer.NodeBirdMirrorDir(s.cfg.UserdataDir, n.ID),
 	}
 }
 
@@ -414,7 +415,7 @@ func (s *Server) handleNodesAdd(w http.ResponseWriter, r *http.Request) {
 
 			if autoInit {
 				initCtx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
-				initRes, initErr := s.deployer.InitNodeBird(initCtx, sshCfg, nodeBirdParams(created), true)
+				initRes, initErr := s.deployer.InitNodeBird(initCtx, sshCfg, s.nodeBirdParams(created), true)
 				cancel()
 				if initRes != nil {
 					birdCheckOutput = initRes.BirdCheckOutput
@@ -722,10 +723,49 @@ func (s *Server) handleNodesEdit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.recordAudit(user.ID, "node.edit", "node", updated.ID, true, fmt.Sprintf("name=%s status=%s keyRotated=%t", updated.Name, updated.Status, oldKeyPath != ""))
-	postLog.Info(fmt.Sprintf("node updated: id=%d name=%s status=%s", updated.ID, updated.Name, updated.Status))
+	// 若本次修改涉及 BIRD 2 参数, 先在本地配置镜像中按原文区间精确替换, 再原子同步至远端并重载.
+	oldBirdParams := s.nodeBirdParams(existing)
+	newBirdParams := s.nodeBirdParams(&updated)
+	birdSynced := false
+	birdCheckOutput := ""
+	birdSyncError := ""
+	updatedFiles := []string{}
 
-	writeSuccess(w, "node updated", nil)
+	if deployer.BirdConfigChanged(oldBirdParams, newBirdParams) && s.deployer != nil && updated.BirdInitialized {
+		sshCfg, cfgErr := s.buildNodeSSHConfig(&updated)
+		if cfgErr != nil {
+			birdSyncError = cfgErr.Error()
+		} else {
+			syncCtx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+			syncRes, syncErr := s.deployer.SyncNodeBirdChanges(syncCtx, sshCfg, newBirdParams.LocalMirrorDir, oldBirdParams, newBirdParams)
+			cancel()
+			if syncRes != nil {
+				birdSynced = syncRes.BirdSynced
+				birdCheckOutput = syncRes.BirdCheckOutput
+				if len(syncRes.UpdatedFiles) > 0 {
+					updatedFiles = syncRes.UpdatedFiles
+				}
+			}
+			if syncErr != nil {
+				birdSyncError = syncErr.Error()
+				postLog.Warning(fmt.Sprintf("node updated (id=%d name=%s) but BIRD config sync failed: %v", updated.ID, updated.Name, syncErr))
+			}
+		}
+	}
+
+	s.recordAudit(user.ID, "node.edit", "node", updated.ID, true, fmt.Sprintf("name=%s status=%s keyRotated=%t birdSynced=%t files=%d", updated.Name, updated.Status, oldKeyPath != "", birdSynced, len(updatedFiles)))
+	postLog.Info(fmt.Sprintf("node updated: id=%d name=%s status=%s birdSynced=%t", updated.ID, updated.Name, updated.Status, birdSynced))
+
+	respData := map[string]any{
+		"nodeId":          updated.ID,
+		"birdSynced":      birdSynced,
+		"updatedFiles":    updatedFiles,
+		"birdCheckOutput": birdCheckOutput,
+	}
+	if birdSyncError != "" {
+		respData["birdSyncError"] = birdSyncError
+	}
+	writeSuccess(w, "node updated", respData)
 }
 
 // handleNodesDelete 处理 DELETE /api/v1/nodes/delete 请求, 删除节点记录并清理其本地托管私钥文件.
@@ -773,6 +813,9 @@ func (s *Server) handleNodesDelete(w http.ResponseWriter, r *http.Request) {
 
 	if rmErr := sshclient.RemovePrivateKeyFromDisk(s.cfg.UserdataDir, keyPath); rmErr != nil {
 		postLog.Warning(fmt.Sprintf("node deleted (id=%d) but failed to remove local ssh key file: %v", nodeID, rmErr))
+	}
+	if rmErr := deployer.RemoveLocalBirdMirror(s.cfg.UserdataDir, nodeID); rmErr != nil {
+		postLog.Warning(fmt.Sprintf("node deleted (id=%d) but failed to remove local bird mirror: %v", nodeID, rmErr))
 	}
 
 	s.recordAudit(user.ID, "node.delete", "node", nodeID, true, "node and managed ssh key removed")
@@ -886,7 +929,7 @@ func (s *Server) handleNodesInitBird(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 
-	initRes, err := s.deployer.InitNodeBird(ctx, sshCfg, nodeBirdParams(n), forceBackup)
+	initRes, err := s.deployer.InitNodeBird(ctx, sshCfg, s.nodeBirdParams(n), forceBackup)
 	if err != nil {
 		detail := err.Error()
 		if initRes != nil && initRes.BirdCheckOutput != "" {

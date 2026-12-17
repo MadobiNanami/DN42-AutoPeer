@@ -404,16 +404,31 @@ function closeForm() {
   editingNode.value = null
 }
 
-// 保存节点后刷新列表, 若新增返回 BIRD 检查输出则展示详情.
-async function handleFormSaved(addData) {
+// 保存节点后刷新列表, 若新增或编辑触发了 BIRD 检查或同步结果则展示详情.
+async function handleFormSaved(saveData) {
   closeForm()
   await loadNodes()
-  if (addData?.nodeId) {
-    await inspectNode(addData.nodeId)
-    if (addData.birdCheckOutput) {
-      opTitle.value = addData.birdInitialized ? 'BIRD 2 auto-init output' : 'BIRD 2 auto-init warning'
-      opOutput.value = addData.birdCheckOutput
-      opError.value = !addData.birdInitialized
+  if (saveData?.isEdit) {
+    const targetId = saveData.nodeId || selectedNode.value?.id
+    if (targetId) {
+      await inspectNode(targetId)
+    }
+    if (saveData.birdSyncError) {
+      opTitle.value = 'BIRD 2 config sync failed (rolled back)'
+      opOutput.value = saveData.birdSyncError
+      opError.value = true
+    } else if (saveData.birdSynced) {
+      const files = Array.isArray(saveData.updatedFiles) ? saveData.updatedFiles.join(', ') : ''
+      opTitle.value = 'BIRD 2 configuration synced'
+      opOutput.value = `Updated files: ${files || 'none'}\nPre-check: ${saveData.birdCheckOutput || 'passed'}`
+      opError.value = false
+    }
+  } else if (saveData?.nodeId) {
+    await inspectNode(saveData.nodeId)
+    if (saveData.birdCheckOutput) {
+      opTitle.value = saveData.birdInitialized ? 'BIRD 2 auto-init output' : 'BIRD 2 auto-init warning'
+      opOutput.value = saveData.birdCheckOutput
+      opError.value = !saveData.birdInitialized
     }
   } else if (selectedNode.value) {
     await inspectNode(selectedNode.value.id)

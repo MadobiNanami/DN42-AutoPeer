@@ -207,15 +207,29 @@ func TestSSHKeyUtilsAndNodesFullFlow(t *testing.T) {
 		t.Fatalf("regular user nodeInfo leaked sensitive fields: %+v", userNodeInfo)
 	}
 
-	// 7. 管理员编辑节点切换维护模式并轮换为自定义私钥.
+	// 7. 管理员编辑节点切换维护模式、修改 BIRD 参数 (RouterID/ASN/网段/RPKI) 并轮换为自定义私钥, 验证本地镜像精确替换并同步远端.
 	code, editResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/nodes/edit", adminToken, map[string]any{
 		"nodeId":        nodeID,
 		"status":        "maintenance",
 		"maxPeers":      120,
+		"routerId":      "172.22.100.99",
+		"dn42Asn":       "AS4242425555",
+		"dn42OwnNetsV4": []string{"172.22.100.0/24", "172.22.101.0/24"},
+		"rpkiServers":   []string{"rpki2.dn42.us:8082"},
 		"sshPrivateKey": statelessPriv,
 	})
 	if code != http.StatusOK || !editResp.Success {
 		t.Fatalf("nodes/edit failed: code=%d resp=%+v", code, editResp)
+	}
+	editData := editResp.Data.(map[string]any)
+	if editData["birdSynced"] != true {
+		t.Fatalf("expected nodes/edit to sync changed BIRD configs: %+v", editData)
+	}
+	if !strings.Contains(mockExec.writtenFiles["/etc/bird/bird.conf"], "router id 172.22.100.99;") ||
+		!strings.Contains(mockExec.writtenFiles["/etc/bird/dn42/defs.conf"], "define DN42_OWNAS       = 4242425555;") ||
+		!strings.Contains(mockExec.writtenFiles["/etc/bird/dn42/static.conf"], "route 172.22.101.0/24 reject;") ||
+		!strings.Contains(mockExec.writtenFiles["/etc/bird/dn42/rpki.conf"], `remote "rpki2.dn42.us" port 8082;`) {
+		t.Fatalf("expected updated BIRD files on remote node after edit: bird=%q defs=%q", mockExec.writtenFiles["/etc/bird/bird.conf"], mockExec.writtenFiles["/etc/bird/dn42/defs.conf"])
 	}
 
 	// 8. 测试 SSH 连通性与手动 initBird.
