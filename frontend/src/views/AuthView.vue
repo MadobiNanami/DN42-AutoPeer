@@ -1,4 +1,4 @@
-<!-- 本页面提供本地账号登录、本地注册 (首用户自动成为管理员) 以及 Kioubit DN42 OAuth2 回调登录入口. -->
+<!-- 本页面提供本地账号登录、本地注册与邮箱验证码激活以及 Kioubit DN42 OAuth2 回调登录入口. -->
 <template>
   <div class="auth-layout">
     <AuthPlate />
@@ -30,6 +30,14 @@
           <button
             type="button"
             class="mode-tab"
+            :class="{ active: activeTab === 'verify' }"
+            @click="switchTab('verify')"
+          >
+            Verify email
+          </button>
+          <button
+            type="button"
+            class="mode-tab"
             :class="{ active: activeTab === 'oauth' }"
             @click="switchTab('oauth')"
           >
@@ -38,7 +46,20 @@
         </nav>
 
         <div v-if="errorMessage" class="notice notice-error" role="alert">
-          {{ errorMessage }}
+          <div>{{ errorMessage }}</div>
+          <div v-if="pendingVerifyPrompt" class="inline-action">
+            <button
+              type="button"
+              class="btn btn-secondary btn-compact"
+              @click="goToVerifyFromLogin"
+            >
+              Verify email now
+            </button>
+          </div>
+        </div>
+
+        <div v-if="infoMessage" class="notice notice-ok">
+          {{ infoMessage }}
         </div>
 
         <!-- 本地登录表单 -->
@@ -79,7 +100,7 @@
         <!-- 本地注册表单 -->
         <form v-if="activeTab === 'register'" class="auth-form" @submit.prevent="submitRegister">
           <div class="notice">
-            If no accounts exist yet, the first registered account automatically receives administrator permissions.
+            If no accounts exist yet, the first registered account automatically receives administrator permissions. Email verification is required before signing in.
           </div>
 
           <div class="field">
@@ -125,6 +146,49 @@
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="submitting">
               {{ submitting ? 'Creating account...' : 'Create account' }}
+            </button>
+          </div>
+        </form>
+
+        <!-- 注册邮箱验证码激活表单 -->
+        <form v-if="activeTab === 'verify'" class="auth-form" @submit.prevent="submitVerifyEmail">
+          <div class="field">
+            <label class="field-label" for="verify-account">Username or email</label>
+            <input
+              id="verify-account"
+              v-model.trim="verifyForm.identifier"
+              type="text"
+              class="input"
+              placeholder="alice_dn42 or noc@example.dn42"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="verify-code">Verification code</label>
+            <input
+              id="verify-code"
+              v-model.trim="verifyForm.code"
+              type="text"
+              inputmode="numeric"
+              maxlength="12"
+              class="input mono"
+              placeholder="6-digit code from your email"
+              required
+            />
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" :disabled="submitting">
+              {{ submitting ? 'Verifying...' : 'Verify email' }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="resending || !verifyForm.identifier"
+              @click="resendCode"
+            >
+              {{ resending ? 'Sending...' : 'Resend code' }}
             </button>
           </div>
         </form>
@@ -196,7 +260,10 @@ const router = useRouter()
 
 const activeTab = ref(route.name === 'register' ? 'register' : 'login')
 const submitting = ref(false)
+const resending = ref(false)
 const errorMessage = ref('')
+const infoMessage = ref('')
+const pendingVerifyPrompt = ref(false)
 
 const loginForm = reactive({
   username: '',
@@ -209,12 +276,16 @@ const registerForm = reactive({
   password: ''
 })
 
+const verifyForm = reactive({
+  identifier: '',
+  code: ''
+})
+
 const oauthForm = reactive({
   code: '',
   state: ''
 })
 
-// 若构建环境配置了 VITE_KIOUBIT_CLIENT_ID, 自动生成标准 Kioubit OAuth2 授权跳转地址.
 const kioubitAuthorizeUrl = computed(() => {
   const clientId = (import.meta.env.VITE_KIOUBIT_CLIENT_ID || '').trim()
   if (!clientId) {
@@ -250,24 +321,32 @@ watch(
 
 const headingText = computed(() => {
   if (activeTab.value === 'register') return 'Create local account'
+  if (activeTab.value === 'verify') return 'Verify your email'
   if (activeTab.value === 'oauth') return 'Kioubit DN42 OAuth2'
   return 'Sign in to AutoPeer'
 })
 
 const subtitleText = computed(() => {
   if (activeTab.value === 'register') {
-    return 'Register a local account for administrative access or manual ASN management.'
+    return 'Register a local account and confirm your email address with a verification code.'
+  }
+  if (activeTab.value === 'verify') {
+    return 'Enter the 6-digit verification code sent to your registered email address to unlock sign-in.'
   }
   if (activeTab.value === 'oauth') {
     return 'Verify maintainer ownership and import your DN42 ASNs automatically.'
   }
-  return 'Use your local AutoPeer credentials to manage bound ASNs and account security.'
+  return 'Use your verified AutoPeer credentials to manage peers, edge nodes, and bound ASNs.'
 })
 
-// 切换登录、注册或 OAuth 标签页并同步对应路径.
-function switchTab(tab) {
+// 切换认证标签页并清理瞬时错误提示.
+function switchTab(tab, keepInfo = false) {
   activeTab.value = tab
   errorMessage.value = ''
+  pendingVerifyPrompt.value = false
+  if (!keepInfo) {
+    infoMessage.value = ''
+  }
   if (tab === 'register' && route.path !== '/register') {
     router.replace('/register')
   } else if (tab === 'login' && route.path !== '/login') {
@@ -275,18 +354,33 @@ function switchTab(tab) {
   }
 }
 
-// 解析登录成功后应跳转的目标路由.
+function goToVerifyFromLogin() {
+  verifyForm.identifier = loginForm.username
+  verifyForm.code = ''
+  switchTab('verify')
+}
+
+function buildIdentifierPayload(identifier) {
+  const val = (identifier || '').trim()
+  if (val.includes('@')) {
+    return { email: val }
+  }
+  return { username: val }
+}
+
 function nextRoute() {
   const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
   if (redirect && redirect.startsWith('/') && !redirect.startsWith('//')) {
     return redirect
   }
-  return '/asns'
+  return '/peers'
 }
 
-// 提交本地账号密码登录请求.
+// 提交本地账号密码登录请求, 若邮箱未验证则引导至验证流程.
 async function submitLogin() {
   errorMessage.value = ''
+  infoMessage.value = ''
+  pendingVerifyPrompt.value = false
   submitting.value = true
   try {
     const res = await userApi.login({
@@ -299,14 +393,19 @@ async function submitLogin() {
     await router.replace(nextRoute())
   } catch (err) {
     errorMessage.value = err.message || 'Sign in failed'
+    if (err.data?.requiresEmailVerification) {
+      pendingVerifyPrompt.value = true
+      verifyForm.identifier = err.data.username || loginForm.username
+    }
   } finally {
     submitting.value = false
   }
 }
 
-// 提交本地账号注册请求, 成功后切回登录页并预填用户名.
+// 提交本地注册请求, 成功后自动进入邮箱验证码确认界面.
 async function submitRegister() {
   errorMessage.value = ''
+  infoMessage.value = ''
   submitting.value = true
   try {
     const res = await userApi.register({
@@ -315,11 +414,20 @@ async function submitRegister() {
       password: registerForm.password
     })
     const role = res.data?.role || 'user'
-    pushToast(`Account created with ${role} role`, 'ok')
+    verifyForm.identifier = registerForm.username
+    verifyForm.code = ''
     loginForm.username = registerForm.username
     loginForm.password = ''
     registerForm.password = ''
-    switchTab('login')
+
+    if (res.data?.emailSent) {
+      infoMessage.value = `Account created (${role}). A 6-digit verification code was sent to ${registerForm.email}.`
+      pushToast('Verification code sent', 'ok')
+    } else {
+      infoMessage.value = `Account created (${role}), but the verification email could not be delivered yet: ${res.data?.emailError || 'SMTP is not configured'}.`
+      pushToast('Account created; verify email to sign in', 'info')
+    }
+    switchTab('verify', true)
   } catch (err) {
     errorMessage.value = err.message || 'Account creation failed'
   } finally {
@@ -327,9 +435,50 @@ async function submitRegister() {
   }
 }
 
+// 提交 6 位邮箱验证码并激活账号.
+async function submitVerifyEmail() {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  submitting.value = true
+  try {
+    await userApi.verifyEmail({
+      ...buildIdentifierPayload(verifyForm.identifier),
+      code: verifyForm.code
+    })
+    if (!verifyForm.identifier.includes('@')) {
+      loginForm.username = verifyForm.identifier
+    }
+    verifyForm.code = ''
+    infoMessage.value = 'Email verified. You can now sign in with your password.'
+    pushToast('Email verified', 'ok')
+    switchTab('login', true)
+  } catch (err) {
+    errorMessage.value = err.message || 'Email verification failed'
+  } finally {
+    submitting.value = false
+  }
+}
+
+// 重新发送注册邮箱验证码.
+async function resendCode() {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  resending.value = true
+  try {
+    const res = await userApi.resendVerifyEmail(buildIdentifierPayload(verifyForm.identifier))
+    infoMessage.value = `A new verification code has been sent to ${res.data?.email || 'your registered email'}.`
+    pushToast('Verification code sent', 'ok')
+  } catch (err) {
+    errorMessage.value = err.message || 'Failed to resend verification code'
+  } finally {
+    resending.value = false
+  }
+}
+
 // 提交 OAuth2 授权回调参数并完成 ASN 同步登录.
 async function submitOAuth() {
   errorMessage.value = ''
+  infoMessage.value = ''
   submitting.value = true
   try {
     const res = await userApi.oauthLogin({
@@ -359,7 +508,8 @@ async function submitOAuth() {
 .auth-main {
   display: flex;
   align-items: center;
-  padding: 48px 56px;
+  justify-content: center;
+  padding: 40px 32px;
   background-color: var(--surface);
 }
 
@@ -368,7 +518,7 @@ async function submitOAuth() {
   max-width: 440px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
 }
 
 .auth-heading {
@@ -379,17 +529,18 @@ async function submitOAuth() {
 
 .mode-tabs {
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   border-bottom: 1px solid var(--line);
-  gap: 20px;
 }
 
 .mode-tab {
-  position: relative;
-  padding: 10px 0;
+  padding: 9px 12px;
+  background: none;
   border: none;
-  background: transparent;
+  border-bottom: 2px solid transparent;
   color: var(--muted);
-  font-size: 0.92rem;
+  font-size: 0.88rem;
   font-weight: 500;
   cursor: pointer;
 }
@@ -400,32 +551,35 @@ async function submitOAuth() {
 
 .mode-tab.active {
   color: var(--signal);
-}
-
-.mode-tab.active::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  background-color: var(--signal);
+  border-bottom-color: var(--signal);
 }
 
 .auth-form {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
   padding-top: 4px;
+}
+
+.inline-action {
+  margin-top: 10px;
+}
+
+.btn-compact {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 0.825rem;
 }
 
 .oauth-redirect-box {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: 8px;
 }
 
@@ -433,8 +587,8 @@ async function submitOAuth() {
   display: flex;
   align-items: center;
   gap: 12px;
-  color: var(--muted);
   font-size: 0.82rem;
+  color: var(--muted);
 }
 
 .oauth-divider::before,
@@ -445,13 +599,12 @@ async function submitOAuth() {
   background-color: var(--line);
 }
 
-@media (max-width: 860px) {
+@media (max-width: 820px) {
   .auth-layout {
     grid-template-columns: 1fr;
   }
 
   .auth-main {
-    align-items: flex-start;
     padding: 32px 20px;
   }
 }

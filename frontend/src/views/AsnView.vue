@@ -1,4 +1,4 @@
-<!-- 本页面实现多 DN42 ASN 绑定台账管理, 支持管理员免校验绑定、普通用户 OAuth 验证/全量刷新以及安全解绑. -->
+<!-- 本页面实现多 DN42 ASN 绑定台账管理, 无论管理员还是普通用户均强制通过 Kioubit OAuth、DN42 Registry E-Mail 或 PGP 签名完成所有权验证. -->
 <template>
   <div class="page-stack">
     <section class="section-block">
@@ -6,7 +6,7 @@
         <div>
           <h1>Bound ASNs</h1>
           <p class="muted">
-            Autonomous System Numbers linked to this account for DN42 peering operations.
+            Autonomous System Numbers verified and linked to your account for DN42 peering operations.
           </p>
         </div>
         <button
@@ -26,11 +26,7 @@
       <div v-if="authState.asns.length === 0" class="empty-state">
         <p class="empty-title">No DN42 ASNs bound yet</p>
         <p class="muted">
-          {{
-            isAdmin
-              ? 'Use the form below to bind an AS424242xxxx directly as an administrator.'
-              : 'Sign in with Kioubit OAuth or supply a Kioubit OAuth access token below to import your maintainer ASNs.'
-          }}
+          Verify ownership of your ASN below using Kioubit OAuth, a DN42 Registry contact email code, or a PGP signature matching your maintainer key.
         </p>
       </div>
 
@@ -48,12 +44,9 @@
           <tbody>
             <tr v-for="item in authState.asns" :key="item.asn">
               <td class="mono asn-cell">AS{{ item.asn }}</td>
-              <td class="mono">{{ item.mntner || '—' }}</td>
+              <td class="mono">{{ item.mntner || '-' }}</td>
               <td>
-                <span
-                  class="badge"
-                  :class="item.verifiedBy === 'admin' ? 'badge-signal' : 'badge-ok'"
-                >
+                <span class="badge badge-ok">
                   {{ formatVerification(item.verifiedBy) }}
                 </span>
               </td>
@@ -95,87 +88,279 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h2>Bind or refresh ASN</h2>
+          <h2>Verify and bind ASN</h2>
           <p class="muted">
-            {{
-              isAdmin
-                ? 'Administrators can bind any valid DN42 ASN directly, or specify a target user ID.'
-                : 'Bind a specific ASN using your Kioubit OAuth access token, or leave AS number empty to sync all ASNs under your maintainer.'
-            }}
+            Every account (including administrators) must prove ASN ownership via Kioubit OAuth, DN42 Registry E-Mail, or PGP signature.
           </p>
         </div>
       </div>
 
+      <nav class="sub-tabs" aria-label="ASN verification method">
+        <button
+          type="button"
+          class="sub-tab"
+          :class="{ active: verifyMethod === 'oauth' }"
+          @click="selectMethod('oauth')"
+        >
+          Kioubit OAuth
+        </button>
+        <button
+          type="button"
+          class="sub-tab"
+          :class="{ active: verifyMethod === 'email' }"
+          @click="selectMethod('email')"
+        >
+          Registry E-Mail
+        </button>
+        <button
+          type="button"
+          class="sub-tab"
+          :class="{ active: verifyMethod === 'pgp' }"
+          @click="selectMethod('pgp')"
+        >
+          PGP signature
+        </button>
+      </nav>
+
       <div v-if="formError" class="notice notice-error block-gap" role="alert">
         {{ formError }}
       </div>
+      <div v-if="formInfo" class="notice notice-ok block-gap">
+        {{ formInfo }}
+      </div>
 
-      <form class="asn-form" @submit.prevent="submitBind">
+      <!-- 方式 1: Kioubit OAuth -->
+      <form v-if="verifyMethod === 'oauth'" class="asn-form" @submit.prevent="submitOAuthBind">
         <div class="form-grid">
           <div class="field">
-            <label class="field-label" for="bind-asn">
-              AS number {{ isAdmin ? '' : '(leave blank for full OAuth refresh)' }}
-            </label>
+            <label class="field-label" for="oauth-asn">AS number (optional)</label>
             <input
-              id="bind-asn"
-              v-model.trim="bindForm.asn"
+              id="oauth-asn"
+              v-model.trim="oauthForm.asn"
               type="text"
               class="input mono"
-              placeholder="AS4242421234 or 4242421234"
-              :required="isAdmin"
+              placeholder="Leave blank to sync all owned ASNs"
             />
           </div>
-
           <div class="field">
-            <label class="field-label" for="bind-mntner">Maintainer (optional)</label>
+            <label class="field-label" for="oauth-mntner">Maintainer (optional)</label>
             <input
-              id="bind-mntner"
-              v-model.trim="bindForm.mntner"
+              id="oauth-mntner"
+              v-model.trim="oauthForm.mntner"
               type="text"
               class="input mono"
-              placeholder="EXAMPLE-MNT"
+              placeholder="Auto-filled from OAuth profile"
             />
           </div>
         </div>
 
-        <div v-if="isAdmin" class="field narrow-field">
-          <label class="field-label" for="bind-userid">Target user ID (optional)</label>
+        <div class="field">
+          <label class="field-label" for="oauth-token">Kioubit OAuth access token</label>
           <input
-            id="bind-userid"
-            v-model.trim="bindForm.userId"
-            type="number"
-            min="1"
-            class="input mono"
-            placeholder="Defaults to your own account"
-          />
-        </div>
-
-        <div v-else class="field">
-          <label class="field-label" for="bind-oauth-token">Kioubit OAuth access token</label>
-          <input
-            id="bind-oauth-token"
-            v-model.trim="bindForm.oauthAccessToken"
+            id="oauth-token"
+            v-model.trim="oauthForm.accessToken"
             type="password"
             class="input mono"
-            placeholder="Required to verify a new ASN or refresh all ASNs"
+            placeholder="Bearer access token issued by Kioubit OAuth"
+            required
           />
-          <span class="field-hint">
-            Leave empty only when refreshing metadata for an ASN already bound to your account.
-          </span>
         </div>
 
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" :disabled="binding">
             {{
               binding
-                ? 'Saving...'
-                : !isAdmin && !bindForm.asn && bindForm.oauthAccessToken
-                  ? 'Refresh ASNs from OAuth'
-                  : 'Bind ASN'
+                ? 'Verifying...'
+                : oauthForm.asn
+                  ? 'Verify and bind ASN'
+                  : 'Sync all ASNs from OAuth'
             }}
           </button>
         </div>
       </form>
+
+      <!-- 方式 2: DN42 Registry E-Mail 验证码 -->
+      <div v-else-if="verifyMethod === 'email'" class="asn-form">
+        <div class="lookup-row">
+          <div class="field lookup-input">
+            <label class="field-label" for="email-asn">AS number</label>
+            <input
+              id="email-asn"
+              v-model.trim="registryAsn"
+              type="text"
+              class="input mono"
+              placeholder="AS4242421234"
+            />
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="lookingUp || !registryAsn"
+            @click="lookupRegistry"
+          >
+            {{ lookingUp ? 'Looking up...' : 'Lookup registry' }}
+          </button>
+        </div>
+
+        <div v-if="registryInfo" class="registry-summary">
+          <div>
+            <span class="muted">Maintainer:</span>
+            <span class="mono">{{ registryInfo.mntners?.join(', ') || 'None found' }}</span>
+          </div>
+          <div v-if="registryInfo.registryError" class="notice notice-warn">
+            {{ registryInfo.registryError }}
+          </div>
+          <div v-else-if="!registryInfo.smtpEnabled" class="notice notice-warn">
+            SMTP email delivery is currently disabled on this server. Use Kioubit OAuth or PGP verification, or enable SMTP in System settings.
+          </div>
+          <div v-else-if="registryInfo.emails?.length === 0" class="notice notice-warn">
+            No contact email address was found for AS{{ registryInfo.asn }} in DN42 Registry.
+          </div>
+        </div>
+
+        <div v-if="registryInfo?.emails?.length > 0 && registryInfo.smtpEnabled" class="step-box">
+          <div class="lookup-row">
+            <div class="field lookup-input">
+              <label class="field-label" for="reg-email-select">Registry contact email</label>
+              <select id="reg-email-select" v-model="selectedRegistryEmail" class="input mono">
+                <option v-for="em in registryInfo.emails" :key="em" :value="em">
+                  {{ em }}
+                </option>
+              </select>
+            </div>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="issuingChallenge || !selectedRegistryEmail"
+              @click="requestEmailChallenge"
+            >
+              {{ issuingChallenge ? 'Sending...' : 'Send verification code' }}
+            </button>
+          </div>
+        </div>
+
+        <form v-if="emailChallenge" class="step-box" @submit.prevent="submitEmailBind">
+          <div class="field">
+            <label class="field-label" for="asn-email-code">
+              Verification code sent to <span class="mono">{{ emailChallenge.sentTo }}</span>
+            </label>
+            <input
+              id="asn-email-code"
+              v-model.trim="emailVerifyCode"
+              type="text"
+              inputmode="numeric"
+              class="input mono"
+              placeholder="Enter 6-digit code"
+              required
+            />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" :disabled="binding">
+              {{ binding ? 'Verifying...' : 'Verify and bind ASN' }}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- 方式 3: OpenPGP 签名挑战 -->
+      <div v-else class="asn-form">
+        <div class="lookup-row">
+          <div class="field lookup-input">
+            <label class="field-label" for="pgp-asn">AS number</label>
+            <input
+              id="pgp-asn"
+              v-model.trim="registryAsn"
+              type="text"
+              class="input mono"
+              placeholder="AS4242421234"
+            />
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="lookingUp || !registryAsn"
+            @click="lookupRegistry"
+          >
+            {{ lookingUp ? 'Looking up...' : 'Lookup registry' }}
+          </button>
+        </div>
+
+        <div v-if="registryInfo" class="registry-summary">
+          <div>
+            <span class="muted">Maintainer:</span>
+            <span class="mono">{{ registryInfo.mntners?.join(', ') || 'None found' }}</span>
+          </div>
+          <div v-if="registryInfo.pgpFingerprints?.length > 0">
+            <span class="muted">Registered PGP fingerprints:</span>
+            <div v-for="fp in registryInfo.pgpFingerprints" :key="fp" class="mono fp-line">
+              {{ fp }}
+            </div>
+          </div>
+          <div v-else class="notice notice-warn">
+            {{ registryInfo.registryError || 'No pgp-fingerprint entry was found for this ASN in DN42 Registry.' }}
+          </div>
+        </div>
+
+        <div v-if="registryInfo?.pgpFingerprints?.length > 0" class="form-actions">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="issuingChallenge"
+            @click="requestPgpChallenge"
+          >
+            {{ issuingChallenge ? 'Generating...' : pgpChallenge ? 'Regenerate challenge' : 'Generate challenge' }}
+          </button>
+        </div>
+
+        <form v-if="pgpChallenge" class="step-box" @submit.prevent="submitPgpBind">
+          <div class="code-block-wrap">
+            <div class="code-bar">
+              <span>Challenge text (sign with your registered PGP key)</span>
+              <button
+                type="button"
+                class="btn btn-secondary btn-compact"
+                @click="copyText(pgpChallenge.challengeText, 'Challenge copied')"
+              >
+                Copy challenge
+              </button>
+            </div>
+            <pre class="code-plate mono">{{ pgpChallenge.challengeText }}</pre>
+          </div>
+
+          <span class="field-hint">
+            Example: <span class="mono">gpg --clearsign</span> (paste the full signed block) or <span class="mono">gpg --armor --detach-sign</span>.
+          </span>
+
+          <div class="field">
+            <label class="field-label" for="pgp-sig">PGP clearsigned message or detached signature</label>
+            <textarea
+              id="pgp-sig"
+              v-model.trim="pgpForm.signature"
+              rows="6"
+              class="input mono textarea"
+              placeholder="-----BEGIN PGP SIGNED MESSAGE-----"
+              required
+            ></textarea>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="pgp-pub">ASCII-armored PGP public key (optional if published on keys.openpgp.org)</label>
+            <textarea
+              id="pgp-pub"
+              v-model.trim="pgpForm.publicKey"
+              rows="5"
+              class="input mono textarea"
+              placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----"
+            ></textarea>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" :disabled="binding">
+              {{ binding ? 'Verifying signature...' : 'Verify and bind ASN' }}
+            </button>
+          </div>
+        </form>
+      </div>
     </section>
   </div>
 </template>
@@ -183,39 +368,60 @@
 <script setup>
 import { ref, reactive } from 'vue'
 import { userApi } from '../api/user.js'
-import { authState, isAdmin, fetchCurrentUser, updateBoundAsns } from '../utils/auth.js'
+import { authState, fetchCurrentUser, updateBoundAsns } from '../utils/auth.js'
 import { pushToast } from '../utils/toast.js'
 
 const reloading = ref(false)
 const binding = ref(false)
+const lookingUp = ref(false)
+const issuingChallenge = ref(false)
 const tableError = ref('')
 const formError = ref('')
+const formInfo = ref('')
 const pendingUnbind = ref(null)
 const unbindingAsn = ref(null)
 
-const bindForm = reactive({
-  asn: '',
-  mntner: '',
-  userId: '',
-  oauthAccessToken: ''
+const verifyMethod = ref('oauth')
+const registryAsn = ref('')
+const registryInfo = ref(null)
+const selectedRegistryEmail = ref('')
+
+const emailChallenge = ref(null)
+const emailVerifyCode = ref('')
+
+const pgpChallenge = ref(null)
+const pgpForm = reactive({
+  signature: '',
+  publicKey: ''
 })
 
-// 将后端验证方式标识格式化为易读标签.
+const oauthForm = reactive({
+  asn: '',
+  mntner: '',
+  accessToken: ''
+})
+
+function selectMethod(method) {
+  verifyMethod.value = method
+  formError.value = ''
+  formInfo.value = ''
+}
+
 function formatVerification(verifiedBy) {
-  if (verifiedBy === 'admin') return 'Admin'
   if (verifiedBy === 'kioubit_oauth') return 'Kioubit OAuth'
+  if (verifiedBy === 'email') return 'Registry E-Mail'
+  if (verifiedBy === 'pgp') return 'PGP Signature'
+  if (verifiedBy === 'admin') return 'Admin (Legacy)'
   return verifiedBy || 'Verified'
 }
 
-// 将 RFC3339 时间格式化为紧凑 UTC 日期时间.
 function formatTime(iso) {
-  if (!iso) return '—'
+  if (!iso) return '-'
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
   return date.toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
 }
 
-// 重新从后端拉取当前用户的最新 ASN 绑定列表.
 async function reloadList() {
   tableError.value = ''
   reloading.value = true
@@ -229,54 +435,142 @@ async function reloadList() {
   }
 }
 
-// 提交绑定或 OAuth 全量刷新请求.
-async function submitBind() {
+// 查询 DN42 Registry 获取该 ASN 的权威联系邮箱与 PGP 指纹.
+async function lookupRegistry() {
   formError.value = ''
-  const payload = {}
-  const targetOtherUser = isAdmin.value && bindForm.userId !== ''
+  formInfo.value = ''
+  emailChallenge.value = null
+  pgpChallenge.value = null
+  lookingUp.value = true
+  try {
+    const res = await userApi.asnMethods(registryAsn.value)
+    registryInfo.value = res.data
+    selectedRegistryEmail.value = res.data?.emails?.[0] || ''
+  } catch (err) {
+    registryInfo.value = null
+    formError.value = err.message || 'Failed to lookup ASN in DN42 Registry'
+  } finally {
+    lookingUp.value = false
+  }
+}
 
-  if (bindForm.asn) {
-    payload.asn = bindForm.asn
-  }
-  if (bindForm.mntner) {
-    payload.mntner = bindForm.mntner
-  }
-  if (isAdmin.value && bindForm.userId) {
-    const uid = Number.parseInt(bindForm.userId, 10)
-    if (!Number.isFinite(uid) || uid <= 0) {
-      formError.value = 'Target user ID must be a positive integer.'
-      return
-    }
-    payload.userId = uid
-  }
-  if (!isAdmin.value && bindForm.oauthAccessToken) {
-    payload.oauthAccessToken = bindForm.oauthAccessToken
-  }
-
-  if (!payload.asn && !payload.oauthAccessToken) {
-    formError.value = 'Provide an AS number or a Kioubit OAuth access token.'
-    return
-  }
-
+// 通过 Kioubit OAuth Access Token 绑定单个或全量刷新 ASN.
+async function submitOAuthBind() {
+  formError.value = ''
+  formInfo.value = ''
   binding.value = true
   try {
-    const res = await userApi.bindAsn(payload)
-    if (!targetOtherUser || Number(bindForm.userId) === authState.user?.userId) {
-      updateBoundAsns(res.data?.asns || [])
+    const payload = {
+      method: 'oauth',
+      oauthAccessToken: oauthForm.accessToken
     }
-    const wasRefresh = !payload.asn && Boolean(payload.oauthAccessToken)
-    pushToast(wasRefresh ? 'ASN list refreshed' : 'ASN bound', 'ok')
-    bindForm.asn = ''
-    bindForm.mntner = ''
-    bindForm.oauthAccessToken = ''
+    if (oauthForm.asn) payload.asn = oauthForm.asn
+    if (oauthForm.mntner) payload.mntner = oauthForm.mntner
+
+    const res = await userApi.bindAsn(payload)
+    updateBoundAsns(res.data?.asns || [])
+    pushToast(oauthForm.asn ? 'ASN bound via OAuth' : 'ASN list refreshed via OAuth', 'ok')
+    oauthForm.asn = ''
+    oauthForm.mntner = ''
+    oauthForm.accessToken = ''
   } catch (err) {
-    formError.value = err.message || 'Failed to bind ASN'
+    formError.value = err.message || 'OAuth ASN verification failed'
   } finally {
     binding.value = false
   }
 }
 
-// 确认解绑指定 ASN (后端会拦截仍关联活跃 Peer 的解绑操作).
+// 向 DN42 Registry 权威联系邮箱发送 6 位 ASN 验证码.
+async function requestEmailChallenge() {
+  formError.value = ''
+  formInfo.value = ''
+  issuingChallenge.value = true
+  try {
+    const res = await userApi.asnChallenge({
+      asn: registryAsn.value,
+      method: 'email',
+      email: selectedRegistryEmail.value
+    })
+    emailChallenge.value = res.data
+    emailVerifyCode.value = ''
+    formInfo.value = `Verification code sent to ${res.data.sentTo}. Expires in ${res.data.expireMinutes} minutes.`
+    pushToast('Verification code sent', 'ok')
+  } catch (err) {
+    formError.value = err.message || 'Failed to send ASN verification email'
+  } finally {
+    issuingChallenge.value = false
+  }
+}
+
+// 提交邮箱验证码完成 ASN 绑定.
+async function submitEmailBind() {
+  if (!emailChallenge.value) return
+  formError.value = ''
+  binding.value = true
+  try {
+    const res = await userApi.bindAsn({
+      asn: emailChallenge.value.asn,
+      method: 'email',
+      challengeId: emailChallenge.value.challengeId,
+      verificationCode: emailVerifyCode.value
+    })
+    updateBoundAsns(res.data?.asns || [])
+    pushToast(`AS${emailChallenge.value.asn} verified and bound`, 'ok')
+    emailChallenge.value = null
+    emailVerifyCode.value = ''
+    formInfo.value = ''
+  } catch (err) {
+    formError.value = err.message || 'Email ASN verification failed'
+  } finally {
+    binding.value = false
+  }
+}
+
+// 生成一次性 PGP 签名挑战文本.
+async function requestPgpChallenge() {
+  formError.value = ''
+  formInfo.value = ''
+  issuingChallenge.value = true
+  try {
+    const res = await userApi.asnChallenge({
+      asn: registryAsn.value,
+      method: 'pgp'
+    })
+    pgpChallenge.value = res.data
+    pgpForm.signature = ''
+    pushToast('PGP challenge generated', 'info')
+  } catch (err) {
+    formError.value = err.message || 'Failed to generate PGP challenge'
+  } finally {
+    issuingChallenge.value = false
+  }
+}
+
+// 提交 PGP 签名校验并完成 ASN 绑定.
+async function submitPgpBind() {
+  if (!pgpChallenge.value) return
+  formError.value = ''
+  binding.value = true
+  try {
+    const res = await userApi.bindAsn({
+      asn: pgpChallenge.value.asn,
+      method: 'pgp',
+      challengeId: pgpChallenge.value.challengeId,
+      pgpSignature: pgpForm.signature,
+      pgpPublicKey: pgpForm.publicKey
+    })
+    updateBoundAsns(res.data?.asns || [])
+    pushToast(`AS${pgpChallenge.value.asn} verified via PGP and bound`, 'ok')
+    pgpChallenge.value = null
+    pgpForm.signature = ''
+    pgpForm.publicKey = ''
+  } catch (err) {
+    formError.value = err.message || 'PGP ASN verification failed'
+  } finally {
+    binding.value = false
+  }
+}
+
 async function confirmUnbind(asn) {
   tableError.value = ''
   unbindingAsn.value = asn
@@ -289,6 +583,15 @@ async function confirmUnbind(asn) {
     tableError.value = err.message || 'Failed to unbind ASN'
   } finally {
     unbindingAsn.value = null
+  }
+}
+
+async function copyText(text, successMsg) {
+  try {
+    await navigator.clipboard.writeText(text)
+    pushToast(successMsg, 'ok')
+  } catch {
+    pushToast('Clipboard copy failed', 'error')
   }
 }
 </script>
@@ -329,11 +632,34 @@ async function confirmUnbind(asn) {
   font-size: 0.8rem;
 }
 
+.sub-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 18px;
+}
+
+.sub-tab {
+  padding: 8px 14px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sub-tab.active {
+  color: var(--signal);
+  border-bottom-color: var(--signal);
+}
+
 .asn-form {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 640px;
+  max-width: 720px;
 }
 
 .form-grid {
@@ -342,21 +668,83 @@ async function confirmUnbind(asn) {
   gap: 16px;
 }
 
-.narrow-field {
-  max-width: 280px;
+.lookup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.lookup-input {
+  flex: 1 1 260px;
+}
+
+.registry-summary {
+  padding: 14px 16px;
+  background-color: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.88rem;
+}
+
+.fp-line {
+  font-size: 0.82rem;
+  word-break: break-all;
+}
+
+.step-box {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.code-block-wrap {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background-color: var(--paper);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.84rem;
+  font-weight: 500;
+}
+
+.code-plate {
+  margin: 0;
+  padding: 14px;
+  background-color: var(--plate);
+  color: var(--plate-text);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+
+.textarea {
+  min-height: 96px;
+  resize: vertical;
+  font-size: 0.82rem;
 }
 
 .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
   padding-top: 4px;
 }
 
 @media (max-width: 640px) {
   .form-grid {
     grid-template-columns: 1fr;
-  }
-
-  .narrow-field {
-    max-width: none;
   }
 }
 </style>

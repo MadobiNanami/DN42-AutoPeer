@@ -111,6 +111,134 @@
       </form>
     </section>
 
+    <!-- SMTP 邮件服务配置 -->
+    <section class="section-block">
+      <div class="section-head">
+        <div>
+          <h2>SMTP email delivery</h2>
+          <p class="muted">
+            Configure outbound SMTP credentials for registration email verification and DN42 Registry ASN email challenges.
+          </p>
+        </div>
+      </div>
+
+      <div v-if="smtpError" class="notice notice-error block-gap" role="alert">
+        {{ smtpError }}
+      </div>
+
+      <form class="settings-form" @submit.prevent="saveSmtpSettings">
+        <div class="check-group">
+          <label class="check-row">
+            <input v-model="smtpForm.enabled" type="checkbox" />
+            <span>Enable SMTP email delivery</span>
+          </label>
+          <label class="check-row">
+            <input v-model="smtpForm.skipTlsVerify" type="checkbox" />
+            <span>Skip TLS certificate verification</span>
+          </label>
+        </div>
+
+        <div class="grid-3">
+          <div class="field">
+            <label class="field-label" for="smtp-host">SMTP host</label>
+            <input
+              id="smtp-host"
+              v-model.trim="smtpForm.host"
+              class="input mono"
+              placeholder="smtp.example.com"
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="smtp-port">Port</label>
+            <input
+              id="smtp-port"
+              v-model.number="smtpForm.port"
+              type="number"
+              min="1"
+              max="65535"
+              class="input mono"
+              placeholder="587"
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="smtp-enc">Encryption</label>
+            <select id="smtp-enc" v-model="smtpForm.encryption" class="input">
+              <option value="starttls">STARTTLS (587)</option>
+              <option value="tls">Implicit TLS (465)</option>
+              <option value="none">None (plain relay)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label" for="smtp-user">Username (optional)</label>
+            <input
+              id="smtp-user"
+              v-model.trim="smtpForm.username"
+              class="input mono"
+              placeholder="noreply@example.com"
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="smtp-pass">Password (optional)</label>
+            <input
+              id="smtp-pass"
+              v-model="smtpForm.password"
+              type="password"
+              class="input mono"
+              :placeholder="smtpPasswordConfigured ? 'Configured (leave blank to keep current)' : 'Enter SMTP password'"
+            />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label" for="smtp-from-addr">From address</label>
+            <input
+              id="smtp-from-addr"
+              v-model.trim="smtpForm.fromAddress"
+              type="email"
+              class="input mono"
+              placeholder="noreply@example.com"
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="smtp-from-name">From display name</label>
+            <input
+              id="smtp-from-name"
+              v-model.trim="smtpForm.fromName"
+              class="input"
+              placeholder="DN42-AutoPeer"
+            />
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" :disabled="savingSmtp">
+            {{ savingSmtp ? 'Saving...' : 'Save SMTP settings' }}
+          </button>
+        </div>
+      </form>
+
+      <form class="test-email-row" @submit.prevent="sendTestEmail">
+        <div class="field test-email-field">
+          <label class="field-label" for="smtp-test-to">Test recipient email</label>
+          <input
+            id="smtp-test-to"
+            v-model.trim="testEmailTo"
+            type="email"
+            class="input mono"
+            placeholder="admin@example.com"
+            required
+          />
+        </div>
+        <button type="submit" class="btn btn-secondary" :disabled="sendingTest || !testEmailTo">
+          {{ sendingTest ? 'Sending...' : 'Send test email' }}
+        </button>
+      </form>
+    </section>
+
     <!-- 僵尸 Peer 清理 -->
     <section class="section-block">
       <div class="section-head">
@@ -286,6 +414,24 @@ const savingSettings = ref(false)
 const settingsError = ref('')
 const secretConfigured = ref(false)
 
+const savingSmtp = ref(false)
+const smtpError = ref('')
+const smtpPasswordConfigured = ref(false)
+const testEmailTo = ref('')
+const sendingTest = ref(false)
+
+const smtpForm = reactive({
+  enabled: false,
+  host: '',
+  port: 587,
+  username: '',
+  password: '',
+  fromAddress: '',
+  fromName: 'DN42-AutoPeer',
+  encryption: 'starttls',
+  skipTlsVerify: false
+})
+
 const settingsForm = reactive({
   domain: '',
   zombieDays: 30,
@@ -341,6 +487,18 @@ async function loadSettings() {
     settingsForm.kioubitTokenUrl = s.kioubitTokenUrl || ''
     settingsForm.kioubitUserInfoUrl = s.kioubitUserInfoUrl || ''
     secretConfigured.value = Boolean(s.kioubitClientSecretConfigured)
+
+    const sm = s.smtp || {}
+    smtpForm.enabled = Boolean(sm.enabled)
+    smtpForm.host = sm.host || ''
+    smtpForm.port = sm.port || 587
+    smtpForm.username = sm.username || ''
+    smtpForm.password = ''
+    smtpForm.fromAddress = sm.fromAddress || ''
+    smtpForm.fromName = sm.fromName || 'DN42-AutoPeer'
+    smtpForm.encryption = sm.encryption || 'starttls'
+    smtpForm.skipTlsVerify = Boolean(sm.skipTlsVerify)
+    smtpPasswordConfigured.value = Boolean(sm.passwordConfigured)
   } catch (err) {
     settingsError.value = err.message || 'Failed to load system settings'
   } finally {
@@ -380,6 +538,50 @@ async function saveSettings() {
     settingsError.value = err.message || 'Failed to save settings'
   } finally {
     savingSettings.value = false
+  }
+}
+
+async function saveSmtpSettings() {
+  savingSmtp.value = true
+  smtpError.value = ''
+  try {
+    const smtpPayload = {
+      enabled: Boolean(smtpForm.enabled),
+      host: smtpForm.host,
+      port: Number(smtpForm.port || 587),
+      username: smtpForm.username,
+      fromAddress: smtpForm.fromAddress,
+      fromName: smtpForm.fromName,
+      encryption: smtpForm.encryption,
+      skipTlsVerify: Boolean(smtpForm.skipTlsVerify)
+    }
+    if (smtpForm.password) {
+      smtpPayload.password = smtpForm.password
+    }
+    const res = await systemApi.updateSettings({ smtp: smtpPayload })
+    const sm = res.data?.settings?.smtp || {}
+    smtpPasswordConfigured.value = Boolean(sm.passwordConfigured)
+    smtpForm.password = ''
+    pushToast('SMTP settings saved', 'ok')
+    await loadAuditLogs()
+  } catch (err) {
+    smtpError.value = err.message || 'Failed to save SMTP settings'
+  } finally {
+    savingSmtp.value = false
+  }
+}
+
+async function sendTestEmail() {
+  sendingTest.value = true
+  smtpError.value = ''
+  try {
+    await systemApi.testEmail(testEmailTo.value)
+    pushToast('Test email sent', 'ok')
+    await loadAuditLogs()
+  } catch (err) {
+    smtpError.value = err.message || 'Failed to send test email'
+  } finally {
+    sendingTest.value = false
   }
 }
 
@@ -448,6 +650,35 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.check-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+
+.check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.test-email-row {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.test-email-field {
+  flex: 1 1 260px;
+  max-width: 360px;
 }
 
 .grid-2 {
