@@ -44,3 +44,7 @@ init.md
 config.json
 userdata/
 dn42-autopeer
+frontend/node_modules/
+frontend/dist/
+frontend/SKILL.md
+
