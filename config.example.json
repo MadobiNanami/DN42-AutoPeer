@@ -29,6 +29,7 @@
       "clientId": "",
       "clientSecret": "",
       "redirectUri": "https://your-domain.example/oauth/callback",
+      "authUrl": "https://auth.kioubit.dn42/oauth/authorize",
       "tokenUrl": "https://auth.kioubit.dn42/oauth/token",
       "userInfoUrl": "https://auth.kioubit.dn42/oauth/userinfo"
     }

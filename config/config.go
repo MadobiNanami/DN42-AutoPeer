@@ -46,6 +46,7 @@ type KioubitOAuthConfig struct {
 	ClientID     string `json:"clientId"`
 	ClientSecret string `json:"clientSecret"`
 	RedirectURI  string `json:"redirectUri"`
+	AuthURL      string `json:"authUrl"`
 	TokenURL     string `json:"tokenUrl"`
 	UserInfoURL  string `json:"userInfoUrl"`
 }
@@ -122,6 +123,9 @@ func Load(path string) (*Config, error) {
 		cfg.Auth.TokenExpireHours = 24
 	}
 
+	if cfg.OAuth.Kioubit.AuthURL == "" {
+		cfg.OAuth.Kioubit.AuthURL = "https://auth.kioubit.dn42/oauth/authorize"
+	}
 	if cfg.OAuth.Kioubit.TokenURL == "" {
 		cfg.OAuth.Kioubit.TokenURL = "https://auth.kioubit.dn42/oauth/token"
 	}

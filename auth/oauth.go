@@ -1,4 +1,4 @@
-// 本文件定义可扩展的 OAuth2 提供商接口、提供商注册表、授权码防重放以及 Kioubit DN42 OAuth2 客户端实现.
+// 本文件定义可扩展的 OAuth2 提供商接口、提供商注册表、授权码防重放以及基于 golang.org/x/oauth2 的 Kioubit DN42 客户端实现.
 package auth
 
 import (
@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,6 +17,8 @@ import (
 
 	"autopeer/config"
 	"autopeer/security"
+
+	"golang.org/x/oauth2"
 )
 
 const (
@@ -114,10 +115,11 @@ func (r *OAuthRegistry) ConsumeCode(provider, code string) error {
 	return nil
 }
 
-// KioubitClient 封装与 Kioubit DN42 OAuth2 服务的通信逻辑.
+// KioubitClient 基于 golang.org/x/oauth2 封装 Kioubit DN42 OAuth2 交互逻辑.
 type KioubitClient struct {
-	cfg        config.KioubitOAuthConfig
-	httpClient *http.Client
+	oauthCfg    *oauth2.Config
+	userInfoURL string
+	httpClient  *http.Client
 }
 
 // NewKioubitClient 创建 Kioubit DN42 OAuth2 客户端实例.
@@ -126,9 +128,20 @@ func NewKioubitClient(cfg config.KioubitOAuthConfig, httpClient *http.Client) *K
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 10 * time.Second}
 	}
+	oauthCfg := &oauth2.Config{
+		ClientID:     cfg.ClientID,
+		ClientSecret: cfg.ClientSecret,
+		RedirectURL:  cfg.RedirectURI,
+		Scopes:       []string{"openid", "profile", "email", "dn42"},
+		Endpoint: oauth2.Endpoint{
+			AuthURL:  cfg.AuthURL,
+			TokenURL: cfg.TokenURL,
+		},
+	}
 	return &KioubitClient{
-		cfg:        cfg,
-		httpClient: httpClient,
+		oauthCfg:    oauthCfg,
+		userInfoURL: cfg.UserInfoURL,
+		httpClient:  httpClient,
 	}
 }
 
@@ -137,66 +150,38 @@ func (c *KioubitClient) Name() string {
 	return ProviderKioubit
 }
 
+// AuthCodeURL 生成跳转至 Kioubit OAuth2 授权页的完整 URL.
+func (c *KioubitClient) AuthCodeURL(state string) string {
+	return c.oauthCfg.AuthCodeURL(state)
+}
+
 // ExchangeAndFetch 使用 OAuth2 回调授权码换取访问令牌并拉取用户身份与 ASN 列表, 同时兼容合并 id_token 声明.
 func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAuthUserInfo, error) {
-	if c.cfg.ClientID == "" || c.cfg.ClientSecret == "" {
+	if c.oauthCfg.ClientID == "" || c.oauthCfg.ClientSecret == "" {
 		return nil, errors.New("kioubit oauth2 clientId or clientSecret is not configured")
 	}
 
-	form := url.Values{}
-	form.Set("grant_type", "authorization_code")
-	form.Set("code", code)
-	form.Set("client_id", c.cfg.ClientID)
-	form.Set("client_secret", c.cfg.ClientSecret)
-	if c.cfg.RedirectURI != "" {
-		form.Set("redirect_uri", c.cfg.RedirectURI)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.TokenURL, strings.NewReader(form.Encode()))
+	oauthCtx := context.WithValue(ctx, oauth2.HTTPClient, c.httpClient)
+	tok, err := c.oauthCfg.Exchange(oauthCtx, code)
 	if err != nil {
-		return nil, fmt.Errorf("failed to build oauth token request: %w", err)
+		var retrieveErr *oauth2.RetrieveError
+		if errors.As(err, &retrieveErr) && retrieveErr.ErrorCode != "" {
+			return nil, fmt.Errorf("oauth authorization failed: %s", retrieveErr.ErrorCode)
+		}
+		return nil, fmt.Errorf("oauth token exchange failed: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("oauth token request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, fmt.Errorf("failed to read oauth token response: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("oauth token endpoint returned status %d", resp.StatusCode)
-	}
-
-	var tokenResp struct {
-		AccessToken string `json:"access_token"`
-		IDToken     string `json:"id_token"`
-		Error       string `json:"error"`
-		ErrorDesc   string `json:"error_description"`
-	}
-	if err := json.Unmarshal(body, &tokenResp); err != nil {
-		return nil, fmt.Errorf("failed to parse oauth token response: %w", err)
-	}
-	if tokenResp.Error != "" {
-		return nil, fmt.Errorf("oauth authorization failed: %s", tokenResp.Error)
-	}
-	if tokenResp.AccessToken == "" {
+	if tok.AccessToken == "" {
 		return nil, errors.New("oauth token response missing access_token")
 	}
 
-	info, err := c.FetchUserInfo(ctx, tokenResp.AccessToken)
+	info, err := c.fetchUserInfoWithClient(oauthCtx, c.oauthCfg.Client(oauthCtx, tok))
 	if err != nil {
 		return nil, err
 	}
 
 	// 若令牌响应同时包含 OIDC id_token, 补充解析其中的邮箱、用户名与 ASN 声明.
-	if tokenResp.IDToken != "" {
-		if idClaims := decodeJWTPayload(tokenResp.IDToken); idClaims != nil {
+	if rawIDToken, ok := tok.Extra("id_token").(string); ok && rawIDToken != "" {
+		if idClaims := decodeJWTPayload(rawIDToken); idClaims != nil {
 			mergeOAuthClaims(info, idClaims)
 		}
 	}
@@ -206,14 +191,24 @@ func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAu
 
 // FetchUserInfo 使用 OAuth2 访问令牌拉取并解析用户的 Maintainer 及名下有效 DN42 ASN 列表.
 func (c *KioubitClient) FetchUserInfo(ctx context.Context, accessToken string) (*OAuthUserInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.UserInfoURL, nil)
+	oauthCtx := context.WithValue(ctx, oauth2.HTTPClient, c.httpClient)
+	tok := &oauth2.Token{
+		AccessToken: accessToken,
+		TokenType:   "Bearer",
+	}
+	client := oauth2.NewClient(oauthCtx, oauth2.StaticTokenSource(tok))
+	return c.fetchUserInfoWithClient(oauthCtx, client)
+}
+
+// fetchUserInfoWithClient 使用已绑定 OAuth2 令牌的 HTTP 客户端请求 UserInfo 端点并解析标准化用户数据.
+func (c *KioubitClient) fetchUserInfoWithClient(ctx context.Context, client *http.Client) (*OAuthUserInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.userInfoURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build oauth userinfo request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("oauth userinfo request failed: %w", err)
 	}

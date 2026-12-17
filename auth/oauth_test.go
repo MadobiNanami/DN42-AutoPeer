@@ -29,10 +29,17 @@ func TestKioubitOAuthExchangeAndFetch(t *testing.T) {
 			http.Error(w, "bad form", http.StatusBadRequest)
 			return
 		}
-		if r.FormValue("code") != "valid_code" || r.FormValue("client_id") != "cid" {
-			http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+		clientID := r.FormValue("client_id")
+		if clientID == "" {
+			clientID, _, _ = r.BasicAuth()
+		}
+		if r.FormValue("code") != "valid_code" || clientID != "cid" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_grant"})
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "mock_access_token",
 			"id_token":     mockIDToken,
@@ -59,9 +66,14 @@ func TestKioubitOAuthExchangeAndFetch(t *testing.T) {
 		ClientID:     "cid",
 		ClientSecret: "csecret",
 		RedirectURI:  "https://autopeer.example/callback",
+		AuthURL:      ts.URL + "/oauth/authorize",
 		TokenURL:     ts.URL + "/oauth/token",
 		UserInfoURL:  ts.URL + "/oauth/userinfo",
 	}, ts.Client())
+
+	if authURL := client.AuthCodeURL("state_abc"); authURL == "" {
+		t.Fatalf("expected non-empty oauth authorize URL")
+	}
 
 	reg := NewOAuthRegistry(ProviderKioubit)
 	reg.Register(client)

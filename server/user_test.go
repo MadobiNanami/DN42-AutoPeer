@@ -157,7 +157,8 @@ func TestRegisterLoginLogoutFlow(t *testing.T) {
 func TestOAuthLoginAndASNSync(t *testing.T) {
 	oauthMux := http.NewServeMux()
 	oauthMux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok_kioubit"})
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok_kioubit", "token_type": "Bearer"})
 	})
 	oauthMux.HandleFunc("/oauth/userinfo", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -363,7 +364,8 @@ func TestOAuthReplayAndMultiASNManagement(t *testing.T) {
 	oauthCall := 0
 	oauthMux := http.NewServeMux()
 	oauthMux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok_multi"})
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok_multi", "token_type": "Bearer"})
 	})
 	oauthMux.HandleFunc("/oauth/userinfo", func(w http.ResponseWriter, r *http.Request) {
 		oauthCall++
