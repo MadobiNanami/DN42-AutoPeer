@@ -1,4 +1,5 @@
 {
+  "siteName": "DN42-AutoPeer",
   "domain": "autopeer.example.com",
   "server": {
     "host": "0.0.0.0",
@@ -41,7 +42,6 @@
     "username": "",
     "password": "",
     "fromAddress": "noreply@example.com",
-    "fromName": "DN42-AutoPeer",
     "encryption": "starttls",
     "skipTlsVerify": false
   },

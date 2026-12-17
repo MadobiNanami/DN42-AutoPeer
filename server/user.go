@@ -278,12 +278,9 @@ func (s *Server) resolveUserByIdentifier(username, emailAddr string) (*database.
 	return u, http.StatusOK, ""
 }
 
-// siteName 返回配置中的站点展示名称 (空值回退为 DN42-AutoPeer).
+// siteName 返回配置中的站点名称 (优先 siteName, 空值回退 server.name / DN42-AutoPeer).
 func (s *Server) siteName() string {
-	if s.cfg != nil && strings.TrimSpace(s.cfg.Server.Name) != "" {
-		return strings.TrimSpace(s.cfg.Server.Name)
-	}
-	return "DN42-AutoPeer"
+	return s.cfg.EffectiveSiteName()
 }
 
 // maskEmail 对邮箱本地部分执行轻量脱敏以便在登录提示中安全展示.

@@ -5,7 +5,7 @@
       <div class="rail-top">
         <div class="rail-brand">
           <span class="rail-dot" aria-hidden="true"></span>
-          <span class="rail-title">DN42-AutoPeer</span>
+          <span class="rail-title">{{ siteState.siteName }}</span>
         </div>
 
         <nav class="rail-nav" aria-label="Console sections">
@@ -87,6 +87,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { authState, isAdmin, logoutSession } from '../utils/auth.js'
+import { siteState } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
 
 const router = useRouter()

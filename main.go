@@ -46,7 +46,7 @@ func main() {
 	}
 
 	global.InitRuntime(*configPath, cfg)
-	global.ApplyServerMetadata(cfg.Server.Name, cfg.Server.Hoster, cfg.Server.Notes)
+	global.ApplyServerMetadata(cfg.EffectiveSiteName(), cfg.Server.Hoster, cfg.Server.Notes)
 	postLog.SetDebugMode(cfg.Debug)
 
 	sw := global.GetSoftwareInfo()

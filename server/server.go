@@ -199,7 +199,9 @@ func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodPost, "/probe/lookingGlass", "probe/lookingGlass", false, s.handleProbeLookingGlass)
 
 	// 系统运维 (system)
+	s.registerRoute(http.MethodGet, "/system/info", "system/info", false, s.handleSystemInfo)
 	s.registerRoute(http.MethodGet+","+http.MethodPut, "/system/settings", "system/settings", false, s.handleSystemSettings)
+	s.registerRoute(http.MethodPost, "/system/testSmtp", "system/testSmtp", false, s.handleSystemTestSMTP)
 	s.registerRoute(http.MethodPost, "/system/testEmail", "system/testEmail", false, s.handleSystemTestEmail)
 	s.registerRoute(http.MethodGet, "/system/auditLog", "system/auditLog", false, s.handleSystemAuditLog)
 	s.registerRoute(http.MethodPost, "/system/cleanupZombies", "system/cleanupZombies", false, s.handleSystemCleanupZombies)

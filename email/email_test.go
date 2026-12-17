@@ -118,23 +118,23 @@ func TestDeliverViaLocalMockSMTP(t *testing.T) {
 	}
 
 	cfg := &config.Config{
+		SiteName: "MyDN42-Peer",
 		SMTP: config.SMTPConfig{
 			Enabled:     true,
 			Host:        host,
 			Port:        port,
 			FromAddress: "noreply@dn42.example",
-			FromName:    "DN42-AutoPeer",
 			Encryption:  "none",
 		},
 	}
 
 	sender := NewSender(cfg)
-	if err := sender.SendRegistrationVerification(context.Background(), "alice@dn42.example", "alice", "123456", 15, "DN42-AutoPeer", "peer.dn42.example"); err != nil {
+	if err := sender.SendRegistrationVerification(context.Background(), "alice@dn42.example", "alice", "123456", 15, cfg.EffectiveSiteName(), "peer.dn42.example"); err != nil {
 		t.Fatalf("SendRegistrationVerification failed: %v", err)
 	}
 
 	msg := <-received
-	if !strings.Contains(msg, "To: <alice@dn42.example>") || !strings.Contains(msg, "Content-Type: text/html") {
+	if !strings.Contains(msg, "MyDN42-Peer") || !strings.Contains(msg, "To: <alice@dn42.example>") || !strings.Contains(msg, "Content-Type: text/html") {
 		t.Fatalf("unexpected raw SMTP message: %s", msg)
 	}
 }

@@ -73,9 +73,13 @@ func (s *Sender) SendHTML(ctx context.Context, to, subject, htmlBody string) err
 
 	s.mu.RLock()
 	hook := s.sendHook
-	var smtpCfg config.SMTPConfig
+	var (
+		smtpCfg  config.SMTPConfig
+		siteName = "DN42-AutoPeer"
+	)
 	if s.cfg != nil {
 		smtpCfg = s.cfg.SMTP
+		siteName = s.cfg.EffectiveSiteName()
 	}
 	s.mu.RUnlock()
 
@@ -89,11 +93,47 @@ func (s *Sender) SendHTML(ctx context.Context, to, subject, htmlBody string) err
 	if strings.TrimSpace(smtpCfg.Host) == "" || strings.TrimSpace(smtpCfg.FromAddress) == "" {
 		return errors.New("incomplete SMTP configuration: host and fromAddress are required")
 	}
-	if strings.ContainsAny(smtpCfg.FromAddress, "\r\n") || strings.ContainsAny(smtpCfg.FromName, "\r\n") {
+	if strings.ContainsAny(smtpCfg.FromAddress, "\r\n") || strings.ContainsAny(siteName, "\r\n") {
 		return errors.New("invalid SMTP sender header")
 	}
 
-	return deliverViaSMTP(ctx, smtpCfg, to, subject, htmlBody)
+	return deliverViaSMTP(ctx, smtpCfg, siteName, to, subject, htmlBody)
+}
+
+// TestConnection 使用指定 SMTP 参数 (为 nil 时使用当前已保存配置) 校验连接、TLS 握手与账号认证是否可用.
+func (s *Sender) TestConnection(ctx context.Context, override *config.SMTPConfig) error {
+	s.mu.RLock()
+	hook := s.sendHook
+	var smtpCfg config.SMTPConfig
+	if s.cfg != nil {
+		smtpCfg = s.cfg.SMTP
+	}
+	s.mu.RUnlock()
+
+	if override != nil {
+		smtpCfg = *override
+	}
+	if strings.TrimSpace(smtpCfg.Host) == "" {
+		return errors.New("SMTP host is required")
+	}
+	if smtpCfg.Port <= 0 || smtpCfg.Port > 65535 {
+		return errors.New("SMTP port must be between 1 and 65535")
+	}
+	if hook != nil {
+		return nil
+	}
+
+	client, err := dialAndAuthSMTP(ctx, smtpCfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = client.Close() }()
+
+	if err := client.Noop(); err != nil {
+		return fmt.Errorf("SMTP NOOP check failed: %w", err)
+	}
+	_ = client.Quit()
+	return nil
 }
 
 // SendTemplate 渲染内嵌的 email/template/*.html 模板并通过 SMTP 发送.
@@ -146,8 +186,8 @@ func (s *Sender) SendBindASNVerification(ctx context.Context, to, username strin
 	})
 }
 
-// deliverViaSMTP 建立底层 SMTP 连接 (支持 starttls / tls / none), 执行认证并投递 RFC 5322 HTML MIME 报文.
-func deliverViaSMTP(ctx context.Context, cfg config.SMTPConfig, to, subject, htmlBody string) error {
+// dialAndAuthSMTP 建立底层 SMTP 连接 (支持 starttls / tls / none) 并按需完成 STARTTLS 升级与 PLAIN 认证.
+func dialAndAuthSMTP(ctx context.Context, cfg config.SMTPConfig) (*smtp.Client, error) {
 	port := cfg.Port
 	if port <= 0 {
 		port = 587
@@ -176,7 +216,7 @@ func deliverViaSMTP(ctx context.Context, cfg config.SMTPConfig, to, subject, htm
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
-		return fmt.Errorf("failed to connect to SMTP server %s: %w", addr, err)
+		return nil, fmt.Errorf("failed to connect to SMTP server %s: %w", addr, err)
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
@@ -187,26 +227,38 @@ func deliverViaSMTP(ctx context.Context, cfg config.SMTPConfig, to, subject, htm
 	client, err := smtp.NewClient(conn, cfg.Host)
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("failed to initialize SMTP client: %w", err)
+		return nil, fmt.Errorf("failed to initialize SMTP client: %w", err)
 	}
-	defer func() { _ = client.Close() }()
 
 	if encryption == "starttls" {
 		ok, _ := client.Extension("STARTTLS")
 		if !ok {
-			return errors.New("SMTP server does not advertise STARTTLS support")
+			_ = client.Close()
+			return nil, errors.New("SMTP server does not advertise STARTTLS support")
 		}
 		if err := client.StartTLS(tlsCfg); err != nil {
-			return fmt.Errorf("SMTP STARTTLS handshake failed: %w", err)
+			_ = client.Close()
+			return nil, fmt.Errorf("SMTP STARTTLS handshake failed: %w", err)
 		}
 	}
 
 	if cfg.Username != "" {
 		auth := smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)
 		if err := client.Auth(auth); err != nil {
-			return fmt.Errorf("SMTP authentication failed: %w", err)
+			_ = client.Close()
+			return nil, fmt.Errorf("SMTP authentication failed: %w", err)
 		}
 	}
+	return client, nil
+}
+
+// deliverViaSMTP 建立底层 SMTP 连接并投递 RFC 5322 HTML MIME 报文 (使用站点名称作为发件人显示名).
+func deliverViaSMTP(ctx context.Context, cfg config.SMTPConfig, siteName, to, subject, htmlBody string) error {
+	client, err := dialAndAuthSMTP(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = client.Close() }()
 
 	if err := client.Mail(cfg.FromAddress); err != nil {
 		return fmt.Errorf("SMTP MAIL FROM failed: %w", err)
@@ -220,7 +272,7 @@ func deliverViaSMTP(ctx context.Context, cfg config.SMTPConfig, to, subject, htm
 		return fmt.Errorf("SMTP DATA command failed: %w", err)
 	}
 
-	rawMsg := buildHTMLMessage(cfg.FromName, cfg.FromAddress, to, subject, htmlBody)
+	rawMsg := buildHTMLMessage(siteName, cfg.FromAddress, to, subject, htmlBody)
 	if _, err := wc.Write([]byte(rawMsg)); err != nil {
 		_ = wc.Close()
 		return fmt.Errorf("failed to write SMTP message body: %w", err)

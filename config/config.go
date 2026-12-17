@@ -70,13 +70,13 @@ type SMTPConfig struct {
 	Username      string `json:"username"`
 	Password      string `json:"password"`
 	FromAddress   string `json:"fromAddress"`
-	FromName      string `json:"fromName"`
 	Encryption    string `json:"encryption"`
 	SkipTLSVerify bool   `json:"skipTlsVerify"`
 }
 
 // Config 服务端完整配置结构.
 type Config struct {
+	SiteName    string         `json:"siteName"`
 	Domain      string         `json:"domain"`
 	Server      ServerConfig   `json:"server"`
 	UserdataDir string         `json:"userdataDir"`
@@ -86,6 +86,19 @@ type Config struct {
 	OAuth       OAuthConfig    `json:"oauth"`
 	SMTP        SMTPConfig     `json:"smtp"`
 	DN42        DN42Config     `json:"dn42"`
+}
+
+// EffectiveSiteName 返回生效的站点名称 (优先 siteName, 其次 server.name, 默认 DN42-AutoPeer).
+func (c *Config) EffectiveSiteName() string {
+	if c != nil {
+		if s := strings.TrimSpace(c.SiteName); s != "" {
+			return s
+		}
+		if s := strings.TrimSpace(c.Server.Name); s != "" {
+			return s
+		}
+	}
+	return "DN42-AutoPeer"
 }
 
 // Load 从指定路径读取并解析 config.json 配置文件, 同时填充默认值并校验关键配置项.
@@ -105,6 +118,14 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Server.Port <= 0 || cfg.Server.Port > 65535 {
 		return nil, fmt.Errorf("invalid server port: %d", cfg.Server.Port)
+	}
+
+	cfg.SiteName = strings.TrimSpace(cfg.SiteName)
+	if cfg.SiteName == "" {
+		cfg.SiteName = strings.TrimSpace(cfg.Server.Name)
+	}
+	if cfg.SiteName == "" {
+		cfg.SiteName = "DN42-AutoPeer"
 	}
 
 	cfg.Domain = strings.TrimRight(strings.TrimSpace(cfg.Domain), "/")
@@ -170,10 +191,6 @@ func Load(path string) (*Config, error) {
 	cfg.SMTP.Host = strings.TrimSpace(cfg.SMTP.Host)
 	cfg.SMTP.Username = strings.TrimSpace(cfg.SMTP.Username)
 	cfg.SMTP.FromAddress = strings.TrimSpace(cfg.SMTP.FromAddress)
-	cfg.SMTP.FromName = strings.TrimSpace(cfg.SMTP.FromName)
-	if cfg.SMTP.FromName == "" {
-		cfg.SMTP.FromName = "DN42-AutoPeer"
-	}
 	cfg.SMTP.Encryption = strings.ToLower(strings.TrimSpace(cfg.SMTP.Encryption))
 	if cfg.SMTP.Encryption == "" {
 		cfg.SMTP.Encryption = "starttls"

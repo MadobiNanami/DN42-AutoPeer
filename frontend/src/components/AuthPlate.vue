@@ -4,7 +4,7 @@
     <div class="plate-header">
       <div class="brand-mark">
         <span class="brand-dot" aria-hidden="true"></span>
-        <span class="brand-name">DN42-AutoPeer</span>
+        <span class="brand-name">{{ siteState.siteName }}</span>
       </div>
       <p class="plate-lead">
         Automated BGP and WireGuard peering portal for autonomous systems on the DN42 network.
@@ -51,6 +51,10 @@
     </dl>
   </aside>
 </template>
+
+<script setup>
+import { siteState } from '../utils/site.js'
+</script>
 
 <style scoped>
 .auth-plate {

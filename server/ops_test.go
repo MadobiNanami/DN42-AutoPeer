@@ -407,6 +407,7 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	}
 
 	code, sysPut := doJSONRequest(t, srv, http.MethodPut, "/api/v1/system/settings", adminToken, map[string]any{
+		"siteName":           "Nanami DN42 AutoPeer",
 		"domain":             "https://peer.dn42.example",
 		"zombieDays":         45,
 		"defaultRpkiServers": []string{"rpki1.dn42.us:8082", "rpki2.dn42.us:8082"},
@@ -417,7 +418,6 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 			"username":    "mailer",
 			"password":    "secret-pass",
 			"fromAddress": "noreply@dn42.example",
-			"fromName":    "DN42-AutoPeer",
 			"encryption":  "starttls",
 		},
 	})
@@ -426,8 +426,22 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	}
 	settingsData := sysPut.Data.(map[string]any)["settings"].(map[string]any)
 	smtpView := settingsData["smtp"].(map[string]any)
-	if int(settingsData["zombieDays"].(float64)) != 45 || settingsData["oauthCallbackUrl"] != "https://peer.dn42.example/oauth/callback" || smtpView["enabled"] != true || smtpView["passwordConfigured"] != true {
+	if settingsData["siteName"] != "Nanami DN42 AutoPeer" || int(settingsData["zombieDays"].(float64)) != 45 || settingsData["oauthCallbackUrl"] != "https://peer.dn42.example/oauth/callback" || smtpView["enabled"] != true || smtpView["passwordConfigured"] != true {
 		t.Fatalf("unexpected updated settings: %+v", settingsData)
+	}
+
+	code, infoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/system/info", "", nil)
+	if code != http.StatusOK || infoResp.Data.(map[string]any)["siteName"] != "Nanami DN42 AutoPeer" {
+		t.Fatalf("GET system/info failed: code=%d resp=%+v", code, infoResp)
+	}
+
+	code, testSMTPResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/system/testSmtp", adminToken, map[string]any{
+		"host":       "smtp.dn42.example",
+		"port":       587,
+		"encryption": "starttls",
+	})
+	if code != http.StatusOK || !testSMTPResp.Success {
+		t.Fatalf("POST system/testSmtp failed: code=%d resp=%+v", code, testSMTPResp)
 	}
 
 	code, testEmailResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/system/testEmail", adminToken, map[string]any{

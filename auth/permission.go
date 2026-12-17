@@ -80,7 +80,9 @@ var permissionManifest = map[string]Role{
 	"utils/sshKey/delete":     RoleAdmin,
 
 	// 系统运维 (system)
+	"system/info":           RoleNone,
 	"system/settings":       RoleAdmin,
+	"system/testSmtp":       RoleAdmin,
 	"system/testEmail":      RoleAdmin,
 	"system/auditLog":       RoleAdmin,
 	"system/cleanupZombies": RoleAdmin,

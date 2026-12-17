@@ -5,6 +5,7 @@ import App from './App.vue'
 import router from './router/index.js'
 import { configureApiAuth } from './api/index.js'
 import { authState, clearSession } from './utils/auth.js'
+import { loadSiteInfo } from './utils/site.js'
 import { pushToast } from './utils/toast.js'
 
 configureApiAuth({
@@ -21,3 +22,4 @@ configureApiAuth({
 const app = createApp(App)
 app.use(router)
 app.mount('#app')
+loadSiteInfo()

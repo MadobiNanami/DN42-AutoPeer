@@ -20,6 +20,14 @@ import (
 	"autopeer/security"
 )
 
+// handleSystemInfo 处理公开请求 GET /api/v1/system/info, 返回站点名称与公开域名供前端展示.
+func (s *Server) handleSystemInfo(w http.ResponseWriter, _ *http.Request) {
+	writeSuccess(w, "", map[string]any{
+		"siteName": s.siteName(),
+		"domain":   s.cfg.Domain,
+	})
+}
+
 // handleSystemSettings 处理 GET 与 PUT /api/v1/system/settings 请求, 读取或动态更新系统全局配置并回写 config.json.
 func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
@@ -31,6 +39,7 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 
 	user := currentUser(r)
 	var req struct {
+		SiteName            *string   `json:"siteName"`
 		Domain              *string   `json:"domain"`
 		ZombieDays          *int      `json:"zombieDays"`
 		KioubitClientID     *string   `json:"kioubitClientId"`
@@ -46,7 +55,6 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 			Username      *string `json:"username"`
 			Password      *string `json:"password"`
 			FromAddress   *string `json:"fromAddress"`
-			FromName      *string `json:"fromName"`
 			Encryption    *string `json:"encryption"`
 			SkipTLSVerify *bool   `json:"skipTlsVerify"`
 		} `json:"smtp"`
@@ -54,6 +62,25 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+
+	if req.SiteName != nil {
+		name := strings.TrimSpace(*req.SiteName)
+		if name == "" {
+			writeError(w, http.StatusBadRequest, "siteName must not be empty")
+			return
+		}
+		if len(name) > 64 {
+			writeError(w, http.StatusBadRequest, "siteName must be at most 64 characters")
+			return
+		}
+		if err := security.CheckSafeInput("siteName", name); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.cfg.SiteName = name
+		s.cfg.Server.Name = name
+		global.ApplyServerMetadata(name, s.cfg.Server.Hoster, s.cfg.Server.Notes)
 	}
 
 	if req.Domain != nil {
@@ -158,14 +185,6 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			nextSMTP.FromAddress = v
 		}
-		if req.SMTP.FromName != nil {
-			v := strings.TrimSpace(*req.SMTP.FromName)
-			if err := security.CheckSafeInput("smtp.fromName", v); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			nextSMTP.FromName = v
-		}
 		if req.SMTP.Encryption != nil {
 			enc := strings.ToLower(strings.TrimSpace(*req.SMTP.Encryption))
 			if enc != "starttls" && enc != "tls" && enc != "none" {
@@ -210,6 +229,7 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 // buildSettingsView 构造不含明文敏感密钥的全局设置视图.
 func (s *Server) buildSettingsView() map[string]any {
 	return map[string]any{
+		"siteName":                      s.siteName(),
 		"domain":                        s.cfg.Domain,
 		"oauthCallbackUrl":              s.cfg.OAuthCallbackURL(),
 		"zombieDays":                    s.cfg.DN42.ZombieDays,
@@ -227,11 +247,100 @@ func (s *Server) buildSettingsView() map[string]any {
 			"username":           s.cfg.SMTP.Username,
 			"passwordConfigured": s.cfg.SMTP.Password != "",
 			"fromAddress":        s.cfg.SMTP.FromAddress,
-			"fromName":           s.cfg.SMTP.FromName,
 			"encryption":         s.cfg.SMTP.Encryption,
 			"skipTlsVerify":      s.cfg.SMTP.SkipTLSVerify,
 		},
 	}
+}
+
+// handleSystemTestSMTP 处理 POST /api/v1/system/testSmtp 管理员请求, 校验当前表单或已保存的 SMTP 连接与认证是否有效.
+func (s *Server) handleSystemTestSMTP(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	testCfg := s.cfg.SMTP
+
+	if r.Body != nil && r.ContentLength != 0 {
+		var req struct {
+			Host          *string `json:"host"`
+			Port          *int    `json:"port"`
+			Username      *string `json:"username"`
+			Password      *string `json:"password"`
+			FromAddress   *string `json:"fromAddress"`
+			Encryption    *string `json:"encryption"`
+			SkipTLSVerify *bool   `json:"skipTlsVerify"`
+		}
+		if err := decodeJSONBody(r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if req.Host != nil {
+			v := strings.TrimSpace(*req.Host)
+			if err := security.CheckSafeInput("smtp.host", v); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			testCfg.Host = v
+		}
+		if req.Port != nil {
+			if *req.Port < 1 || *req.Port > 65535 {
+				writeError(w, http.StatusBadRequest, "smtp.port must be between 1 and 65535")
+				return
+			}
+			testCfg.Port = *req.Port
+		}
+		if req.Username != nil {
+			v := strings.TrimSpace(*req.Username)
+			if err := security.CheckSafeInput("smtp.username", v); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			testCfg.Username = v
+		}
+		if req.Password != nil && *req.Password != "" {
+			testCfg.Password = *req.Password
+		}
+		if req.FromAddress != nil {
+			v := strings.TrimSpace(*req.FromAddress)
+			if v != "" {
+				if err := security.ValidateEmail(v); err != nil {
+					writeError(w, http.StatusBadRequest, "invalid smtp.fromAddress")
+					return
+				}
+			}
+			testCfg.FromAddress = v
+		}
+		if req.Encryption != nil {
+			enc := strings.ToLower(strings.TrimSpace(*req.Encryption))
+			if enc != "starttls" && enc != "tls" && enc != "none" {
+				writeError(w, http.StatusBadRequest, "smtp.encryption must be starttls, tls, or none")
+				return
+			}
+			testCfg.Encryption = enc
+		}
+		if req.SkipTLSVerify != nil {
+			testCfg.SkipTLSVerify = *req.SkipTLSVerify
+		}
+	}
+
+	if testCfg.Host == "" {
+		writeError(w, http.StatusBadRequest, "smtp.host is required to test SMTP connection")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	err := s.mailer.TestConnection(ctx, &testCfg)
+	cancel()
+	if err != nil {
+		s.recordAudit(user.ID, "system.test_smtp", "system", 0, false, err.Error())
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("SMTP connection test failed: %v", err))
+		return
+	}
+
+	s.recordAudit(user.ID, "system.test_smtp", "system", 0, true, fmt.Sprintf("host=%s port=%d enc=%s", testCfg.Host, testCfg.Port, testCfg.Encryption))
+	writeSuccess(w, "SMTP connection verified", map[string]any{
+		"host":       testCfg.Host,
+		"port":       testCfg.Port,
+		"encryption": testCfg.Encryption,
+	})
 }
 
 // handleSystemTestEmail 处理 POST /api/v1/system/testEmail 管理员请求, 发送测试邮件验证当前 SMTP 发信配置.

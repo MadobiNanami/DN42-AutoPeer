@@ -253,6 +253,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AuthPlate from '../components/AuthPlate.vue'
 import { userApi } from '../api/user.js'
 import { setSession, fetchCurrentUser } from '../utils/auth.js'
+import { siteState } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
 
 const route = useRoute()
@@ -323,7 +324,7 @@ const headingText = computed(() => {
   if (activeTab.value === 'register') return 'Create local account'
   if (activeTab.value === 'verify') return 'Verify your email'
   if (activeTab.value === 'oauth') return 'Kioubit DN42 OAuth2'
-  return 'Sign in to AutoPeer'
+  return `Sign in to ${siteState.siteName}`
 })
 
 const subtitleText = computed(() => {

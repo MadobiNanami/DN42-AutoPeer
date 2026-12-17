@@ -2,8 +2,10 @@
 import api from './index.js'
 
 export const systemApi = {
+  info: () => api.get('/system/info'),
   getSettings: () => api.get('/system/settings'),
   updateSettings: (payload) => api.put('/system/settings', payload),
+  testSmtp: (payload) => api.post('/system/testSmtp', payload, { timeout: 25000 }),
   testEmail: (to) => api.post('/system/testEmail', { to }, { timeout: 25000 }),
   auditLog: (params = {}) => api.get('/system/auditLog', { params }),
   cleanupZombies: (dryRun = false) =>

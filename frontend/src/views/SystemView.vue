@@ -25,7 +25,20 @@
       </div>
 
       <form class="settings-form" @submit.prevent="saveSettings">
-        <div class="grid-2">
+        <div class="grid-3">
+          <div class="field">
+            <label class="field-label" for="sys-sitename">Site name</label>
+            <input
+              id="sys-sitename"
+              v-model.trim="settingsForm.siteName"
+              class="input"
+              maxlength="64"
+              placeholder="DN42-AutoPeer"
+              required
+            />
+            <span class="field-hint">Displayed across the portal header, page title, and outbound emails.</span>
+          </div>
+
           <div class="field">
             <label class="field-label" for="sys-domain">Public domain</label>
             <input
@@ -125,6 +138,9 @@
       <div v-if="smtpError" class="notice notice-error block-gap" role="alert">
         {{ smtpError }}
       </div>
+      <div v-if="smtpSuccess" class="notice notice-ok block-gap">
+        {{ smtpSuccess }}
+      </div>
 
       <form class="settings-form" @submit.prevent="saveSmtpSettings">
         <div class="check-group">
@@ -192,31 +208,29 @@
           </div>
         </div>
 
-        <div class="grid-2">
-          <div class="field">
-            <label class="field-label" for="smtp-from-addr">From address</label>
-            <input
-              id="smtp-from-addr"
-              v-model.trim="smtpForm.fromAddress"
-              type="email"
-              class="input mono"
-              placeholder="noreply@example.com"
-            />
-          </div>
-          <div class="field">
-            <label class="field-label" for="smtp-from-name">From display name</label>
-            <input
-              id="smtp-from-name"
-              v-model.trim="smtpForm.fromName"
-              class="input"
-              placeholder="DN42-AutoPeer"
-            />
-          </div>
+        <div class="field">
+          <label class="field-label" for="smtp-from-addr">From address</label>
+          <input
+            id="smtp-from-addr"
+            v-model.trim="smtpForm.fromAddress"
+            type="email"
+            class="input mono"
+            placeholder="noreply@example.com"
+          />
+          <span class="field-hint">Outbound messages use your configured Site name as the sender display name.</span>
         </div>
 
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" :disabled="savingSmtp">
             {{ savingSmtp ? 'Saving...' : 'Save SMTP settings' }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="testingSmtp || !smtpForm.host"
+            @click="testSmtpConnection"
+          >
+            {{ testingSmtp ? 'Testing...' : 'Test SMTP connection' }}
           </button>
         </div>
       </form>
@@ -407,6 +421,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { systemApi } from '../api/system.js'
+import { setSiteName } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
 
 const loadingSettings = ref(false)
@@ -415,7 +430,9 @@ const settingsError = ref('')
 const secretConfigured = ref(false)
 
 const savingSmtp = ref(false)
+const testingSmtp = ref(false)
 const smtpError = ref('')
+const smtpSuccess = ref('')
 const smtpPasswordConfigured = ref(false)
 const testEmailTo = ref('')
 const sendingTest = ref(false)
@@ -427,12 +444,12 @@ const smtpForm = reactive({
   username: '',
   password: '',
   fromAddress: '',
-  fromName: 'DN42-AutoPeer',
   encryption: 'starttls',
   skipTlsVerify: false
 })
 
 const settingsForm = reactive({
+  siteName: 'DN42-AutoPeer',
   domain: '',
   zombieDays: 30,
   rpkiText: '',
@@ -478,6 +495,7 @@ async function loadSettings() {
   try {
     const res = await systemApi.getSettings()
     const s = res.data?.settings || {}
+    settingsForm.siteName = s.siteName || 'DN42-AutoPeer'
     settingsForm.domain = s.domain || ''
     settingsForm.zombieDays = s.zombieDays || 30
     settingsForm.rpkiText = (s.defaultRpkiServers || []).join('\n')
@@ -495,7 +513,6 @@ async function loadSettings() {
     smtpForm.username = sm.username || ''
     smtpForm.password = ''
     smtpForm.fromAddress = sm.fromAddress || ''
-    smtpForm.fromName = sm.fromName || 'DN42-AutoPeer'
     smtpForm.encryption = sm.encryption || 'starttls'
     smtpForm.skipTlsVerify = Boolean(sm.skipTlsVerify)
     smtpPasswordConfigured.value = Boolean(sm.passwordConfigured)
@@ -516,6 +533,7 @@ async function saveSettings() {
       .filter(Boolean)
 
     const payload = {
+      siteName: settingsForm.siteName,
       domain: settingsForm.domain,
       zombieDays: Number(settingsForm.zombieDays),
       defaultRpkiServers: rpkiServers,
@@ -530,6 +548,9 @@ async function saveSettings() {
 
     const res = await systemApi.updateSettings(payload)
     const s = res.data?.settings || {}
+    if (s.siteName) {
+      setSiteName(s.siteName)
+    }
     secretConfigured.value = Boolean(s.kioubitClientSecretConfigured)
     settingsForm.kioubitClientSecret = ''
     pushToast('Settings saved', 'ok')
@@ -541,27 +562,32 @@ async function saveSettings() {
   }
 }
 
+function buildSmtpPayload() {
+  const smtpPayload = {
+    enabled: Boolean(smtpForm.enabled),
+    host: smtpForm.host,
+    port: Number(smtpForm.port || 587),
+    username: smtpForm.username,
+    fromAddress: smtpForm.fromAddress,
+    encryption: smtpForm.encryption,
+    skipTlsVerify: Boolean(smtpForm.skipTlsVerify)
+  }
+  if (smtpForm.password) {
+    smtpPayload.password = smtpForm.password
+  }
+  return smtpPayload
+}
+
 async function saveSmtpSettings() {
   savingSmtp.value = true
   smtpError.value = ''
+  smtpSuccess.value = ''
   try {
-    const smtpPayload = {
-      enabled: Boolean(smtpForm.enabled),
-      host: smtpForm.host,
-      port: Number(smtpForm.port || 587),
-      username: smtpForm.username,
-      fromAddress: smtpForm.fromAddress,
-      fromName: smtpForm.fromName,
-      encryption: smtpForm.encryption,
-      skipTlsVerify: Boolean(smtpForm.skipTlsVerify)
-    }
-    if (smtpForm.password) {
-      smtpPayload.password = smtpForm.password
-    }
-    const res = await systemApi.updateSettings({ smtp: smtpPayload })
+    const res = await systemApi.updateSettings({ smtp: buildSmtpPayload() })
     const sm = res.data?.settings?.smtp || {}
     smtpPasswordConfigured.value = Boolean(sm.passwordConfigured)
     smtpForm.password = ''
+    smtpSuccess.value = 'SMTP settings saved.'
     pushToast('SMTP settings saved', 'ok')
     await loadAuditLogs()
   } catch (err) {
@@ -571,11 +597,31 @@ async function saveSmtpSettings() {
   }
 }
 
+// 实时测试当前填写的 SMTP 服务器连接、TLS 握手与认证配置是否有效.
+async function testSmtpConnection() {
+  testingSmtp.value = true
+  smtpError.value = ''
+  smtpSuccess.value = ''
+  try {
+    const res = await systemApi.testSmtp(buildSmtpPayload())
+    const d = res.data || {}
+    smtpSuccess.value = `SMTP connection verified (${d.host || smtpForm.host}:${d.port || smtpForm.port}, ${d.encryption || smtpForm.encryption}).`
+    pushToast('SMTP connection verified', 'ok')
+    await loadAuditLogs()
+  } catch (err) {
+    smtpError.value = err.message || 'SMTP connection test failed'
+  } finally {
+    testingSmtp.value = false
+  }
+}
+
 async function sendTestEmail() {
   sendingTest.value = true
   smtpError.value = ''
+  smtpSuccess.value = ''
   try {
     await systemApi.testEmail(testEmailTo.value)
+    smtpSuccess.value = `Test email sent to ${testEmailTo.value}.`
     pushToast('Test email sent', 'ok')
     await loadAuditLogs()
   } catch (err) {
