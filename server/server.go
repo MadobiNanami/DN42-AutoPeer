@@ -46,6 +46,7 @@ type Server struct {
 	authLimiter   *authRateLimiter
 	mux           *http.ServeMux
 	peerCleanup   PeerCleanupHook
+	staticHandler http.HandlerFunc
 }
 
 // New 初始化 HTTP 服务端实例并注册已实现的业务路由 (oauthRegistry 为 nil 时自动挂载默认 Kioubit 客户端).
@@ -73,6 +74,11 @@ func (s *Server) SetPeerCleanupHook(hook PeerCleanupHook) {
 	s.peerCleanup = hook
 }
 
+// SetStaticHandler 注册用于托管前端静态资源与 SPA 回退的处理器 (非 /api/ 路径生效).
+func (s *Server) SetStaticHandler(handler http.HandlerFunc) {
+	s.staticHandler = handler
+}
+
 // SetAuthRateLimit 自定义鉴权接口限流阈值与时间窗口 (便于生产调优与单元测试).
 func (s *Server) SetAuthRateLimit(maxHits int, window time.Duration) {
 	s.authLimiter = newAuthRateLimiter(maxHits, window)
@@ -83,7 +89,7 @@ func (s *Server) Handler() http.Handler {
 	return s.mux
 }
 
-// registerRoutes 统一注册所有 /api/v1 下的业务路由.
+// registerRoutes 统一注册所有 /api/v1 下的业务路由及前端静态资源兜底路由.
 func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodPost, "/user/register", "user/register", true, s.handleUserRegister)
 	s.registerRoute(http.MethodPost, "/user/login", "user/login", true, s.handleUserLogin)
@@ -93,6 +99,19 @@ func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodPut, "/user/edit", "user/edit", false, s.handleUserEdit)
 	s.registerRoute(http.MethodPost, "/user/bindAsn", "user/bindAsn", false, s.handleUserBindASN)
 	s.registerRoute(http.MethodDelete, "/user/destroy", "user/destroy", false, s.handleUserDestroy)
+
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			writeError(w, http.StatusNotFound, "endpoint not found")
+			return
+		}
+		if s.staticHandler != nil {
+			s.staticHandler(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	})
 }
 
 // registerRoute 向 ServeMux 注册单条带方法校验、安全响应头、查询参数检查、可选限流、异常恢复及权限清单鉴权的路由.

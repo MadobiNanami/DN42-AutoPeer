@@ -20,6 +20,7 @@ import (
 	"autopeer/global"
 	"autopeer/postLog"
 	"autopeer/server"
+	"autopeer/web"
 )
 
 // CommitHash 与 BuildTime 在编译阶段通过 -ldflags 注入.
@@ -84,6 +85,7 @@ func main() {
 	oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.OAuthCallbackURL(), nil))
 
 	apiServer := server.New(cfg, dbCtrl, tokenMgr, oauthRegistry)
+	apiServer.SetStaticHandler(web.ServeStatic)
 
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr(),
