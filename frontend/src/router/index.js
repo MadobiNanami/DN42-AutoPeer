@@ -1,0 +1,89 @@
+// 本文件配置 Vue Router 路由表与全局前置鉴权守卫, 自动校验登录态并在刷新页面时恢复用户信息.
+import { createRouter, createWebHistory } from 'vue-router'
+import AuthView from '../views/AuthView.vue'
+import OAuthCallbackView from '../views/OAuthCallbackView.vue'
+import AppShell from '../components/AppShell.vue'
+import AsnView from '../views/AsnView.vue'
+import AccountView from '../views/AccountView.vue'
+import SecurityView from '../views/SecurityView.vue'
+import { authState, fetchCurrentUser } from '../utils/auth.js'
+
+const routes = [
+  {
+    path: '/login',
+    name: 'login',
+    component: AuthView,
+    meta: { guestOnly: true }
+  },
+  {
+    path: '/register',
+    name: 'register',
+    component: AuthView,
+    meta: { guestOnly: true }
+  },
+  {
+    path: '/oauth/callback',
+    name: 'oauth-callback',
+    component: OAuthCallbackView
+  },
+  {
+    path: '/',
+    component: AppShell,
+    meta: { requiresAuth: true },
+    redirect: '/asns',
+    children: [
+      {
+        path: 'asns',
+        name: 'asns',
+        component: AsnView
+      },
+      {
+        path: 'account',
+        name: 'account',
+        component: AccountView
+      },
+      {
+        path: 'security',
+        name: 'security',
+        component: SecurityView
+      }
+    ]
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    redirect: '/'
+  }
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes
+})
+
+router.beforeEach(async (to) => {
+  // 页面初次加载且本地存在 Token 时, 自动向 /api/v1/user/getInfo 拉取实时身份.
+  if (authState.token && !authState.user) {
+    try {
+      await fetchCurrentUser()
+    } catch {
+      // Token 失效时 fetchCurrentUser 已清理本地状态, 后续按未登录处理.
+    }
+  }
+
+  const authed = Boolean(authState.token && authState.user)
+
+  if (to.meta.requiresAuth && !authed) {
+    return {
+      path: '/login',
+      query: to.fullPath && to.fullPath !== '/' ? { redirect: to.fullPath } : {}
+    }
+  }
+
+  if (to.meta.guestOnly && authed) {
+    return '/asns'
+  }
+
+  return true
+})
+
+export default router
