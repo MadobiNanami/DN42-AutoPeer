@@ -1,0 +1,435 @@
+// 本文件包含 Peer 管理、WireGuard 运维、探针/Looking Glass 及系统管理全部 21 个 HTTP 端点的集成测试.
+package server
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"autopeer/deployer"
+	"autopeer/sshclient"
+)
+
+type opsMockSSH struct {
+	mu           sync.Mutex
+	writtenFiles map[string]string
+	commands     []string
+}
+
+func (m *opsMockSSH) Run(_ context.Context, cmd string) (string, string, error) {
+	m.mu.Lock()
+	m.commands = append(m.commands, cmd)
+	m.mu.Unlock()
+
+	switch {
+	case cmd == "bird --version 2>&1":
+		return "BIRD version 2.16.1", "", nil
+	case strings.Contains(cmd, "/proc/loadavg"):
+		return "0.15 0.20 0.18 1/120 42\n---MEM---\nMemTotal:        2048000 kB\nMemAvailable:    1536000 kB\n---UPTIME---\n86400.00 172000.00\n", "", nil
+	case strings.HasPrefix(cmd, "wg show all dump"):
+		now := time.Now().Unix() - 25
+		return fmt.Sprintf("dn42_2001\tpriv\tpub\t20000\toff\ndn42_2001\tpeerpub\t(none)\t198.51.100.20:51820\t0.0.0.0/0\t%d\t10240\t20480\t25\n", now), "", nil
+	case strings.HasPrefix(cmd, "birdc show protocols all"):
+		return `BIRD 2.16.1 ready.
+Name       Proto      Table      State  Since         Info
+dn42_2001_v4 BGP        ---        up     2026-01-01    Established
+  BGP state:          Established
+  Routes:             120 imported, 45 exported, 120 preferred
+`, "", nil
+	case strings.Contains(cmd, "ls /etc/wireguard/*.conf"):
+		return "/etc/wireguard/wg_ops1.conf\n", "", nil
+	case strings.HasPrefix(cmd, "cat /etc/wireguard/"):
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for p, content := range m.writtenFiles {
+			if strings.HasSuffix(cmd, p) {
+				return content, "", nil
+			}
+		}
+		return "[Interface]\nListenPort = 25000\nPrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n\n[Peer]\nPublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\nEndpoint = 198.51.100.30:51820\nAllowedIPs = 172.20.0.0/14\n", "", nil
+	case strings.HasPrefix(cmd, "wg show "):
+		return "interface: wg_ops1\n  listening port: 25000\n", "", nil
+	case strings.HasPrefix(cmd, "ping "):
+		return "PING 172.22.0.1 (172.22.0.1) 56(84) bytes of data.\n64 bytes from 172.22.0.1: icmp_seq=1 ttl=64 time=1.23 ms\n", "", nil
+	case strings.HasPrefix(cmd, "birdc show route"):
+		return "BIRD 2.16.1 ready.\nTable master4:\n172.22.0.0/24 unicast [dn42_4242422001_v4]\n", "", nil
+	default:
+		return "ok", "", nil
+	}
+}
+
+func (m *opsMockSSH) WriteFile(remotePath string, data []byte, _ os.FileMode) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.writtenFiles == nil {
+		m.writtenFiles = make(map[string]string)
+	}
+	m.writtenFiles[remotePath] = string(data)
+	return nil
+}
+
+func (m *opsMockSSH) MkdirAll(_ string) error { return nil }
+func (m *opsMockSSH) Close() error            { return nil }
+
+// TestPeersWGProbeSystemFullFlow 端到端测试 Peers、WireGuard、Probe/LookingGlass 及 System 全部接口.
+func TestPeersWGProbeSystemFullFlow(t *testing.T) {
+	srv := newTestServer(t, nil)
+	mockSSH := &opsMockSSH{}
+	srv.SetDeployer(deployer.New(
+		filepath.Join("..", "template", "bird"),
+		[]string{"rpki1.dn42.us:8082"},
+		func(_ context.Context, _ sshclient.ConnectConfig) (sshclient.Executor, error) {
+			return mockSSH, nil
+		},
+	))
+
+	// 注册管理员、普通用户 A、普通用户 B.
+	for _, u := range []struct{ name, email string }{
+		{"opsadmin", "opsadmin@dn42.example"},
+		{"peeruser", "peeruser@dn42.example"},
+		{"otheruser", "otheruser@dn42.example"},
+	} {
+		_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
+			"username": u.name,
+			"password": "StrongPassword123!",
+			"email":    u.email,
+		})
+	}
+	login := func(username string) string {
+		_, resp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+			"username": username,
+			"password": "StrongPassword123!",
+		})
+		return resp.Data.(map[string]any)["token"].(string)
+	}
+	adminToken := login("opsadmin")
+	userToken := login("peeruser")
+	otherToken := login("otheruser")
+
+	// 由管理员为 peeruser (id=2) 绑定 ASN 4242422001.
+	code, bindResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", adminToken, map[string]any{
+		"action": "bind",
+		"asn":    "AS4242422001",
+		"userId": 2,
+	})
+	if code != http.StatusOK || !bindResp.Success {
+		t.Fatalf("bindAsn failed: code=%d resp=%+v", code, bindResp)
+	}
+
+	// 管理员生成托管 SSH Key 并添加节点.
+	_, genResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/utils/sshKey/generate", adminToken, map[string]any{
+		"algorithm":     "ed25519",
+		"comment":       "ops-node",
+		"saveAsManaged": true,
+	})
+	sshKeyID := genResp.Data.(map[string]any)["sshKeyId"].(string)
+
+	nodePub := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	nodePriv := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	peerPubBytes := make([]byte, 32)
+	peerPubBytes[0] = 7
+	peerPub := base64.StdEncoding.EncodeToString(peerPubBytes)
+
+	code, addNodeResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/nodes/add", adminToken, map[string]any{
+		"name":           "eu-fra-01",
+		"region":         "EU-DE",
+		"sshHost":        "203.0.113.50",
+		"sshPort":        22,
+		"sshUser":        "root",
+		"sshKeyId":       sshKeyID,
+		"dn42Asn":        "AS4242421000",
+		"publicIpv4":     "203.0.113.50",
+		"localDn42Ipv4":  "172.22.100.1",
+		"localDn42Ipv6":  "fd42:1000::1",
+		"localLinkLocal": "fe80::1000",
+		"wgPubKey":       nodePub,
+		"wgPrivKey":      nodePriv,
+		"portRangeStart": 20000,
+		"portRangeEnd":   20010,
+		"maxPeers":       50,
+	})
+	if code != http.StatusOK || !addNodeResp.Success {
+		t.Fatalf("nodes/add failed: code=%d resp=%+v", code, addNodeResp)
+	}
+	nodeID := int64(addNodeResp.Data.(map[string]any)["nodeId"].(float64))
+
+	// === 1. Peers API ===
+	// 1a. 未绑定 ASN 应被 403 拒绝.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{
+		"nodeId":     nodeID,
+		"asn":        4242429999,
+		"wgEndpoint": "198.51.100.20:51820",
+		"wgPubKey":   peerPub,
+		"ipv4":       "172.22.200.1",
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for unbound ASN, got %d", code)
+	}
+
+	// 1b. SSRF 内网 Endpoint 应被 400 拒绝.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{
+		"nodeId":     nodeID,
+		"asn":        4242422001,
+		"wgEndpoint": "127.0.0.1:51820",
+		"wgPubKey":   peerPub,
+		"ipv4":       "172.22.200.1",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for loopback wgEndpoint, got %d", code)
+	}
+
+	// 1c. 正常申请 Peer.
+	code, addPeerResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{
+		"nodeId":          nodeID,
+		"asn":             "AS4242422001",
+		"wgEndpoint":      "198.51.100.20:51820",
+		"wgPubKey":        peerPub,
+		"ipv4":            "172.22.200.1",
+		"ipv6":            "fd42:2001::1",
+		"linkLocalIpv6":   "fe80::2001",
+		"mpBgp":           true,
+		"extendedNextHop": true,
+	})
+	if code != http.StatusOK || !addPeerResp.Success {
+		t.Fatalf("peers/add failed: code=%d resp=%+v", code, addPeerResp)
+	}
+	addPeerData := addPeerResp.Data.(map[string]any)
+	peerID := int64(addPeerData["peerId"].(float64))
+	if int(addPeerData["allocatedPort"].(float64)) != 20000 || addPeerData["deployStatus"] != "deployed" {
+		t.Fatalf("unexpected peer add data: %+v", addPeerData)
+	}
+
+	// 1d. 越权访问他人 Peer 详情应返回 403.
+	code, _ = doJSONRequest(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/peers/getInfo?peerId=%d", peerID), otherToken, nil)
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for other user reading peer, got %d", code)
+	}
+
+	// 1e. 列表与详情查询.
+	code, listPeersResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/peers/list", userToken, nil)
+	if code != http.StatusOK || len(listPeersResp.Data.(map[string]any)["peers"].([]any)) != 1 {
+		t.Fatalf("peers/list failed: code=%d resp=%+v", code, listPeersResp)
+	}
+
+	// 1f. 编辑 Peer 与强制同步.
+	code, editPeerResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/peers/edit", userToken, map[string]any{
+		"peerId":     peerID,
+		"wgEndpoint": "198.51.100.25:51821",
+	})
+	if code != http.StatusOK || !editPeerResp.Success {
+		t.Fatalf("peers/edit failed: code=%d resp=%+v", code, editPeerResp)
+	}
+
+	code, syncResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/sync", userToken, map[string]any{
+		"peerId": peerID,
+	})
+	if code != http.StatusOK || !syncResp.Success {
+		t.Fatalf("peers/sync failed: code=%d resp=%+v", code, syncResp)
+	}
+
+	// 1g. 生成 BIRD 2 / FRR / OpenBGPD 对端配置.
+	for _, rt := range []string{"bird2", "frr", "openbgpd"} {
+		code, genCfgResp := doJSONRequest(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/peers/generateConfig?peerId=%d&routerType=%s", peerID, rt), userToken, nil)
+		if code != http.StatusOK || !genCfgResp.Success {
+			t.Fatalf("generateConfig(%s) failed: code=%d resp=%+v", rt, code, genCfgResp)
+		}
+		cfgData := genCfgResp.Data.(map[string]any)
+		if cfgData["wgConfigText"].(string) == "" || cfgData["bgpConfigText"].(string) == "" {
+			t.Fatalf("empty generated config for %s: %+v", rt, cfgData)
+		}
+	}
+
+	// 1h. Toggle: 普通用户 403, 管理员挂起释放端口再重新启用.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/toggle", userToken, map[string]any{
+		"peerId": peerID,
+		"action": "suspended",
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for user calling peers/toggle, got %d", code)
+	}
+
+	code, toggleSusp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/toggle", adminToken, map[string]any{
+		"peerId": peerID,
+		"action": "suspended",
+	})
+	if code != http.StatusOK || int(toggleSusp.Data.(map[string]any)["allocatedPort"].(float64)) != 0 {
+		t.Fatalf("peers/toggle suspend failed: code=%d resp=%+v", code, toggleSusp)
+	}
+
+	code, toggleAct := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/toggle", adminToken, map[string]any{
+		"peerId": peerID,
+		"action": "active",
+	})
+	if code != http.StatusOK || int(toggleAct.Data.(map[string]any)["allocatedPort"].(float64)) != 20000 {
+		t.Fatalf("peers/toggle active failed: code=%d resp=%+v", code, toggleAct)
+	}
+
+	// === 2. Probe & Looking Glass API ===
+	srv.Monitor().RunProbeOnce(context.Background())
+
+	// 2a. /probe/nodes 公开访问.
+	code, pNodesResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/probe/nodes", "", nil)
+	if code != http.StatusOK || len(pNodesResp.Data.(map[string]any)["metrics"].([]any)) != 1 {
+		t.Fatalf("probe/nodes failed: code=%d resp=%+v", code, pNodesResp)
+	}
+	nodeMetric := pNodesResp.Data.(map[string]any)["metrics"].([]any)[0].(map[string]any)
+	if nodeMetric["isUp"] != true {
+		t.Fatalf("expected probed node isUp=true: %+v", nodeMetric)
+	}
+
+	// 2b. /probe/peers 与 /probe/wireguard.
+	code, pPeersResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/probe/peers", userToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("probe/peers failed: code=%d resp=%+v", code, pPeersResp)
+	}
+	sessions := pPeersResp.Data.(map[string]any)["bgpSessions"].([]any)
+	if len(sessions) != 1 || sessions[0].(map[string]any)["state"] != "Established" {
+		t.Fatalf("unexpected probe/peers sessions: %+v", sessions)
+	}
+
+	code, pWGResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/probe/wireguard", userToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("probe/wireguard failed: code=%d resp=%+v", code, pWGResp)
+	}
+	tunnels := pWGResp.Data.(map[string]any)["wgTunnels"].([]any)
+	if len(tunnels) != 1 || tunnels[0].(map[string]any)["isUp"] != true {
+		t.Fatalf("unexpected probe/wireguard tunnels: %+v", tunnels)
+	}
+
+	// 2c. Looking Glass: DN42 IP 放行, 公网 IP 拒绝.
+	code, lgOK := doJSONRequest(t, srv, http.MethodPost, "/api/v1/probe/lookingGlass", userToken, map[string]any{
+		"nodeId":  nodeID,
+		"command": "ping",
+		"target":  "172.22.0.1",
+	})
+	if code != http.StatusOK || !strings.Contains(lgOK.Data.(map[string]any)["rawOutput"].(string), "172.22.0.1") {
+		t.Fatalf("lookingGlass valid ping failed: code=%d resp=%+v", code, lgOK)
+	}
+
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/probe/lookingGlass", userToken, map[string]any{
+		"nodeId":  nodeID,
+		"command": "ping",
+		"target":  "8.8.8.8",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for non-DN42 lookingGlass target, got %d", code)
+	}
+
+	// === 3. WireGuard Admin Ops API ===
+	code, _ = doJSONRequest(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/wg/list?nodeId=%d", nodeID), userToken, nil)
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for user accessing wg/list, got %d", code)
+	}
+
+	code, wgCreateResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/wg/create", adminToken, map[string]any{
+		"nodeId":       nodeID,
+		"ifName":       "wg_ops1",
+		"listenPort":   25000,
+		"privateKey":   nodePriv,
+		"address":      "172.22.100.1/32",
+		"peerPubKey":   peerPub,
+		"peerEndpoint": "198.51.100.30:51820",
+	})
+	if code != http.StatusOK || !wgCreateResp.Success {
+		t.Fatalf("wg/create failed: code=%d resp=%+v", code, wgCreateResp)
+	}
+
+	code, wgListResp := doJSONRequest(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/wg/list?nodeId=%d", nodeID), adminToken, nil)
+	if code != http.StatusOK || len(wgListResp.Data.(map[string]any)["interfaces"].([]any)) != 1 {
+		t.Fatalf("wg/list failed: code=%d resp=%+v", code, wgListResp)
+	}
+
+	code, wgInfoResp := doJSONRequest(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/wg/getInfo?nodeId=%d&ifName=wg_ops1", nodeID), adminToken, nil)
+	if code != http.StatusOK || !strings.Contains(wgInfoResp.Data.(map[string]any)["configContent"].(string), "ListenPort = 25000") || !strings.Contains(wgInfoResp.Data.(map[string]any)["runtimeDump"].(string), "wg_ops1") {
+		t.Fatalf("wg/getInfo failed: code=%d resp=%+v", code, wgInfoResp)
+	}
+
+	code, wgEditResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/wg/edit", adminToken, map[string]any{
+		"nodeId":       nodeID,
+		"ifName":       "wg_ops1",
+		"listenPort":   25001,
+		"peerEndpoint": "198.51.100.31:51820",
+	})
+	if code != http.StatusOK || !wgEditResp.Success {
+		t.Fatalf("wg/edit failed: code=%d resp=%+v", code, wgEditResp)
+	}
+
+	code, wgReloadResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/wg/reload", adminToken, map[string]any{
+		"nodeId": nodeID,
+		"ifName": "wg_ops1",
+	})
+	if code != http.StatusOK || !wgReloadResp.Success {
+		t.Fatalf("wg/reload failed: code=%d resp=%+v", code, wgReloadResp)
+	}
+
+	code, wgDelResp := doJSONRequest(t, srv, http.MethodDelete, "/api/v1/wg/delete", adminToken, map[string]any{
+		"nodeId": nodeID,
+		"ifName": "wg_ops1",
+	})
+	if code != http.StatusOK || !wgDelResp.Success {
+		t.Fatalf("wg/delete failed: code=%d resp=%+v", code, wgDelResp)
+	}
+
+	// === 4. System Settings, Audit Log & Zombie Cleanup ===
+	code, _ = doJSONRequest(t, srv, http.MethodGet, "/api/v1/system/settings", userToken, nil)
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for user accessing system/settings, got %d", code)
+	}
+
+	code, sysGet := doJSONRequest(t, srv, http.MethodGet, "/api/v1/system/settings", adminToken, nil)
+	if code != http.StatusOK || !sysGet.Success {
+		t.Fatalf("GET system/settings failed: code=%d resp=%+v", code, sysGet)
+	}
+
+	code, sysPut := doJSONRequest(t, srv, http.MethodPut, "/api/v1/system/settings", adminToken, map[string]any{
+		"domain":             "https://peer.dn42.example",
+		"zombieDays":         45,
+		"defaultRpkiServers": []string{"rpki1.dn42.us:8082", "rpki2.dn42.us:8082"},
+	})
+	if code != http.StatusOK || !sysPut.Success {
+		t.Fatalf("PUT system/settings failed: code=%d resp=%+v", code, sysPut)
+	}
+	settingsData := sysPut.Data.(map[string]any)["settings"].(map[string]any)
+	if int(settingsData["zombieDays"].(float64)) != 45 || settingsData["oauthCallbackUrl"] != "https://peer.dn42.example/oauth/callback" {
+		t.Fatalf("unexpected updated settings: %+v", settingsData)
+	}
+
+	// 将 Peer 的 last_active_at 拨回 60 天前, 测试僵尸清理 dryRun 与实际执行.
+	if err := srv.db.TouchPeerLastActive(peerID, time.Now().UTC().AddDate(0, 0, -60)); err != nil {
+		t.Fatalf("TouchPeerLastActive failed: %v", err)
+	}
+	code, dryResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/system/cleanupZombies", adminToken, map[string]any{
+		"dryRun": true,
+	})
+	if code != http.StatusOK || dryResp.Data.(map[string]any)["dryRun"] != true || int(dryResp.Data.(map[string]any)["affectedCount"].(float64)) != 1 {
+		t.Fatalf("cleanupZombies dryRun unexpected: code=%d resp=%+v", code, dryResp)
+	}
+
+	code, cleanResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/system/cleanupZombies", adminToken, map[string]any{
+		"dryRun": false,
+	})
+	if code != http.StatusOK || cleanResp.Data.(map[string]any)["dryRun"] != false || int(cleanResp.Data.(map[string]any)["affectedCount"].(float64)) != 1 {
+		t.Fatalf("cleanupZombies real run unexpected: code=%d resp=%+v", code, cleanResp)
+	}
+
+	// 查询审计日志确认已有记录.
+	code, auditResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/system/auditLog?page=1&pageSize=10", adminToken, nil)
+	if code != http.StatusOK || int(auditResp.Data.(map[string]any)["total"].(float64)) == 0 {
+		t.Fatalf("system/auditLog failed: code=%d resp=%+v", code, auditResp)
+	}
+
+	// 最后删除 Peer 确认清理完成.
+	code, delPeerResp := doJSONRequest(t, srv, http.MethodDelete, "/api/v1/peers/delete", userToken, map[string]any{
+		"peerId": peerID,
+	})
+	if code != http.StatusOK || !delPeerResp.Success {
+		t.Fatalf("peers/delete failed: code=%d resp=%+v", code, delPeerResp)
+	}
+}

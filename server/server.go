@@ -15,6 +15,7 @@ import (
 	"autopeer/config"
 	"autopeer/database"
 	"autopeer/deployer"
+	"autopeer/monitor"
 	"autopeer/postLog"
 )
 
@@ -45,6 +46,7 @@ type Server struct {
 	tokens        *auth.TokenManager
 	oauthRegistry *auth.OAuthRegistry
 	deployer      *deployer.Deployer
+	monitor       *monitor.Manager
 	authLimiter   *authRateLimiter
 	mux           *http.ServeMux
 	peerCleanup   PeerCleanupHook
@@ -63,24 +65,33 @@ func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager,
 	if cfg != nil {
 		defaultRPKI = cfg.DN42.DefaultRPKIServers
 	}
+	d := deployer.New("", defaultRPKI, nil)
 	s := &Server{
 		cfg:           cfg,
 		db:            db,
 		tokens:        tokens,
 		oauthRegistry: oauthRegistry,
-		deployer:      deployer.New("", defaultRPKI, nil),
+		deployer:      d,
+		monitor:       monitor.New(cfg, db, d),
 		authLimiter:   newAuthRateLimiter(30, time.Minute),
 		mux:           http.NewServeMux(),
 	}
+	s.peerCleanup = s.cleanupUserPeers
 	s.registerRoutes()
 	return s
 }
 
-// SetDeployer 替换远程节点 SSH/BIRD 部署器实例 (便于测试注入自定义 SSH 拨号器或模板路径).
+// SetDeployer 替换远程节点 SSH/BIRD 部署器实例并同步更新探针与清理管理器.
 func (s *Server) SetDeployer(d *deployer.Deployer) {
 	if d != nil {
 		s.deployer = d
+		s.monitor = monitor.New(s.cfg, s.db, d)
 	}
+}
+
+// Monitor 返回当前服务端关联的探针与僵尸清理管理器实例.
+func (s *Server) Monitor() *monitor.Manager {
+	return s.monitor
 }
 
 // SetPeerCleanupHook 注册注销用户前清理远端节点 Peer 配置的回调函数.
@@ -131,6 +142,35 @@ func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodPost, "/utils/sshKey/import", "utils/sshKey/import", false, s.handleSSHKeyImport)
 	s.registerRoute(http.MethodDelete, "/utils/sshKey/delete", "utils/sshKey/delete", false, s.handleSSHKeyDelete)
 
+	// Peer 管理 (peers)
+	s.registerRoute(http.MethodGet, "/peers/list", "peers/list", false, s.handlePeersList)
+	s.registerRoute(http.MethodGet, "/peers/getInfo", "peers/getInfo", false, s.handlePeersGetInfo)
+	s.registerRoute(http.MethodPost, "/peers/add", "peers/add", false, s.handlePeersAdd)
+	s.registerRoute(http.MethodPut, "/peers/edit", "peers/edit", false, s.handlePeersEdit)
+	s.registerRoute(http.MethodDelete, "/peers/delete", "peers/delete", false, s.handlePeersDelete)
+	s.registerRoute(http.MethodPost, "/peers/sync", "peers/sync", false, s.handlePeersSync)
+	s.registerRoute(http.MethodPost, "/peers/toggle", "peers/toggle", false, s.handlePeersToggle)
+	s.registerRoute(http.MethodGet, "/peers/generateConfig", "peers/generateConfig", false, s.handlePeersGenerateConfig)
+
+	// WireGuard 接口管理 (wg)
+	s.registerRoute(http.MethodGet, "/wg/list", "wg/list", false, s.handleWGList)
+	s.registerRoute(http.MethodGet, "/wg/getInfo", "wg/getInfo", false, s.handleWGGetInfo)
+	s.registerRoute(http.MethodPost, "/wg/create", "wg/create", false, s.handleWGCreate)
+	s.registerRoute(http.MethodPut, "/wg/edit", "wg/edit", false, s.handleWGEdit)
+	s.registerRoute(http.MethodDelete, "/wg/delete", "wg/delete", false, s.handleWGDelete)
+	s.registerRoute(http.MethodPost, "/wg/reload", "wg/reload", false, s.handleWGReload)
+
+	// 探针与排障 (probe)
+	s.registerRoute(http.MethodGet, "/probe/nodes", "probe/nodes", false, s.handleProbeNodes)
+	s.registerRoute(http.MethodGet, "/probe/peers", "probe/peers", false, s.handleProbePeers)
+	s.registerRoute(http.MethodGet, "/probe/wireguard", "probe/wireguard", false, s.handleProbeWireGuard)
+	s.registerRoute(http.MethodPost, "/probe/lookingGlass", "probe/lookingGlass", false, s.handleProbeLookingGlass)
+
+	// 系统运维 (system)
+	s.registerRoute(http.MethodGet+","+http.MethodPut, "/system/settings", "system/settings", false, s.handleSystemSettings)
+	s.registerRoute(http.MethodGet, "/system/auditLog", "system/auditLog", false, s.handleSystemAuditLog)
+	s.registerRoute(http.MethodPost, "/system/cleanupZombies", "system/cleanupZombies", false, s.handleSystemCleanupZombies)
+
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -167,7 +207,14 @@ func (s *Server) registerRoute(method, endpoint, permission string, rateLimited 
 		rec.Header().Set("X-XSS-Protection", "1; mode=block")
 		rec.Header().Set("Cache-Control", "no-store")
 
-		if r.Method != method {
+		methodAllowed := false
+		for _, m := range strings.Split(method, ",") {
+			if r.Method == m {
+				methodAllowed = true
+				break
+			}
+		}
+		if !methodAllowed {
 			writeError(rec, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}

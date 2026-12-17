@@ -86,6 +86,7 @@ func main() {
 
 	apiServer := server.New(cfg, dbCtrl, tokenMgr, oauthRegistry)
 	apiServer.SetStaticHandler(web.ServeStatic)
+	apiServer.Monitor().Start(appCtx, 60*time.Second, time.Hour)
 
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr(),
