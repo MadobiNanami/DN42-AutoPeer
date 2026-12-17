@@ -1,4 +1,4 @@
-// 本文件实现基于 net/http 的 HTTP 服务端框架、统一 JSON 响应封装及基于权限清单的鉴权中间件.
+// 本文件实现基于 net/http 的 HTTP 服务端框架、统一 JSON 响应封装、路由注册及权限清单鉴权.
 package server
 
 import (
@@ -37,25 +37,33 @@ type apiResponse struct {
 // PeerCleanupHook 账号注销时用于通知远程节点清理 Peer 配置的回调钩子.
 type PeerCleanupHook func(ctx context.Context, peers []database.Peer) error
 
-// Server 封装 HTTP 路由、数据库连接、鉴权组件及 OAuth 客户端.
+// Server 封装 HTTP 路由、数据库连接、鉴权组件、多源 OAuth 注册表及限流器.
 type Server struct {
-	cfg         *config.Config
-	db          *database.Controller
-	tokens      *auth.TokenManager
-	oauth       *auth.KioubitClient
-	mux         *http.ServeMux
-	peerCleanup PeerCleanupHook
+	cfg           *config.Config
+	db            *database.Controller
+	tokens        *auth.TokenManager
+	oauthRegistry *auth.OAuthRegistry
+	authLimiter   *authRateLimiter
+	mux           *http.ServeMux
+	peerCleanup   PeerCleanupHook
 }
 
 // New 初始化 HTTP 服务端实例并注册已实现的业务路由.
-// cfg: 服务端配置; db: 数据库控制器; tokens: JWT 令牌管理器; oauth: Kioubit OAuth2 客户端.
-func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager, oauth *auth.KioubitClient) *Server {
+// cfg: 服务端配置; db: 数据库控制器; tokens: JWT 令牌管理器; oauthRegistry: OAuth2 提供商注册表.
+func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager, oauthRegistry *auth.OAuthRegistry) *Server {
+	if oauthRegistry == nil {
+		oauthRegistry = auth.NewOAuthRegistry(auth.ProviderKioubit)
+		if cfg != nil {
+			oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, nil))
+		}
+	}
 	s := &Server{
-		cfg:    cfg,
-		db:     db,
-		tokens: tokens,
-		oauth:  oauth,
-		mux:    http.NewServeMux(),
+		cfg:           cfg,
+		db:            db,
+		tokens:        tokens,
+		oauthRegistry: oauthRegistry,
+		authLimiter:   newAuthRateLimiter(30, time.Minute),
+		mux:           http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s
@@ -67,6 +75,12 @@ func (s *Server) SetPeerCleanupHook(hook PeerCleanupHook) {
 	s.peerCleanup = hook
 }
 
+// SetAuthRateLimit 自定义鉴权接口限流阈值与时间窗口 (便于生产调优与单元测试).
+// maxHits: 窗口内允许的最大请求次数; window: 滑动窗口时长.
+func (s *Server) SetAuthRateLimit(maxHits int, window time.Duration) {
+	s.authLimiter = newAuthRateLimiter(maxHits, window)
+}
+
 // Handler 返回供 http.Server 或测试使用的顶层 HTTP 处理器.
 func (s *Server) Handler() http.Handler {
 	return s.mux
@@ -74,71 +88,88 @@ func (s *Server) Handler() http.Handler {
 
 // registerRoutes 统一注册所有 /api/v1 下的业务路由.
 func (s *Server) registerRoutes() {
-	s.registerRoute(http.MethodPost, "/user/register", "user/register", s.handleUserRegister)
-	s.registerRoute(http.MethodPost, "/user/login", "user/login", s.handleUserLogin)
-	s.registerRoute(http.MethodPost, "/user/oauthLogin", "user/oauthLogin", s.handleUserOAuthLogin)
-	s.registerRoute(http.MethodPost, "/user/logout", "user/logout", s.handleUserLogout)
-	s.registerRoute(http.MethodGet, "/user/getInfo", "user/getInfo", s.handleUserGetInfo)
-	s.registerRoute(http.MethodPut, "/user/edit", "user/edit", s.handleUserEdit)
-	s.registerRoute(http.MethodPost, "/user/bindAsn", "user/bindAsn", s.handleUserBindASN)
-	s.registerRoute(http.MethodDelete, "/user/destroy", "user/destroy", s.handleUserDestroy)
+	s.registerRoute(http.MethodPost, "/user/register", "user/register", true, s.handleUserRegister)
+	s.registerRoute(http.MethodPost, "/user/login", "user/login", true, s.handleUserLogin)
+	s.registerRoute(http.MethodPost, "/user/oauthLogin", "user/oauthLogin", true, s.handleUserOAuthLogin)
+	s.registerRoute(http.MethodPost, "/user/logout", "user/logout", false, s.handleUserLogout)
+	s.registerRoute(http.MethodGet, "/user/getInfo", "user/getInfo", false, s.handleUserGetInfo)
+	s.registerRoute(http.MethodPut, "/user/edit", "user/edit", false, s.handleUserEdit)
+	s.registerRoute(http.MethodPost, "/user/bindAsn", "user/bindAsn", false, s.handleUserBindASN)
+	s.registerRoute(http.MethodDelete, "/user/destroy", "user/destroy", false, s.handleUserDestroy)
 }
 
-// registerRoute 向 ServeMux 注册单条带方法校验、安全响应头、异常恢复及权限清单鉴权的路由.
-// method: 允许的 HTTP 方法; endpoint: 不含 /api/v1 前缀的路径; permission: 权限清单标识; handler: 实际业务处理函数.
-func (s *Server) registerRoute(method, endpoint, permission string, handler http.HandlerFunc) {
+// registerRoute 向 ServeMux 注册单条带方法校验、安全响应头、查询参数检查、可选限流、异常恢复及权限清单鉴权的路由.
+// method: 允许的 HTTP 方法; endpoint: 不含 /api/v1 前缀的路径; permission: 权限清单标识; rateLimited: 是否启用防爆破限流; handler: 业务处理函数.
+func (s *Server) registerRoute(method, endpoint, permission string, rateLimited bool, handler http.HandlerFunc) {
 	fullPath := apiPrefix + endpoint
 	s.mux.HandleFunc(fullPath, func(w http.ResponseWriter, r *http.Request) {
-		// 统一安全响应头, 防范浏览器 MIME 嗅探与基础 XSS/点击劫持.
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("X-XSS-Protection", "1; mode=block")
-
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, statusCode: http.StatusOK}
 		defer func() {
-			if rec := recover(); rec != nil {
-				postLog.Error(fmt.Sprintf("HTTP handler panic (%s %s): %v", r.Method, r.URL.Path, rec))
-				writeError(w, http.StatusInternalServerError, "internal server error")
+			if panicVal := recover(); panicVal != nil {
+				postLog.Error(fmt.Sprintf("HTTP handler panic (%s %s): %v", r.Method, r.URL.Path, panicVal))
+				writeError(rec, http.StatusInternalServerError, "internal server error")
 			}
+			logRequest(r, rec.statusCode, start)
 		}()
 
+		// 统一安全响应头, 防范浏览器 MIME 嗅探、点击劫持与基础 XSS.
+		rec.Header().Set("Content-Type", "application/json; charset=utf-8")
+		rec.Header().Set("X-Content-Type-Options", "nosniff")
+		rec.Header().Set("X-Frame-Options", "DENY")
+		rec.Header().Set("X-XSS-Protection", "1; mode=block")
+		rec.Header().Set("Cache-Control", "no-store")
+
 		if r.Method != method {
-			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			writeError(rec, http.StatusMethodNotAllowed, "method not allowed")
 			return
+		}
+
+		if err := validateQueryParams(r); err != nil {
+			writeError(rec, http.StatusBadRequest, err.Error())
+			return
+		}
+
+		if rateLimited && s.authLimiter != nil {
+			key := extractClientIP(r) + ":" + fullPath
+			if !s.authLimiter.Allow(key) {
+				writeError(rec, http.StatusTooManyRequests, "too many requests, please try again later")
+				return
+			}
 		}
 
 		// 限制单次请求体最大为 1MB, 防止恶意大包消耗内存.
 		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+			r.Body = http.MaxBytesReader(rec, r.Body, 1<<20)
 		}
 
 		// 查询权限清单: 非 none 权限必须携带合法 Bearer Token 并校验实时角色权限.
 		if auth.RequiresAuth(permission) {
 			authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
 			if !strings.HasPrefix(authHeader, "Bearer ") {
-				writeError(w, http.StatusUnauthorized, "missing valid Authorization Bearer token")
+				writeError(rec, http.StatusUnauthorized, "missing valid Authorization Bearer token")
 				return
 			}
 			tokenStr := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 			claims, err := s.tokens.ParseAndValidate(tokenStr)
 			if err != nil {
-				writeError(w, http.StatusUnauthorized, "invalid or expired token")
+				writeError(rec, http.StatusUnauthorized, "invalid or expired token")
 				return
 			}
 
 			user, err := s.db.GetUserByID(claims.UserID)
 			if err != nil {
 				if errors.Is(err, database.ErrNotFound) {
-					writeError(w, http.StatusUnauthorized, "user does not exist or has been deleted")
+					writeError(rec, http.StatusUnauthorized, "user does not exist or has been deleted")
 					return
 				}
 				postLog.Error(fmt.Sprintf("failed to load authenticated user (userId=%d): %v", claims.UserID, err))
-				writeError(w, http.StatusInternalServerError, "authentication service error")
+				writeError(rec, http.StatusInternalServerError, "authentication service error")
 				return
 			}
 
 			if !auth.HasPermission(auth.Role(user.Role), permission) {
-				writeError(w, http.StatusForbidden, "permission denied")
+				writeError(rec, http.StatusForbidden, "permission denied")
 				return
 			}
 
@@ -147,8 +178,18 @@ func (s *Server) registerRoute(method, endpoint, permission string, handler http
 			r = r.WithContext(ctx)
 		}
 
-		handler(w, r)
+		handler(rec, r)
 	})
+}
+
+// VerifyUserASN 校验当前已登录用户是否有权操作指定 DN42 ASN (供 Peer 管理等业务模块统一复用).
+// r: 已通过鉴权中间件的 HTTP 请求; asn: 目标 DN42 ASN.
+func (s *Server) VerifyUserASN(r *http.Request, asn int64) error {
+	user := currentUser(r)
+	if user == nil {
+		return auth.ErrASNNotOwned
+	}
+	return auth.VerifyASNOwnership(auth.Role(user.Role), user.ID, asn, s.db.HasUserASN)
 }
 
 // writeSuccess 返回统一格式的成功 JSON 响应.

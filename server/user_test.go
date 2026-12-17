@@ -16,8 +16,8 @@ import (
 )
 
 // newTestServer 构建使用临时 SQLite 数据库的测试用 HTTP Server 实例.
-// t: Go 测试上下文对象; oauthClient: 可选的自定义 Kioubit OAuth 客户端.
-func newTestServer(t *testing.T, oauthClient *auth.KioubitClient) *Server {
+// t: Go 测试上下文对象; oauthProvider: 可选的自定义 OAuth2 提供商实现.
+func newTestServer(t *testing.T, oauthProvider auth.OAuthProvider) *Server {
 	t.Helper()
 	cfg := &config.Config{
 		UserdataDir: t.TempDir(),
@@ -38,10 +38,13 @@ func newTestServer(t *testing.T, oauthClient *auth.KioubitClient) *Server {
 	t.Cleanup(func() { _ = db.Close() })
 
 	tokens := auth.NewTokenManager(cfg.Auth.JWTSecret, time.Hour)
-	if oauthClient == nil {
-		oauthClient = auth.NewKioubitClient(cfg.OAuth.Kioubit, nil)
+	registry := auth.NewOAuthRegistry(auth.ProviderKioubit)
+	if oauthProvider != nil {
+		registry.Register(oauthProvider)
+	} else {
+		registry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, nil))
 	}
-	return New(cfg, db, tokens, oauthClient)
+	return New(cfg, db, tokens, registry)
 }
 
 // doJSONRequest 向测试服务器发送 JSON 请求并解析统一响应信封.

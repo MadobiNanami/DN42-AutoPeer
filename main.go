@@ -74,9 +74,16 @@ func main() {
 		}
 	}()
 
+	appCtx, appCancel := context.WithCancel(context.Background())
+	defer appCancel()
+
 	tokenMgr := auth.NewTokenManager(cfg.Auth.JWTSecret, time.Duration(cfg.Auth.TokenExpireHours)*time.Hour)
-	oauthClient := auth.NewKioubitClient(cfg.OAuth.Kioubit, nil)
-	apiServer := server.New(cfg, dbCtrl, tokenMgr, oauthClient)
+	tokenMgr.StartCleaner(appCtx, 10*time.Minute)
+
+	oauthRegistry := auth.NewOAuthRegistry(auth.ProviderKioubit)
+	oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, nil))
+
+	apiServer := server.New(cfg, dbCtrl, tokenMgr, oauthRegistry)
 
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr(),

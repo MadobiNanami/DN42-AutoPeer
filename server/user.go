@@ -189,7 +189,13 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	oauthInfo, err := s.oauth.ExchangeAndFetch(r.Context(), req.Code)
+	provider, err := s.oauthRegistry.Get(auth.ProviderKioubit)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	oauthInfo, err := provider.ExchangeAndFetch(r.Context(), req.Code)
 	if err != nil {
 		postLog.Warning(fmt.Sprintf("kioubit oauth2 login verification failed: %v", err))
 		writeError(w, http.StatusUnauthorized, fmt.Sprintf("oauth2 verification failed: %v", err))
@@ -436,7 +442,12 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			oauthInfo, err := s.oauth.FetchUserInfo(r.Context(), req.OAuthAccessToken)
+			provider, pErr := s.oauthRegistry.Get(auth.ProviderKioubit)
+			if pErr != nil {
+				writeError(w, http.StatusBadRequest, pErr.Error())
+				return
+			}
+			oauthInfo, err := provider.FetchUserInfo(r.Context(), req.OAuthAccessToken)
 			if err != nil {
 				writeError(w, http.StatusUnauthorized, fmt.Sprintf("kioubit oauth ASN verification failed: %v", err))
 				return
