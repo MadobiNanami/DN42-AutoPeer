@@ -8,7 +8,6 @@ import (
 )
 
 // TestSoftwareInfoAndRuntime 验证软件版本构建信息注入、配置覆盖与运行时全局状态读写.
-// t: Go 测试上下文对象.
 func TestSoftwareInfoAndRuntime(t *testing.T) {
 	origInfo := GetSoftwareInfo()
 	t.Cleanup(func() {

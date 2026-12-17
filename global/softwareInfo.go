@@ -35,7 +35,6 @@ var SoftwareInfo = SoftwareInfoStr{
 }
 
 // SetBuildInfo 在程序启动阶段写入由编译参数注入的提交哈希与构建时间.
-// commitHash: Git 提交哈希; buildTime: 构建时间戳字符串.
 func SetBuildInfo(commitHash, buildTime string) {
 	softwareInfoMu.Lock()
 	defer softwareInfoMu.Unlock()
@@ -47,8 +46,7 @@ func SetBuildInfo(commitHash, buildTime string) {
 	}
 }
 
-// ApplyServerMetadata 使用配置文件中的站点展示信息覆盖默认软件信息.
-// name: 服务名称; hoster: 托管者名称; notes: 站点备注说明.
+// ApplyServerMetadata 使用配置文件中的站点展示信息覆盖默认软件信息 (空值保持默认).
 func ApplyServerMetadata(name, hoster, notes string) {
 	softwareInfoMu.Lock()
 	defer softwareInfoMu.Unlock()

@@ -20,7 +20,6 @@ type statusRecorder struct {
 }
 
 // WriteHeader 记录响应状态码并透传至底层 ResponseWriter.
-// code: HTTP 响应状态码.
 func (sr *statusRecorder) WriteHeader(code int) {
 	sr.statusCode = code
 	sr.ResponseWriter.WriteHeader(code)
@@ -53,7 +52,6 @@ func newAuthRateLimiter(maxHits int, window time.Duration) *authRateLimiter {
 }
 
 // Allow 判断指定键 (通常为客户端 IP + 路径) 在当前滑动窗口内是否允许放行.
-// key: 限流维度标识键.
 func (rl *authRateLimiter) Allow(key string) bool {
 	now := time.Now().UTC()
 	cutoff := now.Add(-rl.window)
@@ -84,7 +82,6 @@ func (rl *authRateLimiter) Allow(key string) bool {
 }
 
 // filterRecent 保留晚于 cutoff 的时间戳切片.
-// times: 原始时间戳切片; cutoff: 窗口截止时刻.
 func filterRecent(times []time.Time, cutoff time.Time) []time.Time {
 	n := 0
 	for _, t := range times {
@@ -97,7 +94,6 @@ func filterRecent(times []time.Time, cutoff time.Time) []time.Time {
 }
 
 // validateQueryParams 对 HTTP 请求中的所有 URL 查询参数执行 XSS 与 SQL 注入检查.
-// r: 当前 HTTP 请求对象.
 func validateQueryParams(r *http.Request) error {
 	for key, vals := range r.URL.Query() {
 		if err := security.CheckSafeInput("query_key", key); err != nil {
@@ -113,7 +109,6 @@ func validateQueryParams(r *http.Request) error {
 }
 
 // extractClientIP 解析请求来源 IP, 优先取 X-Real-IP / X-Forwarded-For 首项并回退至 RemoteAddr.
-// r: 当前 HTTP 请求对象.
 func extractClientIP(r *http.Request) string {
 	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
 		if ip := net.ParseIP(realIP); ip != nil {
@@ -134,7 +129,6 @@ func extractClientIP(r *http.Request) string {
 }
 
 // logRequest 以 Debug 级别记录 HTTP 请求耗时、状态码与来源 IP.
-// r: HTTP 请求对象; status: 响应状态码; start: 请求开始时间.
 func logRequest(r *http.Request, status int, start time.Time) {
 	postLog.Debug(fmt.Sprintf("HTTP %s %s status=%d duration=%s ip=%s",
 		r.Method, r.URL.Path, status, time.Since(start).Round(time.Microsecond), extractClientIP(r),

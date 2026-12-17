@@ -4,7 +4,6 @@ package security
 import "testing"
 
 // TestCheckSQLInjection 验证各类常见 SQL 注入载荷被拦截且正常字符串通过.
-// t: Go 测试上下文对象.
 func TestCheckSQLInjection(t *testing.T) {
 	malicious := []string{
 		"admin' OR '1'='1",
@@ -30,7 +29,6 @@ func TestCheckSQLInjection(t *testing.T) {
 }
 
 // TestCheckXSS 验证各类常见 XSS 载荷被拦截.
-// t: Go 测试上下文对象.
 func TestCheckXSS(t *testing.T) {
 	malicious := []string{
 		"<script>alert(1)</script>",
@@ -47,7 +45,6 @@ func TestCheckXSS(t *testing.T) {
 }
 
 // TestValidateFields 验证用户名、密码、邮箱、ASN、Maintainer 与 OAuth 参数校验边界.
-// t: Go 测试上下文对象.
 func TestValidateFields(t *testing.T) {
 	if err := ValidateUsername("alice_01"); err != nil {
 		t.Errorf("合法用户名被拒绝: %v", err)

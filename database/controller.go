@@ -16,7 +16,6 @@ type Controller struct {
 }
 
 // NewController 根据配置初始化对应数据库驱动, 并依次执行连接、test 表自检和建表初始化.
-// cfg: 服务端全局配置对象.
 func NewController(cfg *config.Config) (*Controller, error) {
 	factory, err := getDriverFactory(cfg.Database.Type)
 	if err != nil {
@@ -54,7 +53,6 @@ func (c *Controller) Close() error {
 }
 
 // CreateLocalUser 校验字段安全性后创建本地用户 (首用户自动设为 admin).
-// user: 待创建的本地用户对象.
 func (c *Controller) CreateLocalUser(user *User) (*User, error) {
 	if user == nil {
 		return nil, fmt.Errorf("user must not be nil")
@@ -69,7 +67,6 @@ func (c *Controller) CreateLocalUser(user *User) (*User, error) {
 }
 
 // CreateOAuthUser 校验字段安全性后创建 OAuth 用户.
-// user: 待创建的 OAuth 用户对象.
 func (c *Controller) CreateOAuthUser(user *User) (*User, error) {
 	if user == nil {
 		return nil, fmt.Errorf("user must not be nil")
@@ -90,7 +87,6 @@ func (c *Controller) CreateOAuthUser(user *User) (*User, error) {
 }
 
 // GetUserByID 根据用户 ID 查询用户记录.
-// id: 目标用户 ID.
 func (c *Controller) GetUserByID(id int64) (*User, error) {
 	if id <= 0 {
 		return nil, ErrNotFound
@@ -99,7 +95,6 @@ func (c *Controller) GetUserByID(id int64) (*User, error) {
 }
 
 // GetUserByUsername 校验用户名安全性后查询用户记录.
-// username: 目标用户名.
 func (c *Controller) GetUserByUsername(username string) (*User, error) {
 	if err := security.CheckSQLInjection("username", username); err != nil {
 		return nil, err
@@ -108,7 +103,6 @@ func (c *Controller) GetUserByUsername(username string) (*User, error) {
 }
 
 // GetUserByOAuth 校验 OAuth 标识安全性后查询用户记录.
-// provider: OAuth 提供商名称; sub: OAuth 外部唯一标识.
 func (c *Controller) GetUserByOAuth(provider, sub string) (*User, error) {
 	if err := security.CheckSQLInjection("oauth_provider", provider); err != nil {
 		return nil, err
@@ -119,8 +113,7 @@ func (c *Controller) GetUserByOAuth(provider, sub string) (*User, error) {
 	return c.db.GetUserByOAuth(provider, sub)
 }
 
-// UpdateUser 校验输入安全性后更新用户邮箱或密码哈希.
-// id: 目标用户 ID; email: 新邮箱 (可选); passwordHash: 新密码哈希 (可选).
+// UpdateUser 校验输入安全性后更新用户邮箱或密码哈希 (为空的字段保持不变).
 func (c *Controller) UpdateUser(id int64, email, passwordHash string) error {
 	if id <= 0 {
 		return ErrNotFound
@@ -134,7 +127,6 @@ func (c *Controller) UpdateUser(id int64, email, passwordHash string) error {
 }
 
 // DeleteUserAndRelatedData 删除用户及其所有关联 Peer 和 ASN 绑定记录.
-// userID: 待注销的用户 ID.
 func (c *Controller) DeleteUserAndRelatedData(userID int64) ([]Peer, error) {
 	if userID <= 0 {
 		return nil, ErrNotFound
@@ -143,7 +135,6 @@ func (c *Controller) DeleteUserAndRelatedData(userID int64) ([]Peer, error) {
 }
 
 // ListUserASNs 查询用户已绑定的 DN42 ASN 列表.
-// userID: 目标用户 ID.
 func (c *Controller) ListUserASNs(userID int64) ([]UserASN, error) {
 	if userID <= 0 {
 		return nil, ErrNotFound
@@ -152,7 +143,6 @@ func (c *Controller) ListUserASNs(userID int64) ([]UserASN, error) {
 }
 
 // GetUserASNByASN 根据 DN42 ASN 查询归属绑定信息.
-// asn: 目标 DN42 ASN.
 func (c *Controller) GetUserASNByASN(asn int64) (*UserASN, error) {
 	if err := security.ValidateDN42ASN(asn); err != nil {
 		return nil, err
@@ -161,7 +151,6 @@ func (c *Controller) GetUserASNByASN(asn int64) (*UserASN, error) {
 }
 
 // UpsertUserASN 校验 ASN 与 Maintainer 安全性后绑定或刷新用户 ASN.
-// item: 待绑定或刷新的 UserASN 对象.
 func (c *Controller) UpsertUserASN(item *UserASN) error {
 	if item == nil {
 		return fmt.Errorf("user ASN record must not be nil")
@@ -179,7 +168,6 @@ func (c *Controller) UpsertUserASN(item *UserASN) error {
 }
 
 // HasUserASN 校验参数后检查指定用户是否已持有目标 DN42 ASN.
-// userID: 目标用户 ID; asn: 目标 DN42 ASN.
 func (c *Controller) HasUserASN(userID, asn int64) (bool, error) {
 	if userID <= 0 {
 		return false, nil
@@ -191,7 +179,6 @@ func (c *Controller) HasUserASN(userID, asn int64) (bool, error) {
 }
 
 // DeleteUserASN 校验参数后安全解绑用户的 DN42 ASN (若仍有活跃 Peer 使用则拒绝).
-// userID: 目标用户 ID; asn: 待解绑的 DN42 ASN.
 func (c *Controller) DeleteUserASN(userID, asn int64) error {
 	if userID <= 0 {
 		return ErrNotFound
@@ -203,7 +190,7 @@ func (c *Controller) DeleteUserASN(userID, asn int64) error {
 }
 
 // SyncOAuthASNs 校验全部输入字段后, 原子同步 OAuth 返回的权威 DN42 ASN 列表.
-// userID: 目标用户 ID; mntner: Maintainer 名称; verifiedBy: 验证方式标识; asns: 待同步的 DN42 ASN 列表.
+// verifiedBy: 验证来源标识 (如 kioubit_oauth).
 func (c *Controller) SyncOAuthASNs(userID int64, mntner, verifiedBy string, asns []int64) (*ASNSyncResult, error) {
 	if userID <= 0 {
 		return nil, ErrNotFound
@@ -223,7 +210,6 @@ func (c *Controller) SyncOAuthASNs(userID int64, mntner, verifiedBy string, asns
 }
 
 // CreateAuditLog 校验输入安全性后写入操作审计日志.
-// entry: 待写入的审计日志对象.
 func (c *Controller) CreateAuditLog(entry *AuditLog) error {
 	if entry == nil {
 		return fmt.Errorf("audit log entry must not be nil")

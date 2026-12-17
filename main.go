@@ -104,6 +104,7 @@ func main() {
 		}
 	}()
 
+	// 退出信号处理
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-sigCh

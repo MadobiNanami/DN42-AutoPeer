@@ -48,8 +48,7 @@ type Server struct {
 	peerCleanup   PeerCleanupHook
 }
 
-// New 初始化 HTTP 服务端实例并注册已实现的业务路由.
-// cfg: 服务端配置; db: 数据库控制器; tokens: JWT 令牌管理器; oauthRegistry: OAuth2 提供商注册表.
+// New 初始化 HTTP 服务端实例并注册已实现的业务路由 (oauthRegistry 为 nil 时自动挂载默认 Kioubit 客户端).
 func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager, oauthRegistry *auth.OAuthRegistry) *Server {
 	if oauthRegistry == nil {
 		oauthRegistry = auth.NewOAuthRegistry(auth.ProviderKioubit)
@@ -70,13 +69,11 @@ func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager,
 }
 
 // SetPeerCleanupHook 注册注销用户前清理远端节点 Peer 配置的回调函数.
-// hook: 清理钩子函数.
 func (s *Server) SetPeerCleanupHook(hook PeerCleanupHook) {
 	s.peerCleanup = hook
 }
 
 // SetAuthRateLimit 自定义鉴权接口限流阈值与时间窗口 (便于生产调优与单元测试).
-// maxHits: 窗口内允许的最大请求次数; window: 滑动窗口时长.
 func (s *Server) SetAuthRateLimit(maxHits int, window time.Duration) {
 	s.authLimiter = newAuthRateLimiter(maxHits, window)
 }
@@ -99,7 +96,7 @@ func (s *Server) registerRoutes() {
 }
 
 // registerRoute 向 ServeMux 注册单条带方法校验、安全响应头、查询参数检查、可选限流、异常恢复及权限清单鉴权的路由.
-// method: 允许的 HTTP 方法; endpoint: 不含 /api/v1 前缀的路径; permission: 权限清单标识; rateLimited: 是否启用防爆破限流; handler: 业务处理函数.
+// endpoint: 不含 /api/v1 前缀的路径; permission: 权限清单标识; rateLimited: 是否启用防爆破限流.
 func (s *Server) registerRoute(method, endpoint, permission string, rateLimited bool, handler http.HandlerFunc) {
 	fullPath := apiPrefix + endpoint
 	s.mux.HandleFunc(fullPath, func(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +180,6 @@ func (s *Server) registerRoute(method, endpoint, permission string, rateLimited 
 }
 
 // VerifyUserASN 校验当前已登录用户是否有权操作指定 DN42 ASN (供 Peer 管理等业务模块统一复用).
-// r: 已通过鉴权中间件的 HTTP 请求; asn: 目标 DN42 ASN.
 func (s *Server) VerifyUserASN(r *http.Request, asn int64) error {
 	user := currentUser(r)
 	if user == nil {
@@ -193,7 +189,7 @@ func (s *Server) VerifyUserASN(r *http.Request, asn int64) error {
 }
 
 // writeSuccess 返回统一格式的成功 JSON 响应.
-// w: HTTP 响应写入器; message: 可选提示信息; data: 业务私有数据对象 (为 nil 时自动输出空对象 {}).
+// data: 业务私有数据对象 (为 nil 时自动输出空对象 {}).
 func writeSuccess(w http.ResponseWriter, message string, data any) {
 	if data == nil {
 		data = map[string]any{}
@@ -207,7 +203,6 @@ func writeSuccess(w http.ResponseWriter, message string, data any) {
 }
 
 // writeError 返回统一格式的失败 JSON 响应.
-// w: HTTP 响应写入器; statusCode: HTTP 状态码; message: 明确的失败原因描述.
 func writeError(w http.ResponseWriter, statusCode int, message string) {
 	w.WriteHeader(statusCode)
 	_ = json.NewEncoder(w).Encode(apiResponse{
@@ -217,8 +212,7 @@ func writeError(w http.ResponseWriter, statusCode int, message string) {
 	})
 }
 
-// decodeJSONBody 解析请求体中的 JSON 数据并拒绝尾随垃圾数据.
-// r: HTTP 请求对象; dst: 反序列化目标结构体指针.
+// decodeJSONBody 解析请求体中的 JSON 数据到目标结构体 dst 并拒绝尾随垃圾数据.
 func decodeJSONBody(r *http.Request, dst any) error {
 	if r.Body == nil {
 		return errors.New("request body must not be empty")
@@ -234,21 +228,19 @@ func decodeJSONBody(r *http.Request, dst any) error {
 }
 
 // currentUser 从已鉴权的请求上下文中提取当前登录用户对象.
-// r: 当前 HTTP 请求.
 func currentUser(r *http.Request) *database.User {
 	user, _ := r.Context().Value(ctxKeyUser).(*database.User)
 	return user
 }
 
 // currentClaims 从已鉴权的请求上下文中提取当前令牌载荷声明.
-// r: 当前 HTTP 请求.
 func currentClaims(r *http.Request) *auth.Claims {
 	claims, _ := r.Context().Value(ctxKeyClaims).(*auth.Claims)
 	return claims
 }
 
 // recordAudit 安全记录审计日志, 若写入失败仅记录警告日志不影响主流程响应.
-// userID: 操作触发者用户 ID; action: 操作类型; targetType: 目标对象类型; targetID: 目标对象 ID; success: 是否成功; detail: 摘要信息.
+// action: 操作标识 (如 user.login); targetType: 目标类型 (如 user/node/peer).
 func (s *Server) recordAudit(userID int64, action, targetType string, targetID int64, success bool, detail string) {
 	if err := s.db.CreateAuditLog(&database.AuditLog{
 		UserID:     userID,

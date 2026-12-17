@@ -10,7 +10,6 @@ import (
 )
 
 // TestSQLiteLifecycleAndUserCRUD 验证 SQLite 初始化自检、用户注册、ASN 绑定以及级联注销全流程.
-// t: Go 测试上下文对象.
 func TestSQLiteLifecycleAndUserCRUD(t *testing.T) {
 	cfg := &config.Config{
 		UserdataDir: t.TempDir(),
@@ -123,7 +122,6 @@ func TestSQLiteLifecycleAndUserCRUD(t *testing.T) {
 }
 
 // TestMultiASNSyncAndDeleteProtection 验证多 ASN 事务同步、冲突跳过、管理员绑定保留以及活跃 Peer 删除保护.
-// t: Go 测试上下文对象.
 func TestMultiASNSyncAndDeleteProtection(t *testing.T) {
 	cfg := &config.Config{
 		UserdataDir: t.TempDir(),

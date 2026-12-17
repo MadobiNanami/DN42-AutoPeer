@@ -67,7 +67,6 @@ func NewOAuthRegistry(defaultProvider string) *OAuthRegistry {
 }
 
 // Register 向注册表挂载一个 OAuth2 提供商实现.
-// provider: 实现了 OAuthProvider 接口的客户端实例.
 func (r *OAuthRegistry) Register(provider OAuthProvider) {
 	if provider == nil {
 		return
@@ -82,7 +81,6 @@ func (r *OAuthRegistry) Register(provider OAuthProvider) {
 }
 
 // Get 根据名称获取已注册的 OAuth2 提供商; 当 name 为空时返回默认提供商.
-// name: 目标提供商名称 (可选).
 func (r *OAuthRegistry) Get(name string) (OAuthProvider, error) {
 	key := strings.ToLower(strings.TrimSpace(name))
 	if key == "" {
@@ -98,7 +96,6 @@ func (r *OAuthRegistry) Get(name string) (OAuthProvider, error) {
 }
 
 // ConsumeCode 校验并标记某 OAuth 授权码已被消费, 防止回调授权码在有效期内被重放攻击.
-// provider: 提供商名称; code: 回调授权码.
 func (r *OAuthRegistry) ConsumeCode(provider, code string) error {
 	key := strings.ToLower(strings.TrimSpace(provider)) + ":" + code
 	now := time.Now().UTC()
@@ -124,7 +121,7 @@ type KioubitClient struct {
 }
 
 // NewKioubitClient 创建 Kioubit DN42 OAuth2 客户端实例.
-// cfg: Kioubit OAuth2 接入配置; httpClient: 可选的自定义 HTTP 客户端 (传入 nil 则使用默认超时客户端).
+// httpClient: 可选自定义客户端 (nil 时使用默认超时客户端).
 func NewKioubitClient(cfg config.KioubitOAuthConfig, httpClient *http.Client) *KioubitClient {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 10 * time.Second}
@@ -141,7 +138,6 @@ func (c *KioubitClient) Name() string {
 }
 
 // ExchangeAndFetch 使用 OAuth2 回调授权码换取访问令牌并拉取用户身份与 ASN 列表, 同时兼容合并 id_token 声明.
-// ctx: 请求上下文; code: OAuth2 授权回调码.
 func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAuthUserInfo, error) {
 	if c.cfg.ClientID == "" || c.cfg.ClientSecret == "" {
 		return nil, errors.New("kioubit oauth2 clientId or clientSecret is not configured")
@@ -209,7 +205,6 @@ func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAu
 }
 
 // FetchUserInfo 使用 OAuth2 访问令牌拉取并解析用户的 Maintainer 及名下有效 DN42 ASN 列表.
-// ctx: 请求上下文; accessToken: OAuth2 访问令牌.
 func (c *KioubitClient) FetchUserInfo(ctx context.Context, accessToken string) (*OAuthUserInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.UserInfoURL, nil)
 	if err != nil {
@@ -260,7 +255,6 @@ func (c *KioubitClient) FetchUserInfo(ctx context.Context, accessToken string) (
 }
 
 // mergeOAuthClaims 将原始 JSON 声明映射中的身份字段与有效 DN42 ASN 合并至 OAuthUserInfo 中.
-// info: 目标标准化用户信息; raw: 原始 OAuth/OIDC 声明映射.
 func mergeOAuthClaims(info *OAuthUserInfo, raw map[string]any) {
 	if info.Sub == "" {
 		info.Sub = firstNonEmptyString(raw, "sub", "id")
@@ -306,7 +300,6 @@ func mergeOAuthClaims(info *OAuthUserInfo, raw map[string]any) {
 }
 
 // decodeJWTPayload 解码 OIDC id_token 的载荷 JSON (仅用于补充经授权服务器直连返回的非敏感字段).
-// token: 授权服务器令牌端点直接返回的 id_token 字符串.
 func decodeJWTPayload(token string) map[string]any {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
@@ -324,7 +317,6 @@ func decodeJWTPayload(token string) map[string]any {
 }
 
 // firstNonEmptyString 按顺序从 JSON 对象中提取首个非空字符串值.
-// m: 解析后的 JSON 映射; keys: 候选字段名列表.
 func firstNonEmptyString(m map[string]any, keys ...string) string {
 	for _, k := range keys {
 		if v, ok := m[k]; ok {
@@ -339,8 +331,7 @@ func firstNonEmptyString(m map[string]any, keys ...string) string {
 	return ""
 }
 
-// collectASNs 解析数值、字符串或数组形式的 ASN 声明, 仅收集符合 DN42 合法范围的 ASN.
-// val: JSON 中解析出的原始值; out: 用于去重收集有效 ASN 的集合.
+// collectASNs 解析数值、字符串或数组形式的 ASN 声明, 仅收集符合 DN42 合法范围的 ASN 到 out 集合中.
 func collectASNs(val any, out map[int64]struct{}) {
 	if val == nil {
 		return

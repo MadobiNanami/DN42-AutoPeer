@@ -29,7 +29,6 @@ func init() {
 }
 
 // New 创建指向指定本地文件路径的 SQLite 驱动实例.
-// dbPath: SQLite 数据库文件完整路径.
 func New(dbPath string) *Driver {
 	d := &Driver{dbPath: dbPath}
 	d.IsDuplicateErr = func(err error) bool {

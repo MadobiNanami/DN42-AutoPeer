@@ -4,7 +4,6 @@ package auth
 import "testing"
 
 // TestPermissionManifest 验证各角色对公开、普通用户、管理员及未知权限的访问判定.
-// t: Go 测试上下文对象.
 func TestPermissionManifest(t *testing.T) {
 	if RequiresAuth("user/register") || RequiresAuth("user/login") || RequiresAuth("user/oauthLogin") {
 		t.Fatalf("公开鉴权接口不应要求携带 Bearer Token")

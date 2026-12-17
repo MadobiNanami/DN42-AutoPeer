@@ -43,7 +43,6 @@ func (b *BaseSQL) SelfCheck() error {
 }
 
 // CreateLocalUser 在事务中创建本地注册用户; 当数据库尚无用户时自动赋予 admin 角色且 creator 为 system.
-// user: 待写入的用户实体 (需已填充 Username、PasswordHash、Email).
 func (b *BaseSQL) CreateLocalUser(user *User) (*User, error) {
 	tx, err := b.DB.Begin()
 	if err != nil {
@@ -96,7 +95,6 @@ func (b *BaseSQL) CreateLocalUser(user *User) (*User, error) {
 }
 
 // CreateOAuthUser 在事务中创建通过第三方 OAuth 登录自动生成的用户记录, 并防止同一外部标识重复建号.
-// user: 待写入的 OAuth 用户实体.
 func (b *BaseSQL) CreateOAuthUser(user *User) (*User, error) {
 	tx, err := b.DB.Begin()
 	if err != nil {
@@ -157,7 +155,6 @@ func (b *BaseSQL) CreateOAuthUser(user *User) (*User, error) {
 }
 
 // scanUserRow 从单行查询结果中扫描并构造 User 对象.
-// row: 数据库单行查询结果集.
 func scanUserRow(row *sql.Row) (*User, error) {
 	var u User
 	err := row.Scan(
@@ -175,7 +172,6 @@ func scanUserRow(row *sql.Row) (*User, error) {
 }
 
 // GetUserByID 根据用户 ID 查询用户信息.
-// id: 目标用户唯一 ID.
 func (b *BaseSQL) GetUserByID(id int64) (*User, error) {
 	row := b.DB.QueryRow(
 		`SELECT id, username, password_hash, email, role, oauth_provider, oauth_sub, creator, created_at, updated_at
@@ -186,7 +182,6 @@ func (b *BaseSQL) GetUserByID(id int64) (*User, error) {
 }
 
 // GetUserByUsername 根据用户名查询用户信息.
-// username: 目标用户名.
 func (b *BaseSQL) GetUserByUsername(username string) (*User, error) {
 	row := b.DB.QueryRow(
 		`SELECT id, username, password_hash, email, role, oauth_provider, oauth_sub, creator, created_at, updated_at
@@ -197,7 +192,6 @@ func (b *BaseSQL) GetUserByUsername(username string) (*User, error) {
 }
 
 // GetUserByOAuth 根据 OAuth 提供商与外部唯一标识查询用户信息.
-// provider: OAuth 提供商名称 (如 kioubit); sub: OAuth 外部唯一标识.
 func (b *BaseSQL) GetUserByOAuth(provider, sub string) (*User, error) {
 	row := b.DB.QueryRow(
 		`SELECT id, username, password_hash, email, role, oauth_provider, oauth_sub, creator, created_at, updated_at
@@ -207,8 +201,7 @@ func (b *BaseSQL) GetUserByOAuth(provider, sub string) (*User, error) {
 	return scanUserRow(row)
 }
 
-// UpdateUser 更新用户的邮箱和/或密码哈希.
-// id: 目标用户 ID; email: 新邮箱 (为空则不修改); passwordHash: 新密码哈希 (为空则不修改).
+// UpdateUser 更新用户的邮箱和/或密码哈希 (为空的字段不修改).
 func (b *BaseSQL) UpdateUser(id int64, email, passwordHash string) error {
 	now := time.Now().UTC()
 	var (
@@ -245,7 +238,6 @@ func (b *BaseSQL) UpdateUser(id int64, email, passwordHash string) error {
 }
 
 // DeleteUserAndRelatedData 在事务中删除用户及其名下所有 Peer 与 ASN 绑定记录, 并返回被删除的 Peer 列表.
-// userID: 待注销的用户 ID.
 func (b *BaseSQL) DeleteUserAndRelatedData(userID int64) ([]Peer, error) {
 	tx, err := b.DB.Begin()
 	if err != nil {
@@ -303,7 +295,6 @@ func (b *BaseSQL) DeleteUserAndRelatedData(userID int64) ([]Peer, error) {
 }
 
 // ListUserASNs 查询指定用户名下已绑定的所有 DN42 ASN 列表.
-// userID: 目标用户 ID.
 func (b *BaseSQL) ListUserASNs(userID int64) ([]UserASN, error) {
 	rows, err := b.DB.Query(
 		`SELECT id, user_id, asn, mntner, verified_by, created_at
@@ -330,7 +321,6 @@ func (b *BaseSQL) ListUserASNs(userID int64) ([]UserASN, error) {
 }
 
 // GetUserASNByASN 根据 ASN 查询已存在的归属绑定记录.
-// asn: 目标 DN42 ASN.
 func (b *BaseSQL) GetUserASNByASN(asn int64) (*UserASN, error) {
 	var item UserASN
 	err := b.DB.QueryRow(
@@ -348,7 +338,6 @@ func (b *BaseSQL) GetUserASNByASN(asn int64) (*UserASN, error) {
 }
 
 // UpsertUserASN 在事务中绑定或刷新用户的 DN42 ASN; 若该 ASN 已被其他用户占有则返回 ErrAlreadyExists.
-// item: 待绑定或更新的 UserASN 记录.
 func (b *BaseSQL) UpsertUserASN(item *UserASN) error {
 	tx, err := b.DB.Begin()
 	if err != nil {
@@ -396,7 +385,6 @@ func (b *BaseSQL) UpsertUserASN(item *UserASN) error {
 }
 
 // HasUserASN 检查指定用户是否已绑定目标 DN42 ASN.
-// userID: 目标用户 ID; asn: 目标 DN42 ASN.
 func (b *BaseSQL) HasUserASN(userID, asn int64) (bool, error) {
 	var count int64
 	if err := b.DB.QueryRow(
@@ -409,7 +397,6 @@ func (b *BaseSQL) HasUserASN(userID, asn int64) (bool, error) {
 }
 
 // DeleteUserASN 在事务中解绑指定用户的 DN42 ASN; 若名下仍有使用该 ASN 的 Peer 记录则返回 ErrASNInUse.
-// userID: 目标用户 ID; asn: 待解绑的 DN42 ASN.
 func (b *BaseSQL) DeleteUserASN(userID, asn int64) error {
 	tx, err := b.DB.Begin()
 	if err != nil {
@@ -443,7 +430,7 @@ func (b *BaseSQL) DeleteUserASN(userID, asn int64) error {
 }
 
 // SyncOAuthASNs 在单个事务中将 OAuth 返回的权威 ASN 列表同步至指定用户: 新增/更新有效项, 跳过他人冲突项, 清理无关联 Peer 的过期 OAuth 绑定且保留 admin 绑定.
-// userID: 目标用户 ID; mntner: Maintainer 名称; verifiedBy: 验证方式标识 (如 kioubit_oauth); asns: 已过滤去重的有效 DN42 ASN 列表.
+// verifiedBy: 验证来源标识 (如 kioubit_oauth).
 func (b *BaseSQL) SyncOAuthASNs(userID int64, mntner, verifiedBy string, asns []int64) (*ASNSyncResult, error) {
 	tx, err := b.DB.Begin()
 	if err != nil {
@@ -560,7 +547,6 @@ func (b *BaseSQL) SyncOAuthASNs(userID int64, mntner, verifiedBy string, asns []
 }
 
 // CreateAuditLog 写入一条系统操作审计日志记录.
-// entry: 待写入的审计日志对象.
 func (b *BaseSQL) CreateAuditLog(entry *AuditLog) error {
 	now := time.Now().UTC()
 	res, err := b.DB.Exec(

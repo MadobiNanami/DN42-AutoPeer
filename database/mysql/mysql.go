@@ -28,7 +28,6 @@ func init() {
 }
 
 // New 创建 MySQL 驱动实例.
-// cfg: MySQL 连接参数配置.
 func New(cfg config.MySQLConfig) *Driver {
 	d := &Driver{cfg: cfg}
 	d.IsDuplicateErr = func(err error) bool {

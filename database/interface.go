@@ -42,8 +42,7 @@ var (
 	drivers   = make(map[string]DriverFactory)
 )
 
-// RegisterDriver 向控制器注册指定名称的数据库驱动工厂.
-// name: 数据库类型名称 (如 sqlite 或 mysql); factory: 对应的驱动构造工厂函数.
+// RegisterDriver 向控制器注册指定名称的数据库驱动工厂 (如 sqlite、mysql).
 func RegisterDriver(name string, factory DriverFactory) {
 	driversMu.Lock()
 	defer driversMu.Unlock()
@@ -51,7 +50,6 @@ func RegisterDriver(name string, factory DriverFactory) {
 }
 
 // getDriverFactory 根据数据库类型名称查找已注册的驱动工厂.
-// name: 数据库类型名称.
 func getDriverFactory(name string) (DriverFactory, error) {
 	driversMu.RLock()
 	defer driversMu.RUnlock()

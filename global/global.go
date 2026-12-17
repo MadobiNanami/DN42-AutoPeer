@@ -31,7 +31,6 @@ var (
 )
 
 // InitRuntime 初始化全局配置路径、生效配置与运行状态标志.
-// configPath: 配置文件路径; cfg: 已加载的配置对象.
 func InitRuntime(configPath string, cfg *config.Config) {
 	stateMu.Lock()
 	defer stateMu.Unlock()
@@ -53,7 +52,6 @@ func GetConfig() *config.Config {
 }
 
 // SetOnline 线程安全地更新服务在线状态标志.
-// online: 服务是否已就绪在线.
 func SetOnline(online bool) {
 	stateMu.Lock()
 	defer stateMu.Unlock()

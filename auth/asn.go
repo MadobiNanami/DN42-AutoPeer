@@ -22,7 +22,6 @@ var (
 type FlexASN int64
 
 // UnmarshalJSON 将 JSON 数值或带 AS 前缀的字符串解析为合法 DN42 ASN.
-// data: 原始 JSON 字段字节切片.
 func (a *FlexASN) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -64,7 +63,6 @@ func (a FlexASN) Int64() int64 {
 }
 
 // NormalizeDN42ASNs 过滤非法项并对 DN42 ASN 切片去重与升序排列.
-// raw: 原始候选 ASN 切片.
 func NormalizeDN42ASNs(raw []int64) []int64 {
 	seen := make(map[int64]struct{}, len(raw))
 	out := make([]int64, 0, len(raw))
@@ -83,7 +81,7 @@ func NormalizeDN42ASNs(raw []int64) []int64 {
 }
 
 // VerifyASNOwnership 校验指定用户是否有权操作目标 DN42 ASN; 管理员可操作任意合法 DN42 ASN, 普通用户必须已绑定该 ASN.
-// role: 当前用户角色; userID: 当前用户 ID; asn: 目标 DN42 ASN; hasBinding: 查询数据库判断归属关系的回调函数.
+// hasBinding: 查询数据库判断归属关系的回调函数.
 func VerifyASNOwnership(role Role, userID, asn int64, hasBinding func(userID, asn int64) (bool, error)) error {
 	if err := security.ValidateDN42ASN(asn); err != nil {
 		return err

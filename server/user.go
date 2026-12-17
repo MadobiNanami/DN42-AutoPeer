@@ -23,7 +23,6 @@ type userASNView struct {
 }
 
 // buildUserASNViews 将数据库层的 UserASN 切片转换为接口响应视图切片.
-// items: 数据库查询出的 UserASN 列表.
 func buildUserASNViews(items []database.UserASN) []userASNView {
 	views := make([]userASNView, 0, len(items))
 	for _, item := range items {
@@ -38,7 +37,6 @@ func buildUserASNViews(items []database.UserASN) []userASNView {
 }
 
 // handleUserRegister 处理 POST /api/v1/user/register 本地注册请求, 首用户自动成为 admin 且 creator 为 system.
-// w: HTTP 响应写入器; r: HTTP 请求对象.
 func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username string `json:"username"`
@@ -98,7 +96,6 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleUserLogin 处理 POST /api/v1/user/login 本地账号登录请求并签发 Bearer Token, 对未知用户执行等时防枚举校验.
-// w: HTTP 响应写入器; r: HTTP 请求对象.
 func (s *Server) handleUserLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username string `json:"username"`
@@ -156,7 +153,6 @@ func (s *Server) handleUserLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleUserLogout 处理 POST /api/v1/user/logout 注销当前 Bearer Token.
-// w: HTTP 响应写入器; r: HTTP 请求对象.
 func (s *Server) handleUserLogout(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	claims := currentClaims(r)
@@ -169,7 +165,6 @@ func (s *Server) handleUserLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleUserOAuthLogin 处理 POST /api/v1/user/oauthLogin 多源 OAuth2 (默认 Kioubit DN42) 回调登录并原子同步名下全部有效 ASN.
-// w: HTTP 响应写入器; r: HTTP 请求对象.
 func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Code     string `json:"code"`
@@ -334,7 +329,6 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleUserGetInfo 处理 GET /api/v1/user/getInfo 请求, 返回当前用户基础信息与已绑定 ASN 列表.
-// w: HTTP 响应写入器; r: HTTP 请求对象.
 func (s *Server) handleUserGetInfo(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	asns, err := s.db.ListUserASNs(user.ID)
@@ -354,7 +348,6 @@ func (s *Server) handleUserGetInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleUserEdit 处理 PUT /api/v1/user/edit 请求, 修改当前用户邮箱或密码; 修改密码后自动吊销旧令牌.
-// w: HTTP 响应写入器; r: HTTP 请求对象.
 func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	var req struct {
@@ -421,7 +414,6 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleUserBindASN 处理 POST /api/v1/user/bindAsn 请求, 支持管理员免校验绑定/解绑, 普通用户通过 OAuth 验证绑定或全量刷新名下 ASN.
-// w: HTTP 响应写入器; r: HTTP 请求对象.
 func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	var req struct {
@@ -642,7 +634,6 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleUserDestroy 处理 DELETE /api/v1/user/destroy 请求, 校验密码后注销账号并清理名下所有 Peer 与 ASN 数据.
-// w: HTTP 响应写入器; r: HTTP 请求对象.
 func (s *Server) handleUserDestroy(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	var req struct {

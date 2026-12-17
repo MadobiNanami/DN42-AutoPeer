@@ -16,7 +16,7 @@ import (
 )
 
 // newTestServer 构建使用临时 SQLite 数据库的测试用 HTTP Server 实例.
-// t: Go 测试上下文对象; oauthProvider: 可选的自定义 OAuth2 提供商实现.
+// oauthProvider: 可选自定义 OAuth2 提供商 (nil 时使用默认 Kioubit 客户端).
 func newTestServer(t *testing.T, oauthProvider auth.OAuthProvider) *Server {
 	t.Helper()
 	cfg := &config.Config{
@@ -47,8 +47,7 @@ func newTestServer(t *testing.T, oauthProvider auth.OAuthProvider) *Server {
 	return New(cfg, db, tokens, registry)
 }
 
-// doJSONRequest 向测试服务器发送 JSON 请求并解析统一响应信封.
-// t: Go 测试上下文; srv: 测试服务端实例; method: HTTP 方法; path: 完整请求路径; token: 可选 Bearer Token; payload: 请求体对象.
+// doJSONRequest 向测试服务器发送 JSON 请求并解析统一响应信封 (token 与 payload 均可为空).
 func doJSONRequest(t *testing.T, srv *Server, method, path, token string, payload any) (int, apiResponse) {
 	t.Helper()
 	var body bytes.Buffer
@@ -75,7 +74,6 @@ func doJSONRequest(t *testing.T, srv *Server, method, path, token string, payloa
 }
 
 // TestRegisterLoginLogoutFlow 验证首用户自动提权、普通用户注册、登录、令牌注销及 XSS/SQLi 拦截.
-// t: Go 测试上下文对象.
 func TestRegisterLoginLogoutFlow(t *testing.T) {
 	srv := newTestServer(t, nil)
 
@@ -156,7 +154,6 @@ func TestRegisterLoginLogoutFlow(t *testing.T) {
 }
 
 // TestOAuthLoginAndASNSync 验证 Kioubit OAuth2 回调登录、用户自动创建与多 ASN 同步.
-// t: Go 测试上下文对象.
 func TestOAuthLoginAndASNSync(t *testing.T) {
 	oauthMux := http.NewServeMux()
 	oauthMux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
@@ -202,7 +199,6 @@ func TestOAuthLoginAndASNSync(t *testing.T) {
 }
 
 // TestUserGetInfoAndEdit 验证用户信息查询、邮箱修改与修改密码后旧令牌自动失效行为.
-// t: Go 测试上下文对象.
 func TestUserGetInfoAndEdit(t *testing.T) {
 	srv := newTestServer(t, nil)
 
@@ -272,7 +268,6 @@ func TestUserGetInfoAndEdit(t *testing.T) {
 }
 
 // TestBindASNAndDestroyFlow 验证管理员免校验绑定 ASN、普通用户越权拦截以及注销账号后的令牌失效与数据清理.
-// t: Go 测试上下文对象.
 func TestBindASNAndDestroyFlow(t *testing.T) {
 	srv := newTestServer(t, nil)
 
@@ -364,7 +359,6 @@ func TestBindASNAndDestroyFlow(t *testing.T) {
 }
 
 // TestOAuthReplayAndMultiASNManagement 验证 OAuth 授权码防重放、二次登录多 ASN 增量/清理同步、FlexASN 绑定解绑以及限流与查询参数 XSS 防护.
-// t: Go 测试上下文对象.
 func TestOAuthReplayAndMultiASNManagement(t *testing.T) {
 	oauthCall := 0
 	oauthMux := http.NewServeMux()

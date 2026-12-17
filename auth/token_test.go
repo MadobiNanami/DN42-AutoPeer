@@ -9,7 +9,6 @@ import (
 )
 
 // TestTokenLifecycle 验证 JWT 签发、解析、篡改检测、单令牌吊销、用户级吊销与过期清理行为.
-// t: Go 测试上下文对象.
 func TestTokenLifecycle(t *testing.T) {
 	tm := NewTokenManager("unit-test-secret-key-1234567890", time.Hour)
 
@@ -67,7 +66,6 @@ func TestTokenLifecycle(t *testing.T) {
 }
 
 // TestPasswordHashAndVerify 验证 bcrypt 加密、等时防枚举校验与随机占位哈希功能.
-// t: Go 测试上下文对象.
 func TestPasswordHashAndVerify(t *testing.T) {
 	hash, err := HashPassword("MySecret#2026")
 	if err != nil {

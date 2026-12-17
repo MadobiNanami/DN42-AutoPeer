@@ -8,7 +8,6 @@ import (
 )
 
 // TestFlexASNUnmarshal 验证 FlexASN 兼容整数、数字字符串与带 AS 前缀字符串并拒绝非法格式.
-// t: Go 测试上下文对象.
 func TestFlexASNUnmarshal(t *testing.T) {
 	cases := []struct {
 		raw     string
@@ -39,7 +38,6 @@ func TestFlexASNUnmarshal(t *testing.T) {
 }
 
 // TestNormalizeAndVerifyASNOwnership 验证 DN42 ASN 去重排序与多角色归属校验逻辑.
-// t: Go 测试上下文对象.
 func TestNormalizeAndVerifyASNOwnership(t *testing.T) {
 	got := NormalizeDN42ASNs([]int64{4242422000, 65001, 4242421000, 4242422000, 4242430000})
 	if len(got) != 2 || got[0] != 4242421000 || got[1] != 4242422000 {

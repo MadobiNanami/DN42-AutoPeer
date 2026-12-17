@@ -13,7 +13,6 @@ import (
 )
 
 // TestKioubitOAuthExchangeAndFetch 验证多 ASN 格式、嵌套 id_token 补充声明及非法 ASN 过滤.
-// t: Go 测试上下文对象.
 func TestKioubitOAuthExchangeAndFetch(t *testing.T) {
 	idPayload, _ := json.Marshal(map[string]any{
 		"dn42": map[string]any{

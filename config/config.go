@@ -73,7 +73,6 @@ type Config struct {
 }
 
 // Load 从指定路径读取并解析 config.json 配置文件, 同时填充默认值并校验关键配置项.
-// path: 配置文件路径.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -138,7 +137,6 @@ func Load(path string) (*Config, error) {
 }
 
 // EnsureUserdataDir 检查并初始化本机用户数据目录及其标准子目录, 确认目录存在且可写.
-// cfg: 当前服务端配置对象.
 func EnsureUserdataDir(cfg *Config) error {
 	absDir, err := filepath.Abs(cfg.UserdataDir)
 	if err != nil {

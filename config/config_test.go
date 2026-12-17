@@ -8,7 +8,6 @@ import (
 )
 
 // TestLoadAndEnsureUserdataDir 验证正常配置文件的解析、默认值填充以及 userdataDir 创建与可写检查.
-// t: Go 测试上下文对象.
 func TestLoadAndEnsureUserdataDir(t *testing.T) {
 	tmpDir := t.TempDir()
 	userdataDir := filepath.Join(tmpDir, "userdata")
@@ -53,7 +52,6 @@ func TestLoadAndEnsureUserdataDir(t *testing.T) {
 }
 
 // TestLoadInvalidConfig 验证非法端口、不支持的数据库类型以及过短 JWT 密钥会被拦截.
-// t: Go 测试上下文对象.
 func TestLoadInvalidConfig(t *testing.T) {
 	tmpDir := t.TempDir()
 	cases := []struct {
@@ -80,7 +78,6 @@ func TestLoadInvalidConfig(t *testing.T) {
 }
 
 // TestEnsureUserdataDirNotWritable 验证当 userdataDir 路径为普通文件时返回错误.
-// t: Go 测试上下文对象.
 func TestEnsureUserdataDirNotWritable(t *testing.T) {
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "not_a_dir")

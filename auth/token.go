@@ -53,7 +53,7 @@ type TokenManager struct {
 }
 
 // NewTokenManager 创建 JWT 令牌管理器实例.
-// secret: HS256 签名密钥; ttl: 令牌有效期时长.
+// ttl: 令牌有效期时长 (<= 0 时默认 24 小时).
 func NewTokenManager(secret string, ttl time.Duration) *TokenManager {
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
@@ -67,7 +67,7 @@ func NewTokenManager(secret string, ttl time.Duration) *TokenManager {
 }
 
 // StartCleaner 启动后台定时协程清理已过期的吊销记录, 防止长期运行内存无限增长.
-// ctx: 控制清理协程退出的上下文; interval: 清理周期 (小于等于 0 时默认 10 分钟).
+// interval: 清理周期 (<= 0 时默认 10 分钟).
 func (tm *TokenManager) StartCleaner(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 10 * time.Minute
@@ -107,7 +107,6 @@ func (tm *TokenManager) PruneExpired() {
 }
 
 // GenerateToken 为指定用户签发新的 HS256 JWT 令牌及过期时间.
-// userID: 用户唯一 ID; username: 用户名; role: 用户当前角色.
 func (tm *TokenManager) GenerateToken(userID int64, username string, role Role) (string, time.Time, error) {
 	if userID <= 0 {
 		return "", time.Time{}, errors.New("invalid user id for token generation")
@@ -147,7 +146,6 @@ func (tm *TokenManager) GenerateToken(userID int64, username string, role Role) 
 }
 
 // ParseAndValidate 解析并校验 JWT 令牌签名、头部类型、签发时间、有效期与吊销状态.
-// tokenStr: 待校验的 JWT 字符串.
 func (tm *TokenManager) ParseAndValidate(tokenStr string) (*Claims, error) {
 	parts := strings.Split(tokenStr, ".")
 	if len(parts) != 3 {
@@ -210,7 +208,7 @@ func (tm *TokenManager) ParseAndValidate(tokenStr string) (*Claims, error) {
 }
 
 // RevokeToken 将单个令牌标识加入吊销列表并清理已过期条目.
-// jti: 令牌唯一标识; expireAtUnix: 该令牌的过期 Unix 时间戳.
+// expireAtUnix: 该令牌的过期 Unix 时间戳.
 func (tm *TokenManager) RevokeToken(jti string, expireAtUnix int64) {
 	nowUnix := time.Now().UTC().Unix()
 	tm.mu.Lock()
@@ -226,7 +224,6 @@ func (tm *TokenManager) RevokeToken(jti string, expireAtUnix int64) {
 }
 
 // RevokeAllForUser 吊销指定用户在当前时刻及之前签发的所有令牌.
-// userID: 目标用户 ID.
 func (tm *TokenManager) RevokeAllForUser(userID int64) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
@@ -234,7 +231,6 @@ func (tm *TokenManager) RevokeAllForUser(userID int64) {
 }
 
 // HashPassword 使用 bcrypt 对明文密码进行单向哈希加密.
-// password: 待加密的明文密码.
 func HashPassword(password string) (string, error) {
 	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -243,8 +239,7 @@ func HashPassword(password string) (string, error) {
 	return string(hashed), nil
 }
 
-// VerifyPassword 校验明文密码是否与存储的 bcrypt 哈希值匹配; 当 hash 为空时仍执行等时虚拟校验以防止用户名时序枚举.
-// hash: 数据库中存储的密码哈希 (为空时执行虚拟哈希比对并返回 false); password: 用户提交的明文密码.
+// VerifyPassword 校验明文密码是否与存储的 bcrypt 哈希值匹配; hash 为空时执行等时虚拟校验以防止用户名时序枚举.
 func VerifyPassword(hash, password string) bool {
 	if hash == "" {
 		dummyHashOnce.Do(func() {

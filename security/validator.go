@@ -35,7 +35,7 @@ var (
 )
 
 // CheckSQLInjection 检查输入文本是否包含常见 SQL 注入特征或空字节.
-// field: 被检查字段名称, 用于构造错误提示; value: 待检查的字段值.
+// field: 用于错误提示的字段名.
 func CheckSQLInjection(field, value string) error {
 	if strings.ContainsRune(value, '\x00') {
 		return fmt.Errorf("field %s contains illegal null byte", field)
@@ -49,7 +49,7 @@ func CheckSQLInjection(field, value string) error {
 }
 
 // CheckXSS 检查输入文本是否包含常见 XSS 注入特征或未转义 HTML 标签符.
-// field: 被检查字段名称, 用于构造错误提示; value: 待检查的字段值.
+// field: 用于错误提示的字段名.
 func CheckXSS(field, value string) error {
 	if strings.ContainsAny(value, "<>") {
 		return fmt.Errorf("field %s contains forbidden HTML angle brackets", field)
@@ -63,7 +63,6 @@ func CheckXSS(field, value string) error {
 }
 
 // CheckSafeInput 对输入字段同时执行 SQL 注入检查与 XSS 检查.
-// field: 被检查字段名称; value: 待检查的字段值.
 func CheckSafeInput(field, value string) error {
 	if err := CheckSQLInjection(field, value); err != nil {
 		return err
@@ -72,7 +71,6 @@ func CheckSafeInput(field, value string) error {
 }
 
 // ValidateUsername 校验用户名长度、字符集与安全性.
-// username: 待校验的用户名.
 func ValidateUsername(username string) error {
 	if err := CheckSafeInput("username", username); err != nil {
 		return err
@@ -84,7 +82,6 @@ func ValidateUsername(username string) error {
 }
 
 // ValidatePassword 校验密码长度及是否包含非法控制字符.
-// password: 待校验的明文密码.
 func ValidatePassword(password string) error {
 	if len(password) < 8 || len(password) > 128 {
 		return fmt.Errorf("password must be between 8 and 128 characters")
@@ -98,7 +95,6 @@ func ValidatePassword(password string) error {
 }
 
 // ValidateEmail 校验邮箱格式、长度与注入安全性.
-// email: 待校验的邮箱地址.
 func ValidateEmail(email string) error {
 	email = strings.TrimSpace(email)
 	if email == "" || len(email) > 128 {
@@ -119,7 +115,6 @@ func ValidateEmail(email string) error {
 }
 
 // ValidateDN42ASN 校验 ASN 是否处于 DN42 规范区间 (4242420000 - 4242429999).
-// asn: 待校验的自治系统号.
 func ValidateDN42ASN(asn int64) error {
 	if asn < DN42ASNMin || asn > DN42ASNMax {
 		return fmt.Errorf("ASN %d is outside valid DN42 range (%d - %d)", asn, DN42ASNMin, DN42ASNMax)
@@ -127,8 +122,7 @@ func ValidateDN42ASN(asn int64) error {
 	return nil
 }
 
-// ValidateMntner 校验可选的 DN42 Maintainer 名称格式与安全性.
-// mntner: 待校验的 Maintainer 名称, 允许为空.
+// ValidateMntner 校验可选的 DN42 Maintainer 名称格式与安全性 (允许为空).
 func ValidateMntner(mntner string) error {
 	if mntner == "" {
 		return nil
@@ -143,7 +137,6 @@ func ValidateMntner(mntner string) error {
 }
 
 // ValidateOAuthParam 校验 OAuth 回调参数 (如 code、state) 的长度、空白与注入安全性.
-// field: 参数名称; value: 参数值.
 func ValidateOAuthParam(field, value string) error {
 	if value == "" || len(value) > 512 {
 		return fmt.Errorf("parameter %s is required and must be at most 512 characters", field)
