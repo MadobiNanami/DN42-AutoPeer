@@ -92,6 +92,53 @@
           page before creating a peer.
         </div>
 
+        <!-- 管理员专属: 粘贴 WireGuard 配置一键解析填充 -->
+        <div v-if="isAdmin && formMode === 'create'" class="wg-import-box">
+          <div class="wg-import-head">
+            <div>
+              <span class="field-label">Quick import from WireGuard config</span>
+              <span class="field-hint">
+                Paste a WireGuard <span class="mono">.conf</span> or peer snippet to auto-fill PublicKey, Endpoint, PersistentKeepalive, tunnel IPs, and ASN (PrivateKey is ignored).
+              </span>
+            </div>
+            <button
+              type="button"
+              class="btn btn-secondary btn-compact"
+              @click="showWgImport = !showWgImport"
+            >
+              {{ showWgImport ? 'Hide paste box' : 'Paste WireGuard config' }}
+            </button>
+          </div>
+
+          <div v-if="showWgImport" class="wg-import-body">
+            <textarea
+              v-model="wgImportText"
+              class="input mono wg-import-textarea"
+              rows="5"
+              placeholder="[Peer]&#10;PublicKey = ...&#10;Endpoint = peer.example.net:51820&#10;PersistentKeepalive = 25"
+            ></textarea>
+            <div class="wg-import-actions">
+              <button
+                type="button"
+                class="btn btn-secondary btn-compact"
+                :disabled="!wgImportText.trim()"
+                @click="applyWireGuardImport"
+              >
+                Parse and fill fields
+              </button>
+              <button
+                v-if="wgImportText"
+                type="button"
+                class="btn btn-secondary btn-compact"
+                @click="clearWireGuardImport"
+              >
+                Clear
+              </button>
+              <span v-if="wgImportNotice" class="field-hint">{{ wgImportNotice }}</span>
+            </div>
+          </div>
+        </div>
+
         <div class="grid-2">
           <div class="field">
             <label class="field-label" for="pf-node">Edge node</label>
@@ -430,6 +477,7 @@ import { nodesApi } from '../api/nodes.js'
 import { peersApi } from '../api/peers.js'
 import { authState, isAdmin } from '../utils/auth.js'
 import { pushToast } from '../utils/toast.js'
+import { parseWireGuardPeerConfig } from '../utils/wgParser.js'
 
 const routerTypes = [
   { value: 'bird2', label: 'BIRD 2' },
@@ -451,6 +499,9 @@ const formMode = ref('create')
 const editingPeer = ref(null)
 const submitting = ref(false)
 const formError = ref('')
+const showWgImport = ref(false)
+const wgImportText = ref('')
+const wgImportNotice = ref('')
 
 const form = reactive({
   nodeId: 0,
@@ -550,7 +601,36 @@ function openCreateForm() {
   form.linkLocalIpv6 = ''
   form.mpBgp = true
   form.extendedNextHop = true
+  showWgImport.value = false
+  wgImportText.value = ''
+  wgImportNotice.value = ''
   showForm.value = true
+}
+
+// 解析粘贴的 WireGuard 配置文本并自动填充新建 Peer 表单字段.
+function applyWireGuardImport() {
+  wgImportNotice.value = ''
+  formError.value = ''
+  const { parsed, matchedFields } = parseWireGuardPeerConfig(wgImportText.value)
+  if (matchedFields.length === 0) {
+    wgImportNotice.value = 'No WireGuard peer fields were recognized in the pasted text.'
+    return
+  }
+  if (parsed.asn) form.asn = parsed.asn
+  if (parsed.wgPubKey) form.wgPubKey = parsed.wgPubKey
+  if (parsed.wgEndpoint) form.wgEndpoint = parsed.wgEndpoint
+  if (parsed.persistentKeepalive !== null) form.persistentKeepalive = parsed.persistentKeepalive
+  if (parsed.linkLocalIpv6) form.linkLocalIpv6 = parsed.linkLocalIpv6
+  if (parsed.ipv4) form.ipv4 = parsed.ipv4
+  if (parsed.ipv6) form.ipv6 = parsed.ipv6
+
+  wgImportNotice.value = `Filled: ${matchedFields.join(', ')}.`
+  pushToast(`Imported ${matchedFields.length} field(s) from WireGuard config`, 'ok')
+}
+
+function clearWireGuardImport() {
+  wgImportText.value = ''
+  wgImportNotice.value = ''
 }
 
 function openEditForm(peer) {
@@ -804,6 +884,49 @@ onMounted(loadAll)
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+.wg-import-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+  background-color: var(--surface);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.wg-import-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wg-import-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wg-import-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wg-import-textarea {
+  min-height: 112px;
+  resize: vertical;
+  font-size: 0.82rem;
+}
+
+.wg-import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .check-group {
