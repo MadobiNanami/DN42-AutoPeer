@@ -47,7 +47,7 @@
         <p class="muted">
           {{
             isAdmin
-              ? 'Add your first Debian 13 edge router using an SSH key to initialize BIRD 2 and accept peers.'
+              ? 'Add your first edge router using a managed SSH key to initialize BIRD 2 and accept peers.'
               : 'No peering nodes are published yet. Contact the network administrator.'
           }}
         </p>

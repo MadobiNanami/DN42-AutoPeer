@@ -15,6 +15,14 @@
           <router-link to="/asns" class="rail-link" active-class="active">
             Bound ASNs
           </router-link>
+          <router-link
+            v-if="isAdmin"
+            to="/ssh-keys"
+            class="rail-link"
+            active-class="active"
+          >
+            SSH Key Configuration
+          </router-link>
           <router-link to="/account" class="rail-link" active-class="active">
             Account
           </router-link>
@@ -56,7 +64,7 @@
 <script setup>
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { authState, logoutSession } from '../utils/auth.js'
+import { authState, isAdmin, logoutSession } from '../utils/auth.js'
 import { pushToast } from '../utils/toast.js'
 
 const router = useRouter()

@@ -5,6 +5,7 @@ import OAuthCallbackView from '../views/OAuthCallbackView.vue'
 import AppShell from '../components/AppShell.vue'
 import NodesView from '../views/NodesView.vue'
 import AsnView from '../views/AsnView.vue'
+import SshKeysView from '../views/SshKeysView.vue'
 import AccountView from '../views/AccountView.vue'
 import SecurityView from '../views/SecurityView.vue'
 import { authState, fetchCurrentUser } from '../utils/auth.js'
@@ -42,6 +43,12 @@ const routes = [
         path: 'asns',
         name: 'asns',
         component: AsnView
+      },
+      {
+        path: 'ssh-keys',
+        name: 'ssh-keys',
+        component: SshKeysView,
+        meta: { requiresAdmin: true }
       },
       {
         path: 'account',
@@ -83,6 +90,10 @@ router.beforeEach(async (to) => {
       path: '/login',
       query: to.fullPath && to.fullPath !== '/' ? { redirect: to.fullPath } : {}
     }
+  }
+
+  if (to.meta.requiresAdmin && authState.user?.role !== 'admin') {
+    return '/nodes'
   }
 
   if (to.meta.guestOnly && authed) {

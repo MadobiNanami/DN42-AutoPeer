@@ -1,11 +1,11 @@
-<!-- 本组件实现管理员新增与编辑边缘节点的表单面板, 强制仅使用 SSH 公私钥认证并内置托管密钥生成与私钥在线校验. -->
+<!-- 本组件实现管理员新增与编辑边缘节点的表单面板, 直接从 SSH Key Configuration 中选择已有托管 SSH 密钥. -->
 <template>
   <form class="node-form" @submit.prevent="handleSubmit">
     <div class="form-top">
       <div>
         <h2>{{ isEdit ? `Edit node: ${initialNode.name}` : 'Add edge node' }}</h2>
         <p class="muted">
-          SSH connections use public-key authentication only. Password login is disabled.
+          SSH connections use public-key authentication only. Select a managed key configured in SSH Key Configuration.
         </p>
       </div>
       <button type="button" class="btn btn-secondary" @click="$emit('cancel')">
@@ -53,128 +53,38 @@
           <input id="nf-ssh-user" v-model.trim="form.sshUser" class="input mono" placeholder="root" required />
         </div>
       </div>
-    </div>
 
-    <!-- 仅公钥 SSH 认证配置 -->
-    <div class="group-block">
-      <h3>SSH key authentication {{ isEdit ? '(leave unchanged to keep current key)' : '' }}</h3>
-      <div class="key-mode-bar">
-        <button
-          v-if="isEdit"
-          type="button"
-          class="btn btn-compact"
-          :class="keyMode === 'keep' ? 'btn-primary' : 'btn-secondary'"
-          @click="keyMode = 'keep'"
+      <div class="field">
+        <label class="field-label" for="nf-ssh-key">
+          Managed SSH key {{ isEdit ? '(optional, leave unchanged to keep current key)' : '' }}
+        </label>
+        <select
+          id="nf-ssh-key"
+          v-model="form.sshKeyId"
+          class="input mono"
+          :required="!isEdit"
         >
-          Keep current key
-        </button>
-        <button
-          type="button"
-          class="btn btn-compact"
-          :class="keyMode === 'managed' ? 'btn-primary' : 'btn-secondary'"
-          @click="keyMode = 'managed'"
-        >
-          Managed SSH key
-        </button>
-        <button
-          type="button"
-          class="btn btn-compact"
-          :class="keyMode === 'custom' ? 'btn-primary' : 'btn-secondary'"
-          @click="keyMode = 'custom'"
-        >
-          Custom private key
-        </button>
+          <option value="">
+            {{ isEdit ? 'Keep current SSH key' : 'Select an available managed SSH key' }}
+          </option>
+          <option v-for="k in availableKeys" :key="k.sshKeyId" :value="k.sshKeyId">
+            {{ formatKeyOption(k) }}
+          </option>
+        </select>
+        <span class="field-hint">
+          Need a new key? Create or import one in
+          <router-link to="/ssh-keys">SSH Key Configuration</router-link>.
+        </span>
       </div>
 
-      <div v-if="keyMode === 'managed'" class="key-subbox">
-        <div class="grid-3">
-          <div class="field">
-            <label class="field-label" for="nf-key-algo">Algorithm</label>
-            <select id="nf-key-algo" v-model="genForm.algorithm" class="input">
-              <option v-for="alg in algorithms" :key="alg.name" :value="alg.name">
-                {{ alg.name }}
-              </option>
-            </select>
-          </div>
-          <div v-if="genForm.algorithm === 'ecdsa'" class="field">
-            <label class="field-label" for="nf-key-curve">Curve</label>
-            <select id="nf-key-curve" v-model="genForm.curve" class="input">
-              <option value="P256">P256</option>
-              <option value="P384">P384</option>
-              <option value="P521">P521</option>
-            </select>
-          </div>
-          <div v-if="genForm.algorithm === 'rsa'" class="field">
-            <label class="field-label" for="nf-key-bits">Key size (bits)</label>
-            <select id="nf-key-bits" v-model.number="genForm.bits" class="input">
-              <option :value="2048">2048</option>
-              <option :value="3072">3072</option>
-              <option :value="4096">4096</option>
-            </select>
-          </div>
-          <div class="field align-end">
-            <button
-              type="button"
-              class="btn btn-secondary"
-              :disabled="generatingKey"
-              @click="generateManagedKey"
-            >
-              {{ generatingKey ? 'Generating...' : 'Generate managed key' }}
-            </button>
-          </div>
-        </div>
-
-        <div class="field">
-          <label class="field-label" for="nf-ssh-key-id">Managed key ID</label>
-          <input
-            id="nf-ssh-key-id"
-            v-model.trim="form.sshKeyId"
-            class="input mono"
-            placeholder="Generate a key above or paste an existing managed sshKeyId"
-          />
-        </div>
-
-        <div v-if="generatedPubKey" class="notice notice-ok key-preview">
-          <div>
-            <strong>Deploy this public key to ~/.ssh/authorized_keys on the node before saving:</strong>
-          </div>
-          <code class="mono pubkey-text">{{ generatedPubKey }}</code>
-          <div class="key-meta">
-            <span class="mono">{{ generatedFingerprint }}</span>
-            <button type="button" class="btn btn-secondary btn-compact" @click="copyText(generatedPubKey)">
-              Copy public key
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div v-if="keyMode === 'custom'" class="key-subbox">
-        <div class="field">
-          <label class="field-label" for="nf-priv-key">OpenSSH or PEM private key</label>
-          <textarea
-            id="nf-priv-key"
-            v-model="form.sshPrivateKey"
-            rows="5"
-            class="input textarea mono"
-            placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-          ></textarea>
-          <span class="field-hint">
-            Allowed: ed25519, ecdsa (P256/P384/P521), rsa (&gt;= 2048 bits). Stored on disk with 0600 permissions.
-          </span>
-        </div>
-        <div class="inline-row">
-          <button
-            type="button"
-            class="btn btn-secondary btn-compact"
-            :disabled="validatingKey || !form.sshPrivateKey.trim()"
-            @click="validateCustomKey"
-          >
-            {{ validatingKey ? 'Validating...' : 'Validate private key' }}
+      <div v-if="selectedKeyObj" class="notice key-preview">
+        <div class="key-preview-head">
+          <span class="mono">{{ selectedKeyObj.algorithm }} / {{ selectedKeyObj.fingerprint }}</span>
+          <button type="button" class="btn btn-secondary btn-compact" @click="copyPublicKey(selectedKeyObj.publicKey)">
+            Copy public key
           </button>
-          <span v-if="validatedInfo" class="mono muted">
-            Valid {{ validatedInfo.algorithm }} ({{ validatedInfo.fingerprint }})
-          </span>
         </div>
+        <code class="mono pubkey-text">{{ selectedKeyObj.publicKey }}</code>
       </div>
     </div>
 
@@ -314,27 +224,9 @@ const props = defineProps({
 const emit = defineEmits(['saved', 'cancel'])
 
 const isEdit = computed(() => Boolean(props.initialNode))
-const keyMode = ref(isEdit.value ? 'keep' : 'managed')
 const submitting = ref(false)
-const generatingKey = ref(false)
-const validatingKey = ref(false)
 const errorMessage = ref('')
-
-const algorithms = ref([
-  { name: 'ed25519' },
-  { name: 'ecdsa' },
-  { name: 'rsa' }
-])
-
-const genForm = reactive({
-  algorithm: 'ed25519',
-  curve: 'P256',
-  bits: 4096
-})
-
-const generatedPubKey = ref('')
-const generatedFingerprint = ref('')
-const validatedInfo = ref(null)
+const managedKeys = ref([])
 
 const n = props.initialNode || {}
 const form = reactive({
@@ -345,7 +237,6 @@ const form = reactive({
   sshPort: n.sshPort || 22,
   sshUser: n.sshUser || 'root',
   sshKeyId: '',
-  sshPrivateKey: '',
   dn42Asn: n.dn42Asn ? String(n.dn42Asn) : '',
   routerId: n.routerId || '',
   localDn42Ipv4: n.localDn42Ipv4 || '',
@@ -366,19 +257,32 @@ const form = reactive({
   autoInitBird: true
 })
 
+// 仅展示未绑定节点 (或属于当前编辑节点) 的可用托管 SSH 密钥.
+const availableKeys = computed(() => {
+  return managedKeys.value.filter(
+    (k) => !k.nodeId || (isEdit.value && k.nodeId === props.initialNode.id)
+  )
+})
+
+const selectedKeyObj = computed(() => {
+  if (!form.sshKeyId) return null
+  return managedKeys.value.find((k) => k.sshKeyId === form.sshKeyId) || null
+})
+
 onMounted(async () => {
   try {
-    const res = await sshKeyApi.algorithms()
-    if (Array.isArray(res.data?.algorithms) && res.data.algorithms.length) {
-      algorithms.value = res.data.algorithms
-    }
-    if (res.data?.defaultAlgorithm) {
-      genForm.algorithm = res.data.defaultAlgorithm
-    }
-  } catch {
-    // 使用内置默认算法列表兜底.
+    const res = await sshKeyApi.list()
+    managedKeys.value = Array.isArray(res.data?.keys) ? res.data.keys : []
+  } catch (err) {
+    errorMessage.value = err.message || 'Failed to load managed SSH keys'
   }
 })
+
+// 格式化下拉列表中的托管密钥展示项.
+function formatKeyOption(k) {
+  const label = k.comment ? `${k.comment} (${k.algorithm})` : `${k.sshKeyId.slice(0, 8)} (${k.algorithm})`
+  return `${label} — ${k.fingerprint}`
+}
 
 // 按逗号拆分可选文本列表并去除空项.
 function splitCSV(text) {
@@ -388,8 +292,8 @@ function splitCSV(text) {
     .filter(Boolean)
 }
 
-// 复制文本至剪贴板.
-async function copyText(text) {
+// 复制公钥到剪贴板.
+async function copyPublicKey(text) {
   try {
     await navigator.clipboard.writeText(text)
     pushToast('Public key copied', 'info')
@@ -398,50 +302,14 @@ async function copyText(text) {
   }
 }
 
-// 调用服务端生成托管 SSH 密钥并自动填充 sshKeyId.
-async function generateManagedKey() {
-  errorMessage.value = ''
-  generatingKey.value = true
-  try {
-    const payload = {
-      algorithm: genForm.algorithm,
-      comment: form.name ? `autopeer-${form.name}` : 'dn42-autopeer',
-      saveAsManaged: true
-    }
-    if (genForm.algorithm === 'ecdsa') payload.curve = genForm.curve
-    if (genForm.algorithm === 'rsa') payload.bits = genForm.bits
-
-    const res = await sshKeyApi.generate(payload)
-    form.sshKeyId = res.data.sshKeyId
-    generatedPubKey.value = res.data.publicKey
-    generatedFingerprint.value = res.data.fingerprint
-    pushToast('Managed SSH key generated', 'ok')
-  } catch (err) {
-    errorMessage.value = err.message || 'Failed to generate managed SSH key'
-  } finally {
-    generatingKey.value = false
-  }
-}
-
-// 在线校验管理员粘贴的自定义私钥格式与强度.
-async function validateCustomKey() {
-  errorMessage.value = ''
-  validatedInfo.value = null
-  validatingKey.value = true
-  try {
-    const res = await sshKeyApi.validate(form.sshPrivateKey)
-    validatedInfo.value = res.data
-    pushToast('Private key is valid', 'ok')
-  } catch (err) {
-    errorMessage.value = err.message || 'Invalid SSH private key'
-  } finally {
-    validatingKey.value = false
-  }
-}
-
 // 提交新增或编辑边缘节点请求.
 async function handleSubmit() {
   errorMessage.value = ''
+  if (!isEdit.value && !form.sshKeyId) {
+    errorMessage.value = 'Select a managed SSH key before adding the node.'
+    return
+  }
+
   const payload = {
     name: form.name,
     region: form.region,
@@ -466,18 +334,8 @@ async function handleSubmit() {
     maxPeers: Number(form.maxPeers)
   }
 
-  if (keyMode.value === 'managed') {
-    if (!form.sshKeyId) {
-      errorMessage.value = 'Generate or enter a managed sshKeyId.'
-      return
-    }
+  if (form.sshKeyId) {
     payload.sshKeyId = form.sshKeyId
-  } else if (keyMode.value === 'custom') {
-    if (!form.sshPrivateKey.trim()) {
-      errorMessage.value = 'Paste a valid OpenSSH or PEM private key.'
-      return
-    }
-    payload.sshPrivateKey = form.sshPrivateKey
   }
 
   submitting.value = true
@@ -549,30 +407,19 @@ async function handleSubmit() {
   gap: 14px;
 }
 
-.align-end {
-  justify-content: flex-end;
-}
-
-.key-mode-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.key-subbox {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px;
-  background-color: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
 .key-preview {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.key-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
 }
 
 .pubkey-text {
@@ -580,27 +427,6 @@ async function handleSubmit() {
   word-break: break-all;
   font-size: 0.78rem;
   color: var(--ink);
-}
-
-.key-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 0.8rem;
-}
-
-.textarea {
-  min-height: 112px;
-  resize: vertical;
-}
-
-.inline-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
 }
 
 .check-row {
@@ -612,9 +438,9 @@ async function handleSubmit() {
 }
 
 .btn-compact {
-  min-height: 34px;
-  padding: 0 12px;
-  font-size: 0.84rem;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 0.8rem;
 }
 
 .form-footer {
