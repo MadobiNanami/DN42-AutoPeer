@@ -1,8 +1,9 @@
-// 本文件实现 Kioubit DN42 OAuth2 客户端, 负责授权码换取访问令牌及解析 Maintainer 名下有效 ASN 列表.
+// 本文件定义可扩展的 OAuth2 提供商接口、提供商注册表、授权码防重放以及 Kioubit DN42 OAuth2 客户端实现.
 package auth
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,19 +13,108 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"autopeer/config"
 	"autopeer/security"
 )
 
-// OAuthUserInfo 从 Kioubit DN42 OAuth2 用户信息接口解析出的标准化身份数据.
+const (
+	// ProviderKioubit Kioubit DN42 OAuth2 提供商标准标识.
+	ProviderKioubit = "kioubit"
+	codeReplayTTL   = 10 * time.Minute
+)
+
+// OAuthUserInfo 从 OAuth2 提供商解析出的标准化 DN42 身份与 ASN 数据.
 type OAuthUserInfo struct {
+	Provider string
 	Sub      string
 	Username string
 	Email    string
 	Mntner   string
 	ASNs     []int64
+}
+
+// OAuthProvider 定义所有 OAuth2 身份源必须实现的统一接口, 便于后期扩展多源登录.
+type OAuthProvider interface {
+	Name() string
+	ExchangeAndFetch(ctx context.Context, code string) (*OAuthUserInfo, error)
+	FetchUserInfo(ctx context.Context, accessToken string) (*OAuthUserInfo, error)
+}
+
+// OAuthRegistry 管理已注册的多源 OAuth2 提供商并提供授权码一次性防重放保护.
+type OAuthRegistry struct {
+	mu           sync.RWMutex
+	providers    map[string]OAuthProvider
+	defaultName  string
+	consumedMu   sync.Mutex
+	consumedCode map[string]time.Time
+}
+
+// NewOAuthRegistry 创建 OAuth2 提供商注册表.
+// defaultProvider: 默认提供商标识 (为空时默认使用 "kioubit").
+func NewOAuthRegistry(defaultProvider string) *OAuthRegistry {
+	name := strings.ToLower(strings.TrimSpace(defaultProvider))
+	if name == "" {
+		name = ProviderKioubit
+	}
+	return &OAuthRegistry{
+		providers:    make(map[string]OAuthProvider),
+		defaultName:  name,
+		consumedCode: make(map[string]time.Time),
+	}
+}
+
+// Register 向注册表挂载一个 OAuth2 提供商实现.
+// provider: 实现了 OAuthProvider 接口的客户端实例.
+func (r *OAuthRegistry) Register(provider OAuthProvider) {
+	if provider == nil {
+		return
+	}
+	name := strings.ToLower(strings.TrimSpace(provider.Name()))
+	if name == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.providers[name] = provider
+}
+
+// Get 根据名称获取已注册的 OAuth2 提供商; 当 name 为空时返回默认提供商.
+// name: 目标提供商名称 (可选).
+func (r *OAuthRegistry) Get(name string) (OAuthProvider, error) {
+	key := strings.ToLower(strings.TrimSpace(name))
+	if key == "" {
+		key = r.defaultName
+	}
+	r.mu.RLock()
+	p, ok := r.providers[key]
+	r.mu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("unsupported oauth provider: %s", key)
+	}
+	return p, nil
+}
+
+// ConsumeCode 校验并标记某 OAuth 授权码已被消费, 防止回调授权码在有效期内被重放攻击.
+// provider: 提供商名称; code: 回调授权码.
+func (r *OAuthRegistry) ConsumeCode(provider, code string) error {
+	key := strings.ToLower(strings.TrimSpace(provider)) + ":" + code
+	now := time.Now().UTC()
+
+	r.consumedMu.Lock()
+	defer r.consumedMu.Unlock()
+	for k, exp := range r.consumedCode {
+		if now.After(exp) {
+			delete(r.consumedCode, k)
+		}
+	}
+	if _, exists := r.consumedCode[key]; exists {
+		return errors.New("oauth authorization code has already been used")
+	}
+	r.consumedCode[key] = now.Add(codeReplayTTL)
+	return nil
 }
 
 // KioubitClient 封装与 Kioubit DN42 OAuth2 服务的通信逻辑.
@@ -45,7 +135,12 @@ func NewKioubitClient(cfg config.KioubitOAuthConfig, httpClient *http.Client) *K
 	}
 }
 
-// ExchangeAndFetch 使用 OAuth2 回调授权码换取访问令牌并拉取用户身份与 ASN 列表.
+// Name 返回当前 OAuth2 提供商标识 ("kioubit").
+func (c *KioubitClient) Name() string {
+	return ProviderKioubit
+}
+
+// ExchangeAndFetch 使用 OAuth2 回调授权码换取访问令牌并拉取用户身份与 ASN 列表, 同时兼容合并 id_token 声明.
 // ctx: 请求上下文; code: OAuth2 授权回调码.
 func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAuthUserInfo, error) {
 	if c.cfg.ClientID == "" || c.cfg.ClientSecret == "" {
@@ -84,6 +179,7 @@ func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAu
 
 	var tokenResp struct {
 		AccessToken string `json:"access_token"`
+		IDToken     string `json:"id_token"`
 		Error       string `json:"error"`
 		ErrorDesc   string `json:"error_description"`
 	}
@@ -97,7 +193,19 @@ func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAu
 		return nil, errors.New("oauth token response missing access_token")
 	}
 
-	return c.FetchUserInfo(ctx, tokenResp.AccessToken)
+	info, err := c.FetchUserInfo(ctx, tokenResp.AccessToken)
+	if err != nil {
+		return nil, err
+	}
+
+	// 若令牌响应同时包含 OIDC id_token, 补充解析其中的邮箱、用户名与 ASN 声明.
+	if tokenResp.IDToken != "" {
+		if idClaims := decodeJWTPayload(tokenResp.IDToken); idClaims != nil {
+			mergeOAuthClaims(info, idClaims)
+		}
+	}
+
+	return info, nil
 }
 
 // FetchUserInfo 使用 OAuth2 访问令牌拉取并解析用户的 Maintainer 及名下有效 DN42 ASN 列表.
@@ -129,27 +237,8 @@ func (c *KioubitClient) FetchUserInfo(ctx context.Context, accessToken string) (
 		return nil, fmt.Errorf("failed to parse oauth userinfo response: %w", err)
 	}
 
-	info := &OAuthUserInfo{}
-	info.Sub = firstNonEmptyString(raw, "sub", "id")
-	info.Username = firstNonEmptyString(raw, "preferred_username", "username", "name")
-	info.Email = firstNonEmptyString(raw, "email")
-	info.Mntner = firstNonEmptyString(raw, "mntner", "active_mnt")
-
-	asnSet := make(map[int64]struct{})
-	collectASNs(raw["asns"], asnSet)
-	collectASNs(raw["asn"], asnSet)
-
-	// 兼容嵌套 dn42 声明结构 (如标准 DN42 OIDC 响应).
-	if dn42Obj, ok := raw["dn42"].(map[string]any); ok {
-		if info.Mntner == "" {
-			info.Mntner = firstNonEmptyString(dn42Obj, "active_mnt", "mntner")
-		}
-		if info.Email == "" {
-			info.Email = firstNonEmptyString(dn42Obj, "active_email", "email")
-		}
-		collectASNs(dn42Obj["asns"], asnSet)
-		collectASNs(dn42Obj["asn"], asnSet)
-	}
+	info := &OAuthUserInfo{Provider: ProviderKioubit}
+	mergeOAuthClaims(info, raw)
 
 	if info.Sub == "" {
 		info.Sub = info.Mntner
@@ -167,14 +256,71 @@ func (c *KioubitClient) FetchUserInfo(ctx context.Context, accessToken string) (
 		}
 	}
 
+	return info, nil
+}
+
+// mergeOAuthClaims 将原始 JSON 声明映射中的身份字段与有效 DN42 ASN 合并至 OAuthUserInfo 中.
+// info: 目标标准化用户信息; raw: 原始 OAuth/OIDC 声明映射.
+func mergeOAuthClaims(info *OAuthUserInfo, raw map[string]any) {
+	if info.Sub == "" {
+		info.Sub = firstNonEmptyString(raw, "sub", "id")
+	}
+	if info.Username == "" {
+		info.Username = firstNonEmptyString(raw, "preferred_username", "username", "name")
+	}
+	if info.Email == "" {
+		info.Email = firstNonEmptyString(raw, "email")
+	}
+	if info.Mntner == "" {
+		info.Mntner = firstNonEmptyString(raw, "mntner", "active_mnt")
+	}
+
+	asnSet := make(map[int64]struct{}, len(info.ASNs))
+	for _, a := range info.ASNs {
+		asnSet[a] = struct{}{}
+	}
+	collectASNs(raw["asns"], asnSet)
+	collectASNs(raw["asn"], asnSet)
+
+	// 兼容嵌套 dn42 声明结构 (如标准 DN42 OIDC 响应).
+	if dn42Obj, ok := raw["dn42"].(map[string]any); ok {
+		if info.Mntner == "" {
+			info.Mntner = firstNonEmptyString(dn42Obj, "active_mnt", "mntner")
+		}
+		if info.Email == "" {
+			info.Email = firstNonEmptyString(dn42Obj, "active_email", "email")
+		}
+		if info.Username == "" {
+			info.Username = firstNonEmptyString(dn42Obj, "active_name", "active_person")
+		}
+		collectASNs(dn42Obj["asns"], asnSet)
+		collectASNs(dn42Obj["asn"], asnSet)
+	}
+
 	asns := make([]int64, 0, len(asnSet))
 	for asn := range asnSet {
 		asns = append(asns, asn)
 	}
 	sort.Slice(asns, func(i, j int) bool { return asns[i] < asns[j] })
 	info.ASNs = asns
+}
 
-	return info, nil
+// decodeJWTPayload 解码 OIDC id_token 的载荷 JSON (仅用于补充经授权服务器直连返回的非敏感字段).
+// token: 授权服务器令牌端点直接返回的 id_token 字符串.
+func decodeJWTPayload(token string) map[string]any {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil
+	}
+	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
+		return nil
+	}
+	return claims
 }
 
 // firstNonEmptyString 按顺序从 JSON 对象中提取首个非空字符串值.

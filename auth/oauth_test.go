@@ -1,8 +1,9 @@
-// 本文件包含 Kioubit DN42 OAuth2 客户端的单元测试, 模拟授权码换取令牌与多格式 ASN 解析.
+// 本文件包含 OAuth2 提供商注册表、授权码防重放以及 Kioubit/OIDC 声明解析的单元测试.
 package auth
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,9 +12,18 @@ import (
 	"autopeer/config"
 )
 
-// TestKioubitOAuthExchangeAndFetch 验证标准多 ASN 格式与嵌套 DN42 OIDC 格式的解析及非法 ASN 过滤.
+// TestKioubitOAuthExchangeAndFetch 验证多 ASN 格式、嵌套 id_token 补充声明及非法 ASN 过滤.
 // t: Go 测试上下文对象.
 func TestKioubitOAuthExchangeAndFetch(t *testing.T) {
+	idPayload, _ := json.Marshal(map[string]any{
+		"dn42": map[string]any{
+			"active_email": "idtoken@dn42.example",
+			"asn":          4242429000,
+		},
+	})
+	mockIDToken := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString(idPayload) + ".sig"
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
@@ -26,6 +36,7 @@ func TestKioubitOAuthExchangeAndFetch(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "mock_access_token",
+			"id_token":     mockIDToken,
 			"token_type":   "Bearer",
 		})
 	})
@@ -37,7 +48,6 @@ func TestKioubitOAuthExchangeAndFetch(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"sub":                "kioubit-sub-001",
 			"preferred_username": "nanami_dn42",
-			"email":              "nanami@dn42.example",
 			"mntner":             "NANAMI-MNT",
 			"asns":               []any{"AS4242421234", 4242425678, 65001},
 		})
@@ -54,14 +64,35 @@ func TestKioubitOAuthExchangeAndFetch(t *testing.T) {
 		UserInfoURL:  ts.URL + "/oauth/userinfo",
 	}, ts.Client())
 
-	info, err := client.ExchangeAndFetch(context.Background(), "valid_code")
+	reg := NewOAuthRegistry(ProviderKioubit)
+	reg.Register(client)
+
+	p, err := reg.Get("")
+	if err != nil || p.Name() != ProviderKioubit {
+		t.Fatalf("failed to resolve default oauth provider: p=%v err=%v", p, err)
+	}
+	if _, err := reg.Get("unknown"); err == nil {
+		t.Fatalf("expected error for unknown oauth provider")
+	}
+
+	if err := reg.ConsumeCode(ProviderKioubit, "valid_code"); err != nil {
+		t.Fatalf("first code consumption should succeed: %v", err)
+	}
+	if err := reg.ConsumeCode(ProviderKioubit, "valid_code"); err == nil {
+		t.Fatalf("replayed oauth code should be rejected")
+	}
+
+	info, err := p.ExchangeAndFetch(context.Background(), "valid_code")
 	if err != nil {
-		t.Fatalf("OAuth 授权与用户信息拉取失败: %v", err)
+		t.Fatalf("oauth exchange and fetch failed: %v", err)
 	}
 	if info.Sub != "kioubit-sub-001" || info.Username != "nanami_dn42" || info.Mntner != "NANAMI-MNT" {
-		t.Fatalf("解析出的用户信息不符预期: %+v", info)
+		t.Fatalf("unexpected oauth user info: %+v", info)
 	}
-	if len(info.ASNs) != 2 || info.ASNs[0] != 4242421234 || info.ASNs[1] != 4242425678 {
-		t.Fatalf("解析出的有效 DN42 ASN 列表不符预期: %+v", info.ASNs)
+	if info.Email != "idtoken@dn42.example" {
+		t.Fatalf("expected email merged from id_token, got: %q", info.Email)
+	}
+	if len(info.ASNs) != 3 || info.ASNs[0] != 4242421234 || info.ASNs[1] != 4242425678 || info.ASNs[2] != 4242429000 {
+		t.Fatalf("unexpected DN42 ASN list: %+v", info.ASNs)
 	}
 }
