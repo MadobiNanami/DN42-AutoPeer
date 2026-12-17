@@ -196,7 +196,7 @@
             <option value="node">node</option>
             <option value="peer">peer</option>
             <option value="wg">wg</option>
-            <option value="ssh_key">ssh_key</option>
+            <option value="sshkey">sshkey</option>
             <option value="system">system</option>
           </select>
           <button
