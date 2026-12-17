@@ -64,9 +64,9 @@ func (b *BaseSQL) CreateLocalUser(user *User) (*User, error) {
 	}
 
 	res, err := tx.Exec(
-		`INSERT INTO users (username, password_hash, email, role, oauth_provider, oauth_sub, creator, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		user.Username, user.PasswordHash, user.Email, role, "", "", creator, now, now,
+		`INSERT INTO users (username, password_hash, email, email_verified, role, oauth_provider, oauth_sub, creator, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		user.Username, user.PasswordHash, user.Email, user.EmailVerified, role, "", "", creator, now, now,
 	)
 	if err != nil {
 		if b.IsDuplicateErr != nil && b.IsDuplicateErr(err) {
@@ -85,6 +85,7 @@ func (b *BaseSQL) CreateLocalUser(user *User) (*User, error) {
 
 	created := *user
 	created.ID = id
+	created.EmailVerified = true
 	created.Role = role
 	created.Creator = creator
 	created.OAuthProvider = ""
@@ -126,9 +127,9 @@ func (b *BaseSQL) CreateOAuthUser(user *User) (*User, error) {
 	}
 
 	res, err := tx.Exec(
-		`INSERT INTO users (username, password_hash, email, role, oauth_provider, oauth_sub, creator, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		user.Username, user.PasswordHash, user.Email, role, user.OAuthProvider, user.OAuthSub, creator, now, now,
+		`INSERT INTO users (username, password_hash, email, email_verified, role, oauth_provider, oauth_sub, creator, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		user.Username, user.PasswordHash, user.Email, true, role, user.OAuthProvider, user.OAuthSub, creator, now, now,
 	)
 	if err != nil {
 		if b.IsDuplicateErr != nil && b.IsDuplicateErr(err) {
@@ -147,6 +148,7 @@ func (b *BaseSQL) CreateOAuthUser(user *User) (*User, error) {
 
 	created := *user
 	created.ID = id
+	created.EmailVerified = true
 	created.Role = role
 	created.Creator = creator
 	created.CreatedAt = now
@@ -158,7 +160,7 @@ func (b *BaseSQL) CreateOAuthUser(user *User) (*User, error) {
 func scanUserRow(row *sql.Row) (*User, error) {
 	var u User
 	err := row.Scan(
-		&u.ID, &u.Username, &u.PasswordHash, &u.Email,
+		&u.ID, &u.Username, &u.PasswordHash, &u.Email, &u.EmailVerified,
 		&u.Role, &u.OAuthProvider, &u.OAuthSub, &u.Creator,
 		&u.CreatedAt, &u.UpdatedAt,
 	)
@@ -174,7 +176,7 @@ func scanUserRow(row *sql.Row) (*User, error) {
 // GetUserByID 根据用户 ID 查询用户信息.
 func (b *BaseSQL) GetUserByID(id int64) (*User, error) {
 	row := b.DB.QueryRow(
-		`SELECT id, username, password_hash, email, role, oauth_provider, oauth_sub, creator, created_at, updated_at
+		`SELECT id, username, password_hash, email, email_verified, role, oauth_provider, oauth_sub, creator, created_at, updated_at
 		 FROM users WHERE id = ?`,
 		id,
 	)
@@ -184,9 +186,19 @@ func (b *BaseSQL) GetUserByID(id int64) (*User, error) {
 // GetUserByUsername 根据用户名查询用户信息.
 func (b *BaseSQL) GetUserByUsername(username string) (*User, error) {
 	row := b.DB.QueryRow(
-		`SELECT id, username, password_hash, email, role, oauth_provider, oauth_sub, creator, created_at, updated_at
+		`SELECT id, username, password_hash, email, email_verified, role, oauth_provider, oauth_sub, creator, created_at, updated_at
 		 FROM users WHERE username = ?`,
 		username,
+	)
+	return scanUserRow(row)
+}
+
+// GetUserByEmail 根据邮箱查询用户信息 (匹配最新一条记录).
+func (b *BaseSQL) GetUserByEmail(email string) (*User, error) {
+	row := b.DB.QueryRow(
+		`SELECT id, username, password_hash, email, email_verified, role, oauth_provider, oauth_sub, creator, created_at, updated_at
+		 FROM users WHERE email = ? ORDER BY id DESC LIMIT 1`,
+		email,
 	)
 	return scanUserRow(row)
 }
@@ -194,11 +206,28 @@ func (b *BaseSQL) GetUserByUsername(username string) (*User, error) {
 // GetUserByOAuth 根据 OAuth 提供商与外部唯一标识查询用户信息.
 func (b *BaseSQL) GetUserByOAuth(provider, sub string) (*User, error) {
 	row := b.DB.QueryRow(
-		`SELECT id, username, password_hash, email, role, oauth_provider, oauth_sub, creator, created_at, updated_at
+		`SELECT id, username, password_hash, email, email_verified, role, oauth_provider, oauth_sub, creator, created_at, updated_at
 		 FROM users WHERE oauth_provider = ? AND oauth_sub = ?`,
 		provider, sub,
 	)
 	return scanUserRow(row)
+}
+
+// SetUserEmailVerified 更新指定用户的 email_verified 状态字段.
+func (b *BaseSQL) SetUserEmailVerified(id int64, verified bool) error {
+	now := time.Now().UTC()
+	res, err := b.DB.Exec(
+		`UPDATE users SET email_verified = ?, updated_at = ? WHERE id = ?`,
+		verified, now, id,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update user email_verified: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err == nil && affected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // UpdateUser 更新用户的邮箱和/或密码哈希 (为空的字段不修改).

@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"autopeer/auth"
+	"autopeer/email"
 	"autopeer/global"
 	"autopeer/postLog"
 	"autopeer/security"
@@ -37,6 +39,17 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 		KioubitTokenURL     *string   `json:"kioubitTokenUrl"`
 		KioubitUserInfoURL  *string   `json:"kioubitUserInfoUrl"`
 		DefaultRPKIServers  *[]string `json:"defaultRpkiServers"`
+		SMTP                *struct {
+			Enabled       *bool   `json:"enabled"`
+			Host          *string `json:"host"`
+			Port          *int    `json:"port"`
+			Username      *string `json:"username"`
+			Password      *string `json:"password"`
+			FromAddress   *string `json:"fromAddress"`
+			FromName      *string `json:"fromName"`
+			Encryption    *string `json:"encryption"`
+			SkipTLSVerify *bool   `json:"skipTlsVerify"`
+		} `json:"smtp"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -104,6 +117,72 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 	if req.KioubitUserInfoURL != nil && strings.TrimSpace(*req.KioubitUserInfoURL) != "" {
 		s.cfg.OAuth.Kioubit.UserInfoURL = strings.TrimSpace(*req.KioubitUserInfoURL)
 	}
+	if req.SMTP != nil {
+		nextSMTP := s.cfg.SMTP
+		if req.SMTP.Enabled != nil {
+			nextSMTP.Enabled = *req.SMTP.Enabled
+		}
+		if req.SMTP.Host != nil {
+			v := strings.TrimSpace(*req.SMTP.Host)
+			if err := security.CheckSafeInput("smtp.host", v); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			nextSMTP.Host = v
+		}
+		if req.SMTP.Port != nil {
+			if *req.SMTP.Port < 1 || *req.SMTP.Port > 65535 {
+				writeError(w, http.StatusBadRequest, "smtp.port must be between 1 and 65535")
+				return
+			}
+			nextSMTP.Port = *req.SMTP.Port
+		}
+		if req.SMTP.Username != nil {
+			v := strings.TrimSpace(*req.SMTP.Username)
+			if err := security.CheckSafeInput("smtp.username", v); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			nextSMTP.Username = v
+		}
+		if req.SMTP.Password != nil && *req.SMTP.Password != "" {
+			nextSMTP.Password = *req.SMTP.Password
+		}
+		if req.SMTP.FromAddress != nil {
+			v := strings.TrimSpace(*req.SMTP.FromAddress)
+			if v != "" {
+				if err := security.ValidateEmail(v); err != nil {
+					writeError(w, http.StatusBadRequest, "invalid smtp.fromAddress")
+					return
+				}
+			}
+			nextSMTP.FromAddress = v
+		}
+		if req.SMTP.FromName != nil {
+			v := strings.TrimSpace(*req.SMTP.FromName)
+			if err := security.CheckSafeInput("smtp.fromName", v); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			nextSMTP.FromName = v
+		}
+		if req.SMTP.Encryption != nil {
+			enc := strings.ToLower(strings.TrimSpace(*req.SMTP.Encryption))
+			if enc != "starttls" && enc != "tls" && enc != "none" {
+				writeError(w, http.StatusBadRequest, "smtp.encryption must be starttls, tls, or none")
+				return
+			}
+			nextSMTP.Encryption = enc
+		}
+		if req.SMTP.SkipTLSVerify != nil {
+			nextSMTP.SkipTLSVerify = *req.SMTP.SkipTLSVerify
+		}
+		if nextSMTP.Enabled && (nextSMTP.Host == "" || nextSMTP.FromAddress == "") {
+			writeError(w, http.StatusBadRequest, "smtp.host and smtp.fromAddress are required when SMTP is enabled")
+			return
+		}
+		s.cfg.SMTP = nextSMTP
+	}
 
 	// 热更新 OAuth 客户端与全局配置快照.
 	s.oauthRegistry.Register(auth.NewKioubitClient(s.cfg.OAuth.Kioubit, s.cfg.OAuthCallbackURL(), nil))
@@ -141,7 +220,51 @@ func (s *Server) buildSettingsView() map[string]any {
 		"kioubitTokenUrl":               s.cfg.OAuth.Kioubit.TokenURL,
 		"kioubitUserInfoUrl":            s.cfg.OAuth.Kioubit.UserInfoURL,
 		"tokenExpireHours":              s.cfg.Auth.TokenExpireHours,
+		"smtp": map[string]any{
+			"enabled":            s.cfg.SMTP.Enabled,
+			"host":               s.cfg.SMTP.Host,
+			"port":               s.cfg.SMTP.Port,
+			"username":           s.cfg.SMTP.Username,
+			"passwordConfigured": s.cfg.SMTP.Password != "",
+			"fromAddress":        s.cfg.SMTP.FromAddress,
+			"fromName":           s.cfg.SMTP.FromName,
+			"encryption":         s.cfg.SMTP.Encryption,
+			"skipTlsVerify":      s.cfg.SMTP.SkipTLSVerify,
+		},
 	}
+}
+
+// handleSystemTestEmail 处理 POST /api/v1/system/testEmail 管理员请求, 发送测试邮件验证当前 SMTP 发信配置.
+func (s *Server) handleSystemTestEmail(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	var req struct {
+		To string `json:"to"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.To = strings.TrimSpace(req.To)
+	if err := security.ValidateEmail(req.To); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	err := s.mailer.SendRegistrationVerification(ctx, req.To, user.Username, "000000", s.challenges.TTLMinutes(), s.siteName(), s.cfg.BaseURL())
+	cancel()
+	if err != nil {
+		s.recordAudit(user.ID, "system.test_email", "system", 0, false, err.Error())
+		status := http.StatusBadGateway
+		if errors.Is(err, email.ErrSMTPDisabled) {
+			status = http.StatusServiceUnavailable
+		}
+		writeError(w, status, fmt.Sprintf("test email delivery failed: %v", err))
+		return
+	}
+
+	s.recordAudit(user.ID, "system.test_email", "system", 0, true, fmt.Sprintf("to=%s", req.To))
+	writeSuccess(w, "test email sent", map[string]any{"to": req.To})
 }
 
 // handleSystemAuditLog 处理 GET /api/v1/system/auditLog 请求, 按页和目标类型查询系统操作审计日志.

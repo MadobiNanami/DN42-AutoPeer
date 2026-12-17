@@ -103,6 +103,14 @@ func (c *Controller) GetUserByUsername(username string) (*User, error) {
 	return c.db.GetUserByUsername(username)
 }
 
+// GetUserByEmail 校验邮箱安全性后查询用户记录.
+func (c *Controller) GetUserByEmail(email string) (*User, error) {
+	if err := security.CheckSQLInjection("email", email); err != nil {
+		return nil, err
+	}
+	return c.db.GetUserByEmail(email)
+}
+
 // GetUserByOAuth 校验 OAuth 标识安全性后查询用户记录.
 func (c *Controller) GetUserByOAuth(provider, sub string) (*User, error) {
 	if err := security.CheckSQLInjection("oauth_provider", provider); err != nil {
@@ -125,6 +133,14 @@ func (c *Controller) UpdateUser(id int64, email, passwordHash string) error {
 		}
 	}
 	return c.db.UpdateUser(id, email, passwordHash)
+}
+
+// SetUserEmailVerified 更新指定用户的邮箱验证状态 (email_verified).
+func (c *Controller) SetUserEmailVerified(id int64, verified bool) error {
+	if id <= 0 {
+		return ErrNotFound
+	}
+	return c.db.SetUserEmailVerified(id, verified)
 }
 
 // DeleteUserAndRelatedData 删除用户及其所有关联 Peer 和 ASN 绑定记录.

@@ -34,6 +34,17 @@
       "userInfoUrl": "https://auth.kioubit.dn42/oauth/userinfo"
     }
   },
+  "smtp": {
+    "enabled": false,
+    "host": "smtp.example.com",
+    "port": 587,
+    "username": "",
+    "password": "",
+    "fromAddress": "noreply@example.com",
+    "fromName": "DN42-AutoPeer",
+    "encryption": "starttls",
+    "skipTlsVerify": false
+  },
   "dn42": {
     "zombieDays": 30,
     "defaultRpkiServers": [

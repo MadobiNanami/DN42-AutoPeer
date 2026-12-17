@@ -3,9 +3,15 @@ package server
 
 import (
 	"bytes"
+	"context"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,7 +19,83 @@ import (
 	"autopeer/config"
 	"autopeer/database"
 	_ "autopeer/database/sqlite"
+
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/ProtonMail/go-crypto/openpgp/clearsign"
 )
+
+type capturedMail struct {
+	To       string
+	Subject  string
+	HTMLBody string
+}
+
+type testMailCapture struct {
+	mu    sync.Mutex
+	mails []capturedMail
+}
+
+func (c *testMailCapture) record(_ context.Context, _ config.SMTPConfig, to, subject, htmlBody string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.mails = append(c.mails, capturedMail{To: to, Subject: subject, HTMLBody: htmlBody})
+	return nil
+}
+
+func (c *testMailCapture) last() capturedMail {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.mails) == 0 {
+		return capturedMail{}
+	}
+	return c.mails[len(c.mails)-1]
+}
+
+var sixDigitCodeRe = regexp.MustCompile(`>(\d{6})<`)
+
+// extractCodeFromHTML 从渲染后的 HTML 邮件正文中提取 6 位数字验证码.
+func extractCodeFromHTML(t *testing.T, htmlBody string) string {
+	t.Helper()
+	m := sixDigitCodeRe.FindStringSubmatch(htmlBody)
+	if len(m) < 2 {
+		t.Fatalf("failed to extract 6-digit verification code from HTML email: %s", htmlBody)
+	}
+	return m[1]
+}
+
+type mockRegistryResolver struct {
+	records map[int64]*auth.ASNRegistryInfo
+}
+
+func (m *mockRegistryResolver) LookupASN(_ context.Context, asn int64) (*auth.ASNRegistryInfo, error) {
+	if info, ok := m.records[asn]; ok {
+		return info, nil
+	}
+	return nil, fmt.Errorf("ASN AS%d not found in mock registry", asn)
+}
+
+// registerAndVerifyUser 完成本地注册并通过邮件验证码验证邮箱, 供集成测试复用.
+func registerAndVerifyUser(t *testing.T, srv *Server, cap *testMailCapture, username, password, emailAddr string) apiResponse {
+	t.Helper()
+	code, resp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
+		"username": username,
+		"password": password,
+		"email":    emailAddr,
+	})
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("register failed (%s): code=%d resp=%+v", username, code, resp)
+	}
+	vCode := extractCodeFromHTML(t, cap.last().HTMLBody)
+	vStatus, vResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/verifyEmail", "", map[string]any{
+		"username": username,
+		"code":     vCode,
+	})
+	if vStatus != http.StatusOK || !vResp.Success {
+		t.Fatalf("verifyEmail failed (%s): code=%d resp=%+v", username, vStatus, vResp)
+	}
+	return resp
+}
 
 // newTestServer 构建使用临时 SQLite 数据库的测试用 HTTP Server 实例.
 // oauthProvider: 可选自定义 OAuth2 提供商 (nil 时使用默认 Kioubit 客户端).
@@ -44,7 +126,9 @@ func newTestServer(t *testing.T, oauthProvider auth.OAuthProvider) *Server {
 	} else {
 		registry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.OAuthCallbackURL(), nil))
 	}
-	return New(cfg, db, tokens, registry)
+	srv := New(cfg, db, tokens, registry)
+	srv.Challenges().SetResendCooldown(0)
+	return srv
 }
 
 // doJSONRequest 向测试服务器发送 JSON 请求并解析统一响应信封 (token 与 payload 均可为空).
@@ -73,9 +157,11 @@ func doJSONRequest(t *testing.T, srv *Server, method, path, token string, payloa
 	return rec.Code, resp
 }
 
-// TestRegisterLoginLogoutFlow 验证首用户自动提权、普通用户注册、登录、令牌注销及 XSS/SQLi 拦截.
+// TestRegisterLoginLogoutFlow 验证首用户自动提权、注册邮件验证码拦截未验证登录、验证后正常登录、令牌注销及 XSS/SQLi 拦截.
 func TestRegisterLoginLogoutFlow(t *testing.T) {
 	srv := newTestServer(t, nil)
+	mailCap := &testMailCapture{}
+	srv.Mailer().SetSendHook(mailCap.record)
 
 	// 1. XSS 用户名应被拦截.
 	code, resp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
@@ -87,7 +173,7 @@ func TestRegisterLoginLogoutFlow(t *testing.T) {
 		t.Fatalf("XSS 注册请求预期 400 失败, 实际 code=%d resp=%+v", code, resp)
 	}
 
-	// 2. 首个注册用户自动成为 admin.
+	// 2. 首个注册用户自动成为 admin 且初始 email_verified=false 并已发送验证邮件.
 	code, resp = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
 		"username": "firstadmin",
 		"password": "Password123!",
@@ -97,11 +183,40 @@ func TestRegisterLoginLogoutFlow(t *testing.T) {
 		t.Fatalf("首个用户注册失败: code=%d resp=%+v", code, resp)
 	}
 	dataMap := resp.Data.(map[string]any)
-	if dataMap["role"] != "admin" {
-		t.Fatalf("首个用户角色应为 admin, 实际: %v", dataMap["role"])
+	if dataMap["role"] != "admin" || dataMap["emailVerified"] != false || dataMap["emailSent"] != true {
+		t.Fatalf("首个用户注册响应不符预期: %+v", dataMap)
+	}
+	firstMail := mailCap.last()
+	if firstMail.To != "admin@dn42.example" {
+		t.Fatalf("未捕获到发往 admin@dn42.example 的验证邮件: %+v", firstMail)
 	}
 
-	// 3. 第二个注册用户自动成为 user.
+	// 3. 邮箱未验证前登录应被 403 拒绝并返回 requiresEmailVerification 标记.
+	code, unverifiedResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "firstadmin",
+		"password": "Password123!",
+	})
+	if code != http.StatusForbidden || unverifiedResp.Success || unverifiedResp.Data.(map[string]any)["requiresEmailVerification"] != true {
+		t.Fatalf("未验证邮箱登录预期 403 拦截, 实际 code=%d resp=%+v", code, unverifiedResp)
+	}
+
+	// 4. 重发验证码并通过 register.html 中的 6 位验证码完成验证.
+	code, resendResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/resendVerifyEmail", "", map[string]any{
+		"username": "firstadmin",
+	})
+	if code != http.StatusOK || !resendResp.Success {
+		t.Fatalf("重发验证邮件失败: code=%d resp=%+v", code, resendResp)
+	}
+	vCode := extractCodeFromHTML(t, mailCap.last().HTMLBody)
+	code, verifyResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/verifyEmail", "", map[string]any{
+		"username": "firstadmin",
+		"code":     vCode,
+	})
+	if code != http.StatusOK || !verifyResp.Success {
+		t.Fatalf("验证邮箱失败: code=%d resp=%+v", code, verifyResp)
+	}
+
+	// 5. 第二个注册用户自动成为 user.
 	code, resp = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
 		"username": "normaluser",
 		"password": "Password123!",
@@ -114,7 +229,7 @@ func TestRegisterLoginLogoutFlow(t *testing.T) {
 		t.Fatalf("第二个用户角色应为 user, 实际: %v", resp.Data.(map[string]any)["role"])
 	}
 
-	// 4. 错误密码登录失败.
+	// 6. 错误密码登录失败.
 	code, resp = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
 		"username": "firstadmin",
 		"password": "WrongPassword!",
@@ -123,7 +238,7 @@ func TestRegisterLoginLogoutFlow(t *testing.T) {
 		t.Fatalf("错误密码登录预期 401, 实际 code=%d resp=%+v", code, resp)
 	}
 
-	// 5. 正确密码登录获取 Token.
+	// 7. 已验证邮箱后正确密码登录获取 Token.
 	code, resp = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
 		"username": "firstadmin",
 		"password": "Password123!",
@@ -136,13 +251,13 @@ func TestRegisterLoginLogoutFlow(t *testing.T) {
 		t.Fatalf("登录未返回有效 token")
 	}
 
-	// 6. 未携带 Token 调用 logout 应返回 401.
+	// 8. 未携带 Token 调用 logout 应返回 401.
 	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/logout", "", nil)
 	if code != http.StatusUnauthorized {
 		t.Fatalf("未认证调用 logout 预期 401, 实际 %d", code)
 	}
 
-	// 7. 正常注销后, 复用旧 Token 应返回 401.
+	// 9. 正常注销后, 复用旧 Token 应返回 401.
 	code, resp = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/logout", token, nil)
 	if code != http.StatusOK || !resp.Success {
 		t.Fatalf("注销登录失败: code=%d resp=%+v", code, resp)
@@ -202,12 +317,10 @@ func TestOAuthLoginAndASNSync(t *testing.T) {
 // TestUserGetInfoAndEdit 验证用户信息查询、邮箱修改与修改密码后旧令牌自动失效行为.
 func TestUserGetInfoAndEdit(t *testing.T) {
 	srv := newTestServer(t, nil)
+	mailCap := &testMailCapture{}
+	srv.Mailer().SetSendHook(mailCap.record)
 
-	_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
-		"username": "edituser",
-		"password": "OldPassword123!",
-		"email":    "old@dn42.example",
-	})
+	registerAndVerifyUser(t, srv, mailCap, "edituser", "OldPassword123!", "old@dn42.example")
 	_, loginResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
 		"username": "edituser",
 		"password": "OldPassword123!",
@@ -268,21 +381,44 @@ func TestUserGetInfoAndEdit(t *testing.T) {
 	}
 }
 
-// TestBindASNAndDestroyFlow 验证管理员免校验绑定 ASN、普通用户越权拦截以及注销账号后的令牌失效与数据清理.
+// TestBindASNAndDestroyFlow 验证无论 Admin 还是普通 User 绑定 ASN 均强制要求验证 (E-Mail / PGP / OAuth) 以及注销账号清理.
 func TestBindASNAndDestroyFlow(t *testing.T) {
 	srv := newTestServer(t, nil)
+	mailCap := &testMailCapture{}
+	srv.Mailer().SetSendHook(mailCap.record)
 
-	// 注册管理员和普通用户.
-	_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
-		"username": "rootadmin",
-		"password": "AdminPassword123!",
-		"email":    "root@dn42.example",
+	// 生成用于 PGP ASN 验证的测试密钥对.
+	pgpEntity, err := openpgp.NewEntity("Peer User", "dn42", "peer@dn42.example", nil)
+	if err != nil {
+		t.Fatalf("openpgp.NewEntity failed: %v", err)
+	}
+	pgpFP := strings.ToUpper(hex.EncodeToString(pgpEntity.PrimaryKey.Fingerprint))
+	var pgpPubBuf bytes.Buffer
+	aw, _ := armor.Encode(&pgpPubBuf, openpgp.PublicKeyType, nil)
+	_ = pgpEntity.Serialize(aw)
+	_ = aw.Close()
+	pgpPubArmored := pgpPubBuf.String()
+
+	srv.SetRegistryResolver(&mockRegistryResolver{
+		records: map[int64]*auth.ASNRegistryInfo{
+			4242423333: {
+				ASN:             4242423333,
+				Mntners:         []string{"ROOT-MNT"},
+				Emails:          []string{"noc@root.dn42.example"},
+				PGPFingerprints: []string{pgpFP},
+			},
+			4242423444: {
+				ASN:             4242423444,
+				Mntners:         []string{"PEER-MNT"},
+				Emails:          []string{"noc@peer.dn42.example"},
+				PGPFingerprints: []string{pgpFP},
+			},
+		},
 	})
-	_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
-		"username": "peeruser",
-		"password": "PeerPassword123!",
-		"email":    "peer@dn42.example",
-	})
+
+	// 注册并验证管理员和普通用户.
+	registerAndVerifyUser(t, srv, mailCap, "rootadmin", "AdminPassword123!", "root@dn42.example")
+	registerAndVerifyUser(t, srv, mailCap, "peeruser", "PeerPassword123!", "peer@dn42.example")
 
 	_, adminLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
 		"username": "rootadmin",
@@ -304,27 +440,82 @@ func TestBindASNAndDestroyFlow(t *testing.T) {
 		t.Fatalf("非 DN42 范围 ASN 预期 400, 实际 %d", code)
 	}
 
-	// 2. 普通用户未经 OAuth 校验直接绑定新 ASN 应返回 403.
-	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", userToken, map[string]any{
+	// 2. 管理员与普通用户未经验证直接绑定 ASN 均应返回 403.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", adminToken, map[string]any{
 		"asn": 4242423333,
 	})
 	if code != http.StatusForbidden {
-		t.Fatalf("普通用户无 OAuth 校验绑定新 ASN 预期 403, 实际 %d", code)
+		t.Fatalf("管理员无验证直接绑定 ASN 预期 403, 实际 %d", code)
+	}
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", userToken, map[string]any{
+		"asn": 4242423444,
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("普通用户无验证直接绑定 ASN 预期 403, 实际 %d", code)
 	}
 
-	// 3. 管理员跳过校验绑定 ASN 应成功.
-	code, bindResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", adminToken, map[string]any{
+	// 3. 查询可用验证方式 (/user/asnMethods).
+	code, methodsResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/asnMethods?asn=AS4242423333", adminToken, nil)
+	if code != http.StatusOK || !methodsResp.Success {
+		t.Fatalf("asnMethods 查询失败: code=%d resp=%+v", code, methodsResp)
+	}
+
+	// 4. 管理员通过 DN42 Registry E-Mail 验证码绑定 AS4242423333.
+	code, emailChResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/asnChallenge", adminToken, map[string]any{
 		"asn":    4242423333,
-		"mntner": "ROOT-MNT",
+		"method": "email",
+		"email":  "noc@root.dn42.example",
+	})
+	if code != http.StatusOK || !emailChResp.Success {
+		t.Fatalf("发起 ASN 邮箱挑战失败: code=%d resp=%+v", code, emailChResp)
+	}
+	emailChallengeID := emailChResp.Data.(map[string]any)["challengeId"].(string)
+	asnEmailCode := extractCodeFromHTML(t, mailCap.last().HTMLBody)
+
+	code, bindResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", adminToken, map[string]any{
+		"asn":              4242423333,
+		"method":           "email",
+		"challengeId":      emailChallengeID,
+		"verificationCode": asnEmailCode,
 	})
 	if code != http.StatusOK || !bindResp.Success {
-		t.Fatalf("管理员绑定 ASN 失败: code=%d resp=%+v", code, bindResp)
+		t.Fatalf("管理员通过 E-Mail 验证绑定 ASN 失败: code=%d resp=%+v", code, bindResp)
 	}
-	if len(bindResp.Data.(map[string]any)["asns"].([]any)) != 1 {
-		t.Fatalf("绑定后 ASN 列表长度应为 1: %+v", bindResp.Data)
+	boundList := bindResp.Data.(map[string]any)["asns"].([]any)
+	if len(boundList) != 1 || boundList[0].(map[string]any)["verifiedBy"] != "email" {
+		t.Fatalf("绑定后 ASN 列表不符预期: %+v", bindResp.Data)
 	}
 
-	// 4. 错误密码注销账号应返回 401.
+	// 5. 普通用户通过 PGP Clearsign 签名绑定 AS4242423444.
+	code, pgpChResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/asnChallenge", userToken, map[string]any{
+		"asn":    4242423444,
+		"method": "pgp",
+	})
+	if code != http.StatusOK || !pgpChResp.Success {
+		t.Fatalf("发起 ASN PGP 挑战失败: code=%d resp=%+v", code, pgpChResp)
+	}
+	pgpChData := pgpChResp.Data.(map[string]any)
+	var signedBuf bytes.Buffer
+	csW, _ := clearsign.Encode(&signedBuf, pgpEntity.PrivateKey, nil)
+	_, _ = csW.Write([]byte(pgpChData["challengeText"].(string)))
+	_ = csW.Close()
+
+	code, pgpBindResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", userToken, map[string]any{
+		"asn":          4242423444,
+		"method":       "pgp",
+		"challengeId":  pgpChData["challengeId"].(string),
+		"pgpSignature": signedBuf.String(),
+		"pgpPublicKey": pgpPubArmored,
+	})
+	if code != http.StatusOK || !pgpBindResp.Success {
+		t.Fatalf("普通用户通过 PGP 验证绑定 ASN 失败: code=%d resp=%+v", code, pgpBindResp)
+	}
+	pgpBoundList := pgpBindResp.Data.(map[string]any)["asns"].([]any)
+	if len(pgpBoundList) != 1 || pgpBoundList[0].(map[string]any)["verifiedBy"] != "pgp" {
+		t.Fatalf("PGP 绑定后 ASN 列表不符预期: %+v", pgpBindResp.Data)
+	}
+
+	// 6. 错误密码注销账号应返回 401.
 	code, _ = doJSONRequest(t, srv, http.MethodDelete, "/api/v1/user/destroy", userToken, map[string]any{
 		"password": "WrongPassword!",
 	})

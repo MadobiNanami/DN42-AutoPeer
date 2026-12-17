@@ -89,6 +89,7 @@ func (d *Driver) InitSchema() error {
 			username VARCHAR(64) UNIQUE NOT NULL,
 			password_hash VARCHAR(255) NOT NULL,
 			email VARCHAR(128) NOT NULL,
+			email_verified BOOLEAN NOT NULL DEFAULT FALSE,
 			role VARCHAR(16) NOT NULL DEFAULT 'user',
 			oauth_provider VARCHAR(32) NOT NULL DEFAULT '',
 			oauth_sub VARCHAR(128) NOT NULL DEFAULT '',
@@ -203,6 +204,38 @@ func (d *Driver) InitSchema() error {
 	for _, stmt := range stmts {
 		if _, err := d.DB.Exec(stmt); err != nil {
 			return fmt.Errorf("failed to execute sqlite schema statement: %w", err)
+		}
+	}
+	return d.ensureColumnMigrations()
+}
+
+// ensureColumnMigrations 为历史数据库平滑补齐新增列 (如 users.email_verified).
+func (d *Driver) ensureColumnMigrations() error {
+	rows, err := d.DB.Query(`PRAGMA table_info(users)`)
+	if err != nil {
+		return fmt.Errorf("failed to inspect sqlite users columns: %w", err)
+	}
+	hasEmailVerified := false
+	for rows.Next() {
+		var (
+			cid       int
+			name      string
+			colType   string
+			notNull   int
+			dfltValue sql.NullString
+			pk        int
+		)
+		if scanErr := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); scanErr == nil {
+			if strings.EqualFold(name, "email_verified") {
+				hasEmailVerified = true
+			}
+		}
+	}
+	_ = rows.Close()
+
+	if !hasEmailVerified {
+		if _, err := d.DB.Exec(`ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT FALSE`); err != nil {
+			return fmt.Errorf("failed to migrate users.email_verified column in sqlite: %w", err)
 		}
 	}
 	return nil

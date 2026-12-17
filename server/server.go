@@ -15,6 +15,7 @@ import (
 	"autopeer/config"
 	"autopeer/database"
 	"autopeer/deployer"
+	"autopeer/email"
 	"autopeer/monitor"
 	"autopeer/postLog"
 )
@@ -39,12 +40,15 @@ type apiResponse struct {
 // PeerCleanupHook 账号注销时用于通知远程节点清理 Peer 配置的回调钩子.
 type PeerCleanupHook func(ctx context.Context, peers []database.Peer) error
 
-// Server 封装 HTTP 路由、数据库连接、鉴权组件、多源 OAuth 注册表及限流器.
+// Server 封装 HTTP 路由、数据库连接、鉴权组件、SMTP 发信、挑战码、DN42 Registry 解析及限流器.
 type Server struct {
 	cfg           *config.Config
 	db            *database.Controller
 	tokens        *auth.TokenManager
 	oauthRegistry *auth.OAuthRegistry
+	mailer        *email.Sender
+	challenges    *auth.ChallengeStore
+	registry      auth.RegistryResolver
 	deployer      *deployer.Deployer
 	monitor       *monitor.Manager
 	authLimiter   *authRateLimiter
@@ -61,9 +65,13 @@ func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager,
 			oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.OAuthCallbackURL(), nil))
 		}
 	}
-	var defaultRPKI []string
+	var (
+		defaultRPKI []string
+		userdataDir string
+	)
 	if cfg != nil {
 		defaultRPKI = cfg.DN42.DefaultRPKIServers
+		userdataDir = cfg.UserdataDir
 	}
 	d := deployer.New("", defaultRPKI, nil)
 	s := &Server{
@@ -71,6 +79,9 @@ func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager,
 		db:            db,
 		tokens:        tokens,
 		oauthRegistry: oauthRegistry,
+		mailer:        email.NewSender(cfg),
+		challenges:    auth.NewChallengeStore(),
+		registry:      auth.NewDN42RegistryResolver(userdataDir),
 		deployer:      d,
 		monitor:       monitor.New(cfg, db, d),
 		authLimiter:   newAuthRateLimiter(30, time.Minute),
@@ -79,6 +90,23 @@ func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager,
 	s.peerCleanup = s.cleanupUserPeers
 	s.registerRoutes()
 	return s
+}
+
+// Mailer 返回当前服务端关联的 SMTP 发信器实例.
+func (s *Server) Mailer() *email.Sender {
+	return s.mailer
+}
+
+// Challenges 返回当前服务端关联的验证码与挑战码管理器.
+func (s *Server) Challenges() *auth.ChallengeStore {
+	return s.challenges
+}
+
+// SetRegistryResolver 替换 DN42 Registry 查询解析器 (便于自定义 WHOIS 源或单元测试).
+func (s *Server) SetRegistryResolver(r auth.RegistryResolver) {
+	if r != nil {
+		s.registry = r
+	}
 }
 
 // SetDeployer 替换远程节点 SSH/BIRD 部署器实例并同步更新探针与清理管理器.
@@ -117,11 +145,15 @@ func (s *Server) Handler() http.Handler {
 // registerRoutes 统一注册所有 /api/v1 下的业务路由及前端静态资源兜底路由.
 func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodPost, "/user/register", "user/register", true, s.handleUserRegister)
+	s.registerRoute(http.MethodPost, "/user/verifyEmail", "user/verifyEmail", true, s.handleUserVerifyEmail)
+	s.registerRoute(http.MethodPost, "/user/resendVerifyEmail", "user/resendVerifyEmail", true, s.handleUserResendVerifyEmail)
 	s.registerRoute(http.MethodPost, "/user/login", "user/login", true, s.handleUserLogin)
 	s.registerRoute(http.MethodPost, "/user/oauthLogin", "user/oauthLogin", true, s.handleUserOAuthLogin)
 	s.registerRoute(http.MethodPost, "/user/logout", "user/logout", false, s.handleUserLogout)
 	s.registerRoute(http.MethodGet, "/user/getInfo", "user/getInfo", false, s.handleUserGetInfo)
 	s.registerRoute(http.MethodPut, "/user/edit", "user/edit", false, s.handleUserEdit)
+	s.registerRoute(http.MethodGet, "/user/asnMethods", "user/asnMethods", false, s.handleUserASNMethods)
+	s.registerRoute(http.MethodPost, "/user/asnChallenge", "user/asnChallenge", true, s.handleUserASNChallenge)
 	s.registerRoute(http.MethodPost, "/user/bindAsn", "user/bindAsn", false, s.handleUserBindASN)
 	s.registerRoute(http.MethodDelete, "/user/destroy", "user/destroy", false, s.handleUserDestroy)
 
@@ -168,6 +200,7 @@ func (s *Server) registerRoutes() {
 
 	// 系统运维 (system)
 	s.registerRoute(http.MethodGet+","+http.MethodPut, "/system/settings", "system/settings", false, s.handleSystemSettings)
+	s.registerRoute(http.MethodPost, "/system/testEmail", "system/testEmail", false, s.handleSystemTestEmail)
 	s.registerRoute(http.MethodGet, "/system/auditLog", "system/auditLog", false, s.handleSystemAuditLog)
 	s.registerRoute(http.MethodPost, "/system/cleanupZombies", "system/cleanupZombies", false, s.handleSystemCleanupZombies)
 
@@ -301,11 +334,19 @@ func writeSuccess(w http.ResponseWriter, message string, data any) {
 
 // writeError 返回统一格式的失败 JSON 响应.
 func writeError(w http.ResponseWriter, statusCode int, message string) {
+	writeErrorData(w, statusCode, message, nil)
+}
+
+// writeErrorData 返回携带附加业务字段的失败 JSON 响应 (用于如邮箱未验证等结构化提示).
+func writeErrorData(w http.ResponseWriter, statusCode int, message string, data any) {
+	if data == nil {
+		data = map[string]any{}
+	}
 	w.WriteHeader(statusCode)
 	_ = json.NewEncoder(w).Encode(apiResponse{
 		Success: false,
 		Message: message,
-		Data:    map[string]any{},
+		Data:    data,
 	})
 }
 

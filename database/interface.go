@@ -21,8 +21,10 @@ type Database interface {
 	CreateOAuthUser(user *User) (*User, error)
 	GetUserByID(id int64) (*User, error)
 	GetUserByUsername(username string) (*User, error)
+	GetUserByEmail(email string) (*User, error)
 	GetUserByOAuth(provider, sub string) (*User, error)
 	UpdateUser(id int64, email, passwordHash string) error
+	SetUserEmailVerified(id int64, verified bool) error
 	DeleteUserAndRelatedData(userID int64) ([]Peer, error)
 
 	ListUserASNs(userID int64) ([]UserASN, error)

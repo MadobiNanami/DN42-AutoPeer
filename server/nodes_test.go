@@ -43,6 +43,8 @@ func (e *testSSHExec) Close() error            { return nil }
 // TestSSHKeyUtilsAndNodesFullFlow 验证 SSH 密钥生成/校验以及节点列表、详情、添加、密码拦截、编辑、SSH 测试、BIRD 初始化与删除全流程.
 func TestSSHKeyUtilsAndNodesFullFlow(t *testing.T) {
 	srv := newTestServer(t, nil)
+	mailCap := &testMailCapture{}
+	srv.Mailer().SetSendHook(mailCap.record)
 	mockExec := &testSSHExec{}
 	srv.SetDeployer(deployer.New(
 		filepath.Join("..", "template", "bird"),
@@ -52,17 +54,9 @@ func TestSSHKeyUtilsAndNodesFullFlow(t *testing.T) {
 		},
 	))
 
-	// 注册管理员和普通用户并登录.
-	_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
-		"username": "nodeadmin",
-		"password": "AdminPassword123!",
-		"email":    "admin@dn42.example",
-	})
-	_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
-		"username": "nodeuser",
-		"password": "UserPassword123!",
-		"email":    "user@dn42.example",
-	})
+	// 注册并验证管理员与普通用户邮箱后登录.
+	registerAndVerifyUser(t, srv, mailCap, "nodeadmin", "AdminPassword123!", "admin@dn42.example")
+	registerAndVerifyUser(t, srv, mailCap, "nodeuser", "UserPassword123!", "user@dn42.example")
 	_, adminLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
 		"username": "nodeadmin",
 		"password": "AdminPassword123!",

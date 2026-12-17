@@ -62,6 +62,19 @@ type DN42Config struct {
 	DefaultRPKIServers []string `json:"defaultRpkiServers"`
 }
 
+// SMTPConfig SMTP 邮件发送服务配置.
+type SMTPConfig struct {
+	Enabled       bool   `json:"enabled"`
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	FromAddress   string `json:"fromAddress"`
+	FromName      string `json:"fromName"`
+	Encryption    string `json:"encryption"`
+	SkipTLSVerify bool   `json:"skipTlsVerify"`
+}
+
 // Config 服务端完整配置结构.
 type Config struct {
 	Domain      string         `json:"domain"`
@@ -71,6 +84,7 @@ type Config struct {
 	Database    DatabaseConfig `json:"database"`
 	Auth        AuthConfig     `json:"auth"`
 	OAuth       OAuthConfig    `json:"oauth"`
+	SMTP        SMTPConfig     `json:"smtp"`
 	DN42        DN42Config     `json:"dn42"`
 }
 
@@ -151,6 +165,37 @@ func Load(path string) (*Config, error) {
 
 	if cfg.DN42.ZombieDays <= 0 {
 		cfg.DN42.ZombieDays = 30
+	}
+
+	cfg.SMTP.Host = strings.TrimSpace(cfg.SMTP.Host)
+	cfg.SMTP.Username = strings.TrimSpace(cfg.SMTP.Username)
+	cfg.SMTP.FromAddress = strings.TrimSpace(cfg.SMTP.FromAddress)
+	cfg.SMTP.FromName = strings.TrimSpace(cfg.SMTP.FromName)
+	if cfg.SMTP.FromName == "" {
+		cfg.SMTP.FromName = "DN42-AutoPeer"
+	}
+	cfg.SMTP.Encryption = strings.ToLower(strings.TrimSpace(cfg.SMTP.Encryption))
+	if cfg.SMTP.Encryption == "" {
+		cfg.SMTP.Encryption = "starttls"
+	}
+	if cfg.SMTP.Encryption != "starttls" && cfg.SMTP.Encryption != "tls" && cfg.SMTP.Encryption != "none" {
+		return nil, fmt.Errorf("unsupported smtp.encryption: %s (expected starttls, tls, or none)", cfg.SMTP.Encryption)
+	}
+	if cfg.SMTP.Port <= 0 {
+		switch cfg.SMTP.Encryption {
+		case "tls":
+			cfg.SMTP.Port = 465
+		case "none":
+			cfg.SMTP.Port = 25
+		default:
+			cfg.SMTP.Port = 587
+		}
+	}
+	if cfg.SMTP.Port > 65535 {
+		return nil, fmt.Errorf("invalid smtp port: %d", cfg.SMTP.Port)
+	}
+	if cfg.SMTP.Enabled && (cfg.SMTP.Host == "" || cfg.SMTP.FromAddress == "") {
+		return nil, fmt.Errorf("incomplete smtp config: host and fromAddress are required when smtp.enabled is true")
 	}
 
 	return &cfg, nil

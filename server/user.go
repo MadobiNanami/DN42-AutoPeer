@@ -2,14 +2,17 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"autopeer/auth"
 	"autopeer/database"
+	"autopeer/email"
 	"autopeer/postLog"
 	"autopeer/security"
 )
@@ -72,9 +75,10 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	created, err := s.db.CreateLocalUser(&database.User{
-		Username:     req.Username,
-		PasswordHash: hash,
-		Email:        req.Email,
+		Username:      req.Username,
+		PasswordHash:  hash,
+		Email:         req.Email,
+		EmailVerified: false,
 	})
 	if err != nil {
 		if errors.Is(err, database.ErrAlreadyExists) {
@@ -86,13 +90,213 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.recordAudit(created.ID, "user.register", "user", created.ID, true, fmt.Sprintf("role=%s creator=%s", created.Role, created.Creator))
-	postLog.Info(fmt.Sprintf("user registered: id=%d username=%s role=%s", created.ID, created.Username, created.Role))
+	emailSent := false
+	emailError := ""
+	if ch, chErr := s.challenges.CreateRegisterCode(created.ID, created.Email, false); chErr != nil {
+		emailError = chErr.Error()
+		postLog.Error(fmt.Sprintf("failed to create registration verification code (userId=%d): %v", created.ID, chErr))
+	} else {
+		sendCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		sendErr := s.mailer.SendRegistrationVerification(
+			sendCtx, created.Email, created.Username, ch.Code,
+			s.challenges.TTLMinutes(), s.siteName(), s.cfg.BaseURL(),
+		)
+		cancel()
+		if sendErr != nil {
+			emailError = sendErr.Error()
+			postLog.Warning(fmt.Sprintf("registration email delivery failed (userId=%d email=%s): %v", created.ID, created.Email, sendErr))
+		} else {
+			emailSent = true
+		}
+	}
 
-	writeSuccess(w, "registration successful", map[string]any{
-		"userId": created.ID,
-		"role":   created.Role,
+	s.recordAudit(created.ID, "user.register", "user", created.ID, true, fmt.Sprintf("role=%s creator=%s emailSent=%t", created.Role, created.Creator, emailSent))
+	postLog.Info(fmt.Sprintf("user registered: id=%d username=%s role=%s emailSent=%t", created.ID, created.Username, created.Role, emailSent))
+
+	msg := "registration successful; please verify your email using the code sent to your inbox"
+	if !emailSent {
+		msg = "registration successful, but the verification email could not be sent yet; check SMTP settings or request a new code"
+	}
+	respData := map[string]any{
+		"userId":               created.ID,
+		"username":             created.Username,
+		"role":                 created.Role,
+		"emailVerified":        false,
+		"verificationRequired": true,
+		"emailSent":            emailSent,
+		"expireMinutes":        s.challenges.TTLMinutes(),
+	}
+	if emailError != "" {
+		respData["emailError"] = emailError
+	}
+	writeSuccess(w, msg, respData)
+}
+
+// handleUserVerifyEmail 处理 POST /api/v1/user/verifyEmail 请求, 校验注册邮箱验证码并将 email_verified 标记为 true.
+func (s *Server) handleUserVerifyEmail(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Email    string `json:"email"`
+		Code     string `json:"code"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	req.Username = strings.TrimSpace(req.Username)
+	req.Email = strings.TrimSpace(req.Email)
+	req.Code = strings.TrimSpace(req.Code)
+	if (req.Username == "" && req.Email == "") || req.Code == "" {
+		writeError(w, http.StatusBadRequest, "username (or email) and verification code are required")
+		return
+	}
+
+	user, statusCode, errMsg := s.resolveUserByIdentifier(req.Username, req.Email)
+	if statusCode != http.StatusOK {
+		writeError(w, statusCode, errMsg)
+		return
+	}
+	if user.EmailVerified {
+		writeSuccess(w, "email is already verified", map[string]any{"emailVerified": true})
+		return
+	}
+
+	if err := s.challenges.VerifyRegisterCode(user.ID, req.Code); err != nil {
+		s.recordAudit(user.ID, "user.verify_email", "user", user.ID, false, err.Error())
+		switch {
+		case errors.Is(err, auth.ErrChallengeLocked):
+			writeError(w, http.StatusTooManyRequests, err.Error())
+		case errors.Is(err, auth.ErrChallengeNotFound), errors.Is(err, auth.ErrChallengeMismatch):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to verify email code")
+		}
+		return
+	}
+
+	if err := s.db.SetUserEmailVerified(user.ID, true); err != nil {
+		postLog.Error(fmt.Sprintf("failed to set email_verified=true (userId=%d): %v", user.ID, err))
+		writeError(w, http.StatusInternalServerError, "failed to update email verification status")
+		return
+	}
+
+	s.recordAudit(user.ID, "user.verify_email", "user", user.ID, true, fmt.Sprintf("email=%s", user.Email))
+	postLog.Info(fmt.Sprintf("user email verified: id=%d username=%s", user.ID, user.Username))
+	writeSuccess(w, "email verified successfully", map[string]any{"emailVerified": true})
+}
+
+// handleUserResendVerifyEmail 处理 POST /api/v1/user/resendVerifyEmail 请求, 为未验证邮箱的用户重发注册验证码.
+func (s *Server) handleUserResendVerifyEmail(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Email    string `json:"email"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	req.Username = strings.TrimSpace(req.Username)
+	req.Email = strings.TrimSpace(req.Email)
+	if req.Username == "" && req.Email == "" {
+		writeError(w, http.StatusBadRequest, "username or email is required")
+		return
+	}
+
+	user, statusCode, errMsg := s.resolveUserByIdentifier(req.Username, req.Email)
+	if statusCode != http.StatusOK {
+		writeError(w, statusCode, errMsg)
+		return
+	}
+	if user.EmailVerified {
+		writeError(w, http.StatusBadRequest, "email address is already verified")
+		return
+	}
+	if user.Email == "" {
+		writeError(w, http.StatusBadRequest, "user account has no email address configured")
+		return
+	}
+
+	ch, err := s.challenges.CreateRegisterCode(user.ID, user.Email, true)
+	if err != nil {
+		if errors.Is(err, auth.ErrResendTooFrequent) {
+			writeError(w, http.StatusTooManyRequests, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to generate verification code")
+		return
+	}
+
+	sendCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	sendErr := s.mailer.SendRegistrationVerification(
+		sendCtx, user.Email, user.Username, ch.Code,
+		s.challenges.TTLMinutes(), s.siteName(), s.cfg.BaseURL(),
+	)
+	cancel()
+	if sendErr != nil {
+		status := http.StatusBadGateway
+		if errors.Is(sendErr, email.ErrSMTPDisabled) {
+			status = http.StatusServiceUnavailable
+		}
+		writeError(w, status, fmt.Sprintf("failed to send verification email: %v", sendErr))
+		return
+	}
+
+	s.recordAudit(user.ID, "user.resend_verify_email", "user", user.ID, true, fmt.Sprintf("email=%s", user.Email))
+	writeSuccess(w, "verification code sent", map[string]any{
+		"email":         maskEmail(user.Email),
+		"expireMinutes": s.challenges.TTLMinutes(),
 	})
+}
+
+// resolveUserByIdentifier 根据用户名或邮箱安全解析目标用户记录.
+func (s *Server) resolveUserByIdentifier(username, emailAddr string) (*database.User, int, string) {
+	if username != "" {
+		if err := security.CheckSafeInput("username", username); err != nil {
+			return nil, http.StatusBadRequest, err.Error()
+		}
+		u, err := s.db.GetUserByUsername(username)
+		if err != nil {
+			if errors.Is(err, database.ErrNotFound) {
+				return nil, http.StatusNotFound, "user account not found"
+			}
+			return nil, http.StatusInternalServerError, "failed to query user"
+		}
+		return u, http.StatusOK, ""
+	}
+	if err := security.ValidateEmail(emailAddr); err != nil {
+		return nil, http.StatusBadRequest, err.Error()
+	}
+	u, err := s.db.GetUserByEmail(emailAddr)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return nil, http.StatusNotFound, "user account not found"
+		}
+		return nil, http.StatusInternalServerError, "failed to query user"
+	}
+	return u, http.StatusOK, ""
+}
+
+// siteName 返回配置中的站点展示名称 (空值回退为 DN42-AutoPeer).
+func (s *Server) siteName() string {
+	if s.cfg != nil && strings.TrimSpace(s.cfg.Server.Name) != "" {
+		return strings.TrimSpace(s.cfg.Server.Name)
+	}
+	return "DN42-AutoPeer"
+}
+
+// maskEmail 对邮箱本地部分执行轻量脱敏以便在登录提示中安全展示.
+func maskEmail(addr string) string {
+	parts := strings.Split(addr, "@")
+	if len(parts) != 2 || parts[0] == "" {
+		return addr
+	}
+	local := parts[0]
+	if len(local) <= 2 {
+		return local[:1] + "***@" + parts[1]
+	}
+	return local[:2] + "***@" + parts[1]
 }
 
 // handleUserLogin 处理 POST /api/v1/user/login 本地账号登录请求并签发 Bearer Token, 对未知用户执行等时防枚举校验.
@@ -132,6 +336,22 @@ func (s *Server) handleUserLogin(w http.ResponseWriter, r *http.Request) {
 	if !auth.VerifyPassword(user.PasswordHash, req.Password) {
 		s.recordAudit(user.ID, "user.login", "user", user.ID, false, "invalid password")
 		writeError(w, http.StatusUnauthorized, "invalid username or password")
+		return
+	}
+
+	if !user.EmailVerified {
+		s.recordAudit(user.ID, "user.login", "user", user.ID, false, "email not verified")
+		writeErrorData(
+			w,
+			http.StatusForbidden,
+			"email address is not verified; please verify your email before signing in",
+			map[string]any{
+				"emailVerified":             false,
+				"requiresEmailVerification": true,
+				"username":                  user.Username,
+				"email":                     maskEmail(user.Email),
+			},
+		)
 		return
 	}
 
@@ -339,11 +559,12 @@ func (s *Server) handleUserGetInfo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeSuccess(w, "", map[string]any{
-		"userId":   user.ID,
-		"username": user.Username,
-		"email":    user.Email,
-		"role":     user.Role,
-		"asns":     buildUserASNViews(asns),
+		"userId":        user.ID,
+		"username":      user.Username,
+		"email":         user.Email,
+		"emailVerified": user.EmailVerified,
+		"role":          user.Role,
+		"asns":          buildUserASNViews(asns),
 	})
 }
 
@@ -413,15 +634,175 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, "profile updated", nil)
 }
 
-// handleUserBindASN 处理 POST /api/v1/user/bindAsn 请求, 支持管理员免校验绑定/解绑, 普通用户通过 OAuth 验证绑定或全量刷新名下 ASN.
+// handleUserASNMethods 处理 GET /api/v1/user/asnMethods?asn=... 请求, 查询指定 ASN 可用的验证方式 (Kioubit OAuth / E-Mail / PGP).
+func (s *Server) handleUserASNMethods(w http.ResponseWriter, r *http.Request) {
+	rawASN := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("asn"))), "AS")
+	asn, err := strconv.ParseInt(rawASN, 10, 64)
+	if err != nil || security.ValidateDN42ASN(asn) != nil {
+		writeError(w, http.StatusBadRequest, "valid DN42 ASN query parameter is required")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	info, lookupErr := s.registry.LookupASN(ctx, asn)
+	cancel()
+
+	resp := map[string]any{
+		"asn":             asn,
+		"mntners":         []string{},
+		"emails":          []string{},
+		"pgpFingerprints": []string{},
+		"smtpEnabled":     s.mailer.IsEnabled(),
+		"methods": map[string]bool{
+			"oauth": true,
+			"email": false,
+			"pgp":   false,
+		},
+	}
+	if lookupErr != nil {
+		resp["registryError"] = lookupErr.Error()
+		writeSuccess(w, "", resp)
+		return
+	}
+
+	resp["mntners"] = info.Mntners
+	resp["emails"] = info.Emails
+	resp["pgpFingerprints"] = info.PGPFingerprints
+	resp["methods"] = map[string]bool{
+		"oauth": true,
+		"email": len(info.Emails) > 0 && s.mailer.IsEnabled(),
+		"pgp":   len(info.PGPFingerprints) > 0,
+	}
+	writeSuccess(w, "", resp)
+}
+
+// handleUserASNChallenge 处理 POST /api/v1/user/asnChallenge 请求, 为 E-Mail 或 PGP 验证方式签发一次性 ASN 归属挑战.
+func (s *Server) handleUserASNChallenge(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	var req struct {
+		ASN    auth.FlexASN `json:"asn"`
+		Method string       `json:"method"`
+		Email  string       `json:"email"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	asn := req.ASN.Int64()
+	if err := security.ValidateDN42ASN(asn); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	method := strings.ToLower(strings.TrimSpace(req.Method))
+	if method != "email" && method != "pgp" {
+		writeError(w, http.StatusBadRequest, "method must be either 'email' or 'pgp'")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	info, err := s.registry.LookupASN(ctx, asn)
+	cancel()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("failed to lookup ASN in DN42 Registry: %v", err))
+		return
+	}
+
+	if method == "email" {
+		if len(info.Emails) == 0 {
+			writeError(w, http.StatusBadRequest, "no contact email found for this ASN in DN42 Registry")
+			return
+		}
+		targetEmail := info.Emails[0]
+		if chosen := strings.ToLower(strings.TrimSpace(req.Email)); chosen != "" {
+			matched := false
+			for _, candidate := range info.Emails {
+				if strings.EqualFold(candidate, chosen) {
+					targetEmail = candidate
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				writeError(w, http.StatusForbidden, "selected email is not registered as a contact for this ASN in DN42 Registry")
+				return
+			}
+		}
+
+		ch, chErr := s.challenges.CreateASNEmailChallenge(user.ID, asn, info.PrimaryMntner(), targetEmail)
+		if chErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to create ASN email challenge")
+			return
+		}
+
+		sendCtx, sendCancel := context.WithTimeout(r.Context(), 20*time.Second)
+		sendErr := s.mailer.SendBindASNVerification(
+			sendCtx, targetEmail, user.Username, asn, info.PrimaryMntner(),
+			ch.Code, s.challenges.TTLMinutes(), s.siteName(), s.cfg.BaseURL(),
+		)
+		sendCancel()
+		if sendErr != nil {
+			s.challenges.ConsumeASNChallenge(ch.ID)
+			status := http.StatusBadGateway
+			if errors.Is(sendErr, email.ErrSMTPDisabled) {
+				status = http.StatusServiceUnavailable
+			}
+			writeError(w, status, fmt.Sprintf("failed to send ASN verification email: %v", sendErr))
+			return
+		}
+
+		s.recordAudit(user.ID, "user.asn_challenge", "user", user.ID, true, fmt.Sprintf("asn=%d method=email sentTo=%s", asn, targetEmail))
+		writeSuccess(w, "ASN verification code sent", map[string]any{
+			"challengeId":   ch.ID,
+			"method":        "email",
+			"asn":           asn,
+			"mntner":        ch.Mntner,
+			"sentTo":        targetEmail,
+			"expireAt":      ch.ExpiresAt.UTC().Format(time.RFC3339),
+			"expireMinutes": s.challenges.TTLMinutes(),
+		})
+		return
+	}
+
+	// method == "pgp"
+	if len(info.PGPFingerprints) == 0 {
+		writeError(w, http.StatusBadRequest, "no pgp-fingerprint found for this ASN's maintainer in DN42 Registry")
+		return
+	}
+	ch, chErr := s.challenges.CreateASNPGPChallenge(user.ID, asn, user.Username, info.PrimaryMntner(), info.PGPFingerprints, info.PGPPublicKeys)
+	if chErr != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create ASN PGP challenge")
+		return
+	}
+
+	s.recordAudit(user.ID, "user.asn_challenge", "user", user.ID, true, fmt.Sprintf("asn=%d method=pgp fingerprints=%d", asn, len(info.PGPFingerprints)))
+	writeSuccess(w, "PGP challenge generated", map[string]any{
+		"challengeId":   ch.ID,
+		"method":        "pgp",
+		"asn":           asn,
+		"mntner":        ch.Mntner,
+		"challengeText": ch.ChallengeText,
+		"fingerprints":  ch.PGPFingerprints,
+		"expireAt":      ch.ExpiresAt.UTC().Format(time.RFC3339),
+		"expireMinutes": s.challenges.TTLMinutes(),
+	})
+}
+
+// handleUserBindASN 处理 POST /api/v1/user/bindAsn 请求, 无论管理员还是普通用户, 绑定 ASN 均强制要求通过 Kioubit OAuth、DN42 Registry E-Mail 或 PGP 签名验证.
 func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	var req struct {
 		ASN              auth.FlexASN `json:"asn"`
 		Action           string       `json:"action"`
+		Method           string       `json:"method"`
 		Mntner           string       `json:"mntner"`
 		Provider         string       `json:"provider"`
 		OAuthAccessToken string       `json:"oauthAccessToken"`
+		ChallengeID      string       `json:"challengeId"`
+		VerificationCode string       `json:"verificationCode"`
+		PGPSignature     string       `json:"pgpSignature"`
+		PGPPublicKey     string       `json:"pgpPublicKey"`
 		UserID           int64        `json:"userId"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
@@ -500,9 +881,25 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 普通用户若未指定单个 ASN 但提供了 OAuth AccessToken, 执行全量多 ASN 原子刷新.
+	method := strings.ToLower(strings.TrimSpace(req.Method))
 	req.OAuthAccessToken = strings.TrimSpace(req.OAuthAccessToken)
-	if asn == 0 && req.OAuthAccessToken != "" {
+	if method == "" {
+		switch {
+		case req.OAuthAccessToken != "":
+			method = "oauth"
+		case strings.TrimSpace(req.VerificationCode) != "":
+			method = "email"
+		case strings.TrimSpace(req.PGPSignature) != "":
+			method = "pgp"
+		}
+	}
+
+	// OAuth 模式且未指定单个 ASN 时, 执行全量多 ASN 原子刷新.
+	if method == "oauth" && asn == 0 {
+		if req.OAuthAccessToken == "" {
+			writeError(w, http.StatusBadRequest, "oauthAccessToken is required for OAuth ASN verification")
+			return
+		}
 		if err := security.ValidateOAuthParam("oauthAccessToken", req.OAuthAccessToken); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -545,62 +942,102 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	verifiedBy := "kioubit_oauth"
-	mntner := req.Mntner
-
-	if isAdmin {
-		verifiedBy = "admin"
-	} else {
-		// 普通用户不可绕过所有权校验直接声明未认证 ASN.
-		if req.OAuthAccessToken != "" {
-			if err := security.ValidateOAuthParam("oauthAccessToken", req.OAuthAccessToken); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			provider, pErr := s.oauthRegistry.Get(req.Provider)
-			if pErr != nil {
-				writeError(w, http.StatusBadRequest, pErr.Error())
-				return
-			}
-			oauthInfo, err := provider.FetchUserInfo(r.Context(), req.OAuthAccessToken)
-			if err != nil {
-				writeError(w, http.StatusUnauthorized, fmt.Sprintf("oauth ASN verification failed: %v", err))
-				return
-			}
-			matched := false
-			for _, a := range oauthInfo.ASNs {
-				if a == asn {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				writeError(w, http.StatusForbidden, "ASN is not owned by the authenticated OAuth maintainer")
-				return
-			}
-			verifiedBy = provider.Name() + "_oauth"
-			if mntner == "" && security.ValidateMntner(oauthInfo.Mntner) == nil {
-				mntner = oauthInfo.Mntner
-			}
-		} else {
-			existing, err := s.db.GetUserASNByASN(asn)
-			if err != nil {
-				if errors.Is(err, database.ErrNotFound) {
-					writeError(w, http.StatusForbidden, "binding a new ASN requires Kioubit OAuth verification or admin privileges")
-					return
-				}
-				writeError(w, http.StatusInternalServerError, "failed to query ASN binding status")
-				return
-			}
-			if existing.UserID != user.ID {
-				writeError(w, http.StatusConflict, "ASN is already bound to another user")
-				return
-			}
-			if mntner == "" {
-				mntner = existing.Mntner
-			}
-			verifiedBy = existing.VerifiedBy
+	// 无论 admin 还是普通用户, 绑定 ASN 均强制要求完成 OAuth / E-Mail / PGP 之一的所有权验证.
+	var (
+		verifiedBy string
+		mntner     = req.Mntner
+	)
+	switch method {
+	case "oauth":
+		if req.OAuthAccessToken == "" {
+			writeError(w, http.StatusBadRequest, "oauthAccessToken is required for OAuth ASN verification")
+			return
 		}
+		if err := security.ValidateOAuthParam("oauthAccessToken", req.OAuthAccessToken); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		provider, pErr := s.oauthRegistry.Get(req.Provider)
+		if pErr != nil {
+			writeError(w, http.StatusBadRequest, pErr.Error())
+			return
+		}
+		oauthInfo, err := provider.FetchUserInfo(r.Context(), req.OAuthAccessToken)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, fmt.Sprintf("oauth ASN verification failed: %v", err))
+			return
+		}
+		matched := false
+		for _, a := range oauthInfo.ASNs {
+			if a == asn {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			writeError(w, http.StatusForbidden, "ASN is not owned by the authenticated OAuth maintainer")
+			return
+		}
+		verifiedBy = provider.Name() + "_oauth"
+		if mntner == "" && security.ValidateMntner(oauthInfo.Mntner) == nil {
+			mntner = oauthInfo.Mntner
+		}
+
+	case "email":
+		if strings.TrimSpace(req.ChallengeID) == "" || strings.TrimSpace(req.VerificationCode) == "" {
+			writeError(w, http.StatusBadRequest, "challengeId and verificationCode are required for email ASN verification")
+			return
+		}
+		ch, err := s.challenges.VerifyASNEmailChallenge(req.ChallengeID, user.ID, asn, req.VerificationCode)
+		if err != nil {
+			s.recordAudit(user.ID, "user.bind_asn", "user", targetUserID, false, fmt.Sprintf("asn=%d method=email err=%v", asn, err))
+			if errors.Is(err, auth.ErrChallengeLocked) {
+				writeError(w, http.StatusTooManyRequests, err.Error())
+				return
+			}
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		verifiedBy = "email"
+		if mntner == "" && security.ValidateMntner(ch.Mntner) == nil {
+			mntner = ch.Mntner
+		}
+
+	case "pgp":
+		if strings.TrimSpace(req.ChallengeID) == "" || strings.TrimSpace(req.PGPSignature) == "" {
+			writeError(w, http.StatusBadRequest, "challengeId and pgpSignature are required for PGP ASN verification")
+			return
+		}
+		ch, err := s.challenges.GetASNPGPChallenge(req.ChallengeID, user.ID, asn)
+		if err != nil {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		verifyCtx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		matchedFP, verifyErr := auth.VerifyPGPSignature(
+			verifyCtx, ch.ChallengeText, req.PGPSignature, req.PGPPublicKey,
+			ch.PGPFingerprints, ch.PGPPublicKeys,
+		)
+		cancel()
+		if verifyErr != nil {
+			s.recordAudit(user.ID, "user.bind_asn", "user", targetUserID, false, fmt.Sprintf("asn=%d method=pgp err=%v", asn, verifyErr))
+			if lockErr := s.challenges.RecordASNChallengeFailure(ch.ID); errors.Is(lockErr, auth.ErrChallengeLocked) {
+				writeError(w, http.StatusTooManyRequests, lockErr.Error())
+				return
+			}
+			writeError(w, http.StatusForbidden, verifyErr.Error())
+			return
+		}
+		s.challenges.ConsumeASNChallenge(ch.ID)
+		verifiedBy = "pgp"
+		if mntner == "" && security.ValidateMntner(ch.Mntner) == nil {
+			mntner = ch.Mntner
+		}
+		postLog.Info(fmt.Sprintf("PGP ASN verification passed: userId=%d asn=%d fingerprint=%s", user.ID, asn, matchedFP))
+
+	default:
+		writeError(w, http.StatusForbidden, "binding an ASN requires verification via Kioubit OAuth, DN42 Registry email, or PGP signature")
+		return
 	}
 
 	if err := s.db.UpsertUserASN(&database.UserASN{

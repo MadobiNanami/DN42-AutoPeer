@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"autopeer/auth"
 	"autopeer/deployer"
 	"autopeer/sshclient"
 )
@@ -81,6 +82,17 @@ func (m *opsMockSSH) Close() error            { return nil }
 // TestPeersWGProbeSystemFullFlow 端到端测试 Peers、WireGuard、Probe/LookingGlass 及 System 全部接口.
 func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	srv := newTestServer(t, nil)
+	mailCap := &testMailCapture{}
+	srv.Mailer().SetSendHook(mailCap.record)
+	srv.SetRegistryResolver(&mockRegistryResolver{
+		records: map[int64]*auth.ASNRegistryInfo{
+			4242422001: {
+				ASN:     4242422001,
+				Mntners: []string{"PEER2001-MNT"},
+				Emails:  []string{"noc@peer2001.dn42.example"},
+			},
+		},
+	})
 	mockSSH := &opsMockSSH{}
 	srv.SetDeployer(deployer.New(
 		filepath.Join("..", "template", "bird"),
@@ -90,17 +102,13 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		},
 	))
 
-	// 注册管理员、普通用户 A、普通用户 B.
+	// 注册并完成邮箱验证: 管理员、普通用户 A、普通用户 B.
 	for _, u := range []struct{ name, email string }{
 		{"opsadmin", "opsadmin@dn42.example"},
 		{"peeruser", "peeruser@dn42.example"},
 		{"otheruser", "otheruser@dn42.example"},
 	} {
-		_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
-			"username": u.name,
-			"password": "StrongPassword123!",
-			"email":    u.email,
-		})
+		registerAndVerifyUser(t, srv, mailCap, u.name, "StrongPassword123!", u.email)
 	}
 	login := func(username string) string {
 		_, resp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
@@ -113,11 +121,21 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	userToken := login("peeruser")
 	otherToken := login("otheruser")
 
-	// 由管理员为 peeruser (id=2) 绑定 ASN 4242422001.
-	code, bindResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", adminToken, map[string]any{
-		"action": "bind",
+	// peeruser 通过 DN42 Registry E-Mail 验证码绑定 ASN 4242422001.
+	code, asnChResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/asnChallenge", userToken, map[string]any{
 		"asn":    "AS4242422001",
-		"userId": 2,
+		"method": "email",
+	})
+	if code != http.StatusOK || !asnChResp.Success {
+		t.Fatalf("asnChallenge failed: code=%d resp=%+v", code, asnChResp)
+	}
+	asnCode := extractCodeFromHTML(t, mailCap.last().HTMLBody)
+	code, bindResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", userToken, map[string]any{
+		"action":           "bind",
+		"asn":              "AS4242422001",
+		"method":           "email",
+		"challengeId":      asnChResp.Data.(map[string]any)["challengeId"].(string),
+		"verificationCode": asnCode,
 	})
 	if code != http.StatusOK || !bindResp.Success {
 		t.Fatalf("bindAsn failed: code=%d resp=%+v", code, bindResp)
@@ -392,13 +410,31 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		"domain":             "https://peer.dn42.example",
 		"zombieDays":         45,
 		"defaultRpkiServers": []string{"rpki1.dn42.us:8082", "rpki2.dn42.us:8082"},
+		"smtp": map[string]any{
+			"enabled":     true,
+			"host":        "smtp.dn42.example",
+			"port":        587,
+			"username":    "mailer",
+			"password":    "secret-pass",
+			"fromAddress": "noreply@dn42.example",
+			"fromName":    "DN42-AutoPeer",
+			"encryption":  "starttls",
+		},
 	})
 	if code != http.StatusOK || !sysPut.Success {
 		t.Fatalf("PUT system/settings failed: code=%d resp=%+v", code, sysPut)
 	}
 	settingsData := sysPut.Data.(map[string]any)["settings"].(map[string]any)
-	if int(settingsData["zombieDays"].(float64)) != 45 || settingsData["oauthCallbackUrl"] != "https://peer.dn42.example/oauth/callback" {
+	smtpView := settingsData["smtp"].(map[string]any)
+	if int(settingsData["zombieDays"].(float64)) != 45 || settingsData["oauthCallbackUrl"] != "https://peer.dn42.example/oauth/callback" || smtpView["enabled"] != true || smtpView["passwordConfigured"] != true {
 		t.Fatalf("unexpected updated settings: %+v", settingsData)
+	}
+
+	code, testEmailResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/system/testEmail", adminToken, map[string]any{
+		"to": "opsadmin@dn42.example",
+	})
+	if code != http.StatusOK || !testEmailResp.Success || mailCap.last().To != "opsadmin@dn42.example" {
+		t.Fatalf("POST system/testEmail failed: code=%d resp=%+v", code, testEmailResp)
 	}
 
 	// 将 Peer 的 last_active_at 拨回 60 天前, 测试僵尸清理 dryRun 与实际执行.

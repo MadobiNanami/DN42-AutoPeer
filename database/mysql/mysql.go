@@ -84,6 +84,7 @@ func (d *Driver) InitSchema() error {
 			username VARCHAR(64) NOT NULL,
 			password_hash VARCHAR(255) NOT NULL,
 			email VARCHAR(128) NOT NULL,
+			email_verified BOOLEAN NOT NULL DEFAULT FALSE,
 			role VARCHAR(16) NOT NULL DEFAULT 'user',
 			oauth_provider VARCHAR(32) NOT NULL DEFAULT '',
 			oauth_sub VARCHAR(128) NOT NULL DEFAULT '',
@@ -202,6 +203,24 @@ func (d *Driver) InitSchema() error {
 	for _, stmt := range stmts {
 		if _, err := d.DB.Exec(stmt); err != nil {
 			return fmt.Errorf("failed to execute mysql schema statement: %w", err)
+		}
+	}
+	return d.ensureColumnMigrations()
+}
+
+// ensureColumnMigrations 为历史 MySQL 数据库平滑补齐新增列 (如 users.email_verified).
+func (d *Driver) ensureColumnMigrations() error {
+	var count int
+	err := d.DB.QueryRow(
+		`SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'email_verified'`,
+	).Scan(&count)
+	if err != nil {
+		return fmt.Errorf("failed to inspect mysql users columns: %w", err)
+	}
+	if count == 0 {
+		if _, err := d.DB.Exec(`ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT FALSE AFTER email`); err != nil {
+			return fmt.Errorf("failed to migrate users.email_verified column in mysql: %w", err)
 		}
 	}
 	return nil

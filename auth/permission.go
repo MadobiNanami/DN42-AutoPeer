@@ -25,14 +25,18 @@ var roleRank = map[Role]int{
 // permissionManifest 权限清单, 映射每个功能标识到所需的最低权限等级.
 var permissionManifest = map[string]Role{
 	// 用户与鉴权 (user)
-	"user/register":   RoleNone,
-	"user/login":      RoleNone,
-	"user/oauthLogin": RoleNone,
-	"user/logout":     RoleUser,
-	"user/destroy":    RoleUser,
-	"user/edit":       RoleUser,
-	"user/getInfo":    RoleUser,
-	"user/bindAsn":    RoleUser,
+	"user/register":          RoleNone,
+	"user/verifyEmail":       RoleNone,
+	"user/resendVerifyEmail": RoleNone,
+	"user/login":             RoleNone,
+	"user/oauthLogin":        RoleNone,
+	"user/logout":            RoleUser,
+	"user/destroy":           RoleUser,
+	"user/edit":              RoleUser,
+	"user/getInfo":           RoleUser,
+	"user/bindAsn":           RoleUser,
+	"user/asnMethods":        RoleUser,
+	"user/asnChallenge":      RoleUser,
 
 	// 节点管理 (nodes)
 	"nodes/list":     RoleNone,
@@ -77,6 +81,7 @@ var permissionManifest = map[string]Role{
 
 	// 系统运维 (system)
 	"system/settings":       RoleAdmin,
+	"system/testEmail":      RoleAdmin,
 	"system/auditLog":       RoleAdmin,
 	"system/cleanupZombies": RoleAdmin,
 }

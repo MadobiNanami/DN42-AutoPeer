@@ -41,6 +41,7 @@ type User struct {
 	Username      string
 	PasswordHash  string
 	Email         string
+	EmailVerified bool
 	Role          string
 	OAuthProvider string
 	OAuthSub      string
