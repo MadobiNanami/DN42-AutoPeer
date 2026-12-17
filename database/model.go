@@ -13,6 +13,10 @@ var (
 	ErrAlreadyExists = errors.New("record already exists")
 	// ErrASNInUse 表示目标 ASN 仍关联有活跃 Peer, 禁止解绑.
 	ErrASNInUse = errors.New("ASN is currently in use by peers")
+	// ErrNodeInUse 表示目标节点仍关联有 Peer 记录, 禁止直接删除.
+	ErrNodeInUse = errors.New("node still has active peer records")
+	// ErrSSHKeyInUse 表示托管 SSH 密钥已绑定到其他节点.
+	ErrSSHKeyInUse = errors.New("managed ssh key is already bound to another node")
 )
 
 // ASNSyncResult 记录一次 OAuth 多 ASN 事务同步的变更摘要.
@@ -78,4 +82,51 @@ type AuditLog struct {
 	Success    bool
 	Detail     string
 	CreatedAt  time.Time
+}
+
+// Node 对应 nodes 表中的边缘路由节点记录 (严禁包含任何 SSH 密码字段).
+type Node struct {
+	ID              int64
+	Name            string
+	Region          string
+	SSHHost         string
+	SSHPort         int
+	SSHUser         string
+	SSHKeyPath      string
+	SSHKeyAlgo      string
+	SSHPublicKey    string
+	RouterID        string
+	DN42ASN         int64
+	PublicIPv4      string
+	PublicIPv6      string
+	LocalDN42IPv4   string
+	LocalDN42IPv6   string
+	LocalLinkLocal  string
+	DN42OwnNetsV4   []string
+	DN42OwnNetsV6   []string
+	IntraNetsV4     []string
+	IntraNetsV6     []string
+	RPKIServers     []string
+	WGPublicKey     string
+	WGPrivateKey    string
+	PortRangeStart  int
+	PortRangeEnd    int
+	MaxPeers        int
+	BirdInitialized bool
+	Status          string
+	PeerCount       int
+	CreatedAt       time.Time
+}
+
+// SSHKey 对应 ssh_keys 表中的托管 SSH 密钥元数据 (仅存相对路径与公钥, 严禁存明文私钥).
+type SSHKey struct {
+	ID             int64
+	KeyID          string
+	Algorithm      string
+	Fingerprint    string
+	PublicKey      string
+	PrivateKeyPath string
+	Comment        string
+	NodeID         *int64
+	CreatedAt      time.Time
 }

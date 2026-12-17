@@ -225,3 +225,135 @@ func (c *Controller) CreateAuditLog(entry *AuditLog) error {
 	}
 	return c.db.CreateAuditLog(entry)
 }
+
+// CreateSSHKey 校验字段安全性后保存托管 SSH 密钥元数据.
+func (c *Controller) CreateSSHKey(key *SSHKey) (*SSHKey, error) {
+	if key == nil {
+		return nil, fmt.Errorf("ssh key metadata must not be nil")
+	}
+	fields := map[string]string{
+		"key_id":           key.KeyID,
+		"algorithm":        key.Algorithm,
+		"fingerprint":      key.Fingerprint,
+		"public_key":       key.PublicKey,
+		"private_key_path": key.PrivateKeyPath,
+		"comment":          key.Comment,
+	}
+	for name, val := range fields {
+		if err := security.CheckSQLInjection(name, val); err != nil {
+			return nil, err
+		}
+	}
+	return c.db.CreateSSHKey(key)
+}
+
+// GetSSHKeyByKeyID 校验 keyID 安全性后查询托管 SSH 密钥元数据.
+func (c *Controller) GetSSHKeyByKeyID(keyID string) (*SSHKey, error) {
+	if err := security.CheckSQLInjection("key_id", keyID); err != nil {
+		return nil, err
+	}
+	return c.db.GetSSHKeyByKeyID(keyID)
+}
+
+// checkNodeSQLSafety 在写入数据库前对节点所有文本与列表字段执行 SQL 注入安全检查.
+func checkNodeSQLSafety(node *Node) error {
+	if node == nil {
+		return fmt.Errorf("node must not be nil")
+	}
+	textFields := map[string]string{
+		"name":             node.Name,
+		"region":           node.Region,
+		"ssh_host":         node.SSHHost,
+		"ssh_user":         node.SSHUser,
+		"ssh_key_path":     node.SSHKeyPath,
+		"ssh_key_algo":     node.SSHKeyAlgo,
+		"ssh_public_key":   node.SSHPublicKey,
+		"router_id":        node.RouterID,
+		"public_ipv4":      node.PublicIPv4,
+		"public_ipv6":      node.PublicIPv6,
+		"local_dn42_ipv4":  node.LocalDN42IPv4,
+		"local_dn42_ipv6":  node.LocalDN42IPv6,
+		"local_link_local": node.LocalLinkLocal,
+		"wg_public_key":    node.WGPublicKey,
+		"wg_private_key":   node.WGPrivateKey,
+		"status":           node.Status,
+	}
+	for name, val := range textFields {
+		if err := security.CheckSQLInjection(name, val); err != nil {
+			return err
+		}
+	}
+	sliceFields := map[string][]string{
+		"dn42_own_nets_v4": node.DN42OwnNetsV4,
+		"dn42_own_nets_v6": node.DN42OwnNetsV6,
+		"intra_nets_v4":    node.IntraNetsV4,
+		"intra_nets_v6":    node.IntraNetsV6,
+		"rpki_servers":     node.RPKIServers,
+	}
+	for name, list := range sliceFields {
+		for _, item := range list {
+			if err := security.CheckSQLInjection(name, item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// CreateNode 校验节点输入安全性后创建边缘路由节点记录.
+func (c *Controller) CreateNode(node *Node, managedKeyID string) (*Node, error) {
+	if err := checkNodeSQLSafety(node); err != nil {
+		return nil, err
+	}
+	if managedKeyID != "" {
+		if err := security.CheckSQLInjection("ssh_key_id", managedKeyID); err != nil {
+			return nil, err
+		}
+	}
+	return c.db.CreateNode(node, managedKeyID)
+}
+
+// GetNodeByID 根据节点 ID 查询节点详情.
+func (c *Controller) GetNodeByID(id int64) (*Node, error) {
+	if id <= 0 {
+		return nil, ErrNotFound
+	}
+	return c.db.GetNodeByID(id)
+}
+
+// ListNodes 查询全部边缘节点基础与运行状态信息.
+func (c *Controller) ListNodes() ([]Node, error) {
+	return c.db.ListNodes()
+}
+
+// UpdateNode 校验节点字段安全性后更新节点配置与可选 SSH Key 轮换.
+func (c *Controller) UpdateNode(node *Node, newManagedKeyID string) (string, error) {
+	if err := checkNodeSQLSafety(node); err != nil {
+		return "", err
+	}
+	if node.ID <= 0 {
+		return "", ErrNotFound
+	}
+	if newManagedKeyID != "" {
+		if err := security.CheckSQLInjection("ssh_key_id", newManagedKeyID); err != nil {
+			return "", err
+		}
+	}
+	return c.db.UpdateNode(node, newManagedKeyID)
+}
+
+// UpdateNodeBirdInitialized 更新节点的 BIRD 2 初始化状态标志.
+func (c *Controller) UpdateNodeBirdInitialized(nodeID int64, initialized bool) error {
+	if nodeID <= 0 {
+		return ErrNotFound
+	}
+	return c.db.UpdateNodeBirdInitialized(nodeID, initialized)
+}
+
+// DeleteNode 删除指定节点及其关联元数据并返回需清理的私钥相对路径.
+func (c *Controller) DeleteNode(nodeID int64) (string, error) {
+	if nodeID <= 0 {
+		return "", ErrNotFound
+	}
+	return c.db.DeleteNode(nodeID)
+}

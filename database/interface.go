@@ -32,6 +32,16 @@ type Database interface {
 	SyncOAuthASNs(userID int64, mntner, verifiedBy string, asns []int64) (*ASNSyncResult, error)
 
 	CreateAuditLog(entry *AuditLog) error
+
+	CreateSSHKey(key *SSHKey) (*SSHKey, error)
+	GetSSHKeyByKeyID(keyID string) (*SSHKey, error)
+
+	CreateNode(node *Node, managedKeyID string) (*Node, error)
+	GetNodeByID(id int64) (*Node, error)
+	ListNodes() ([]Node, error)
+	UpdateNode(node *Node, newManagedKeyID string) (string, error)
+	UpdateNodeBirdInitialized(nodeID int64, initialized bool) error
+	DeleteNode(nodeID int64) (string, error)
 }
 
 // DriverFactory 根据配置创建具体数据库后端实例的工厂函数类型.

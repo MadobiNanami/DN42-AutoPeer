@@ -213,3 +213,109 @@ func TestMultiASNSyncAndDeleteProtection(t *testing.T) {
 		t.Fatalf("ASN 4242421003 should no longer be owned after delete")
 	}
 }
+
+// TestNodeAndSSHKeyCRUD 验证托管 SSH 密钥绑定、节点创建/更新/密钥轮换、BIRD 状态更新与删除清理.
+func TestNodeAndSSHKeyCRUD(t *testing.T) {
+	cfg := &config.Config{
+		UserdataDir: t.TempDir(),
+		Database: config.DatabaseConfig{
+			Type:       "sqlite",
+			SQLiteFile: "nodes.db",
+		},
+	}
+	ctrl, err := database.NewController(cfg)
+	if err != nil {
+		t.Fatalf("failed to init sqlite controller: %v", err)
+	}
+	defer ctrl.Close()
+
+	k1, err := ctrl.CreateSSHKey(&database.SSHKey{
+		KeyID:          "key-uuid-1",
+		Algorithm:      "ed25519",
+		Fingerprint:    "SHA256:abc",
+		PublicKey:      "ssh-ed25519 AAAAtest1",
+		PrivateKeyPath: "key-uuid-1.key",
+		Comment:        "edge-1",
+	})
+	if err != nil || k1.ID == 0 {
+		t.Fatalf("CreateSSHKey failed: k1=%+v err=%v", k1, err)
+	}
+	k2, err := ctrl.CreateSSHKey(&database.SSHKey{
+		KeyID:          "key-uuid-2",
+		Algorithm:      "ed25519",
+		Fingerprint:    "SHA256:def",
+		PublicKey:      "ssh-ed25519 AAAAtest2",
+		PrivateKeyPath: "key-uuid-2.key",
+	})
+	if err != nil || k2.ID == 0 {
+		t.Fatalf("CreateSSHKey k2 failed: %v", err)
+	}
+
+	node, err := ctrl.CreateNode(&database.Node{
+		Name:           "hk-edge-01",
+		Region:         "AP-HK",
+		SSHHost:        "203.0.113.10",
+		SSHPort:        22,
+		SSHUser:        "root",
+		SSHKeyPath:     k1.PrivateKeyPath,
+		SSHKeyAlgo:     k1.Algorithm,
+		SSHPublicKey:   k1.PublicKey,
+		RouterID:       "172.22.100.1",
+		DN42ASN:        4242421234,
+		PublicIPv4:     "203.0.113.10",
+		LocalDN42IPv4:  "172.22.100.1",
+		LocalDN42IPv6:  "fd42:4242:1234::1",
+		LocalLinkLocal: "fe80::1",
+		DN42OwnNetsV4:  []string{"172.22.100.0/24"},
+		DN42OwnNetsV6:  []string{"fd42:4242:1234::/48"},
+		IntraNetsV4:    []string{"192.168.1.0/24"},
+		RPKIServers:    []string{"rpki1.dn42.us:8082"},
+		WGPublicKey:    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		WGPrivateKey:   "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+		PortRangeStart: 20000,
+		PortRangeEnd:   29999,
+		MaxPeers:       100,
+		Status:         "online",
+	}, k1.KeyID)
+	if err != nil || node.ID == 0 {
+		t.Fatalf("CreateNode failed: node=%+v err=%v", node, err)
+	}
+
+	// 同一个托管密钥不能再绑定给第二个节点.
+	dupNode := *node
+	dupNode.Name = "hk-edge-02"
+	if _, err := ctrl.CreateNode(&dupNode, k1.KeyID); !errors.Is(err, database.ErrSSHKeyInUse) {
+		t.Fatalf("expected ErrSSHKeyInUse for reusing bound ssh key, got %v", err)
+	}
+
+	// 轮换 SSH 密钥并返回旧路径.
+	node.SSHKeyPath = k2.PrivateKeyPath
+	node.SSHKeyAlgo = k2.Algorithm
+	node.SSHPublicKey = k2.PublicKey
+	node.Status = "maintenance"
+	oldPath, err := ctrl.UpdateNode(node, k2.KeyID)
+	if err != nil || oldPath != "key-uuid-1.key" {
+		t.Fatalf("UpdateNode key rotation unexpected: oldPath=%q err=%v", oldPath, err)
+	}
+
+	if err := ctrl.UpdateNodeBirdInitialized(node.ID, true); err != nil {
+		t.Fatalf("UpdateNodeBirdInitialized failed: %v", err)
+	}
+	loaded, err := ctrl.GetNodeByID(node.ID)
+	if err != nil || !loaded.BirdInitialized || loaded.Status != "maintenance" || len(loaded.DN42OwnNetsV4) != 1 {
+		t.Fatalf("GetNodeByID mismatch: loaded=%+v err=%v", loaded, err)
+	}
+
+	list, err := ctrl.ListNodes()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListNodes unexpected: list=%+v err=%v", list, err)
+	}
+
+	delKeyPath, err := ctrl.DeleteNode(node.ID)
+	if err != nil || delKeyPath != "key-uuid-2.key" {
+		t.Fatalf("DeleteNode unexpected: delKeyPath=%q err=%v", delKeyPath, err)
+	}
+	if _, err := ctrl.GetNodeByID(node.ID); !errors.Is(err, database.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after node deletion, got %v", err)
+	}
+}
