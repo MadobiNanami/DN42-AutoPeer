@@ -151,6 +151,7 @@ func (d *Driver) InitSchema() error {
 			peer_ipv4 VARCHAR(45) NOT NULL DEFAULT '',
 			peer_ipv6 VARCHAR(64) NOT NULL DEFAULT '',
 			peer_link_local VARCHAR(64) NOT NULL DEFAULT '',
+			persistent_keepalive INT NOT NULL DEFAULT 25,
 			mp_bgp BOOLEAN NOT NULL DEFAULT TRUE,
 			extended_next_hop BOOLEAN NOT NULL DEFAULT TRUE,
 			status VARCHAR(16) NOT NULL DEFAULT 'active',
@@ -265,6 +266,34 @@ func (d *Driver) ensureColumnMigrations() error {
 	if !hasSystemInfo {
 		if _, err := d.DB.Exec(`ALTER TABLE nodes ADD COLUMN system_info TEXT NOT NULL DEFAULT '{}'`); err != nil {
 			return fmt.Errorf("failed to migrate nodes.system_info column in sqlite: %w", err)
+		}
+	}
+
+	peerRows, err := d.DB.Query(`PRAGMA table_info(peers)`)
+	if err != nil {
+		return fmt.Errorf("failed to inspect sqlite peers columns: %w", err)
+	}
+	hasKeepalive := false
+	for peerRows.Next() {
+		var (
+			cid       int
+			name      string
+			colType   string
+			notNull   int
+			dfltValue sql.NullString
+			pk        int
+		)
+		if scanErr := peerRows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); scanErr == nil {
+			if strings.EqualFold(name, "persistent_keepalive") {
+				hasKeepalive = true
+			}
+		}
+	}
+	_ = peerRows.Close()
+
+	if !hasKeepalive {
+		if _, err := d.DB.Exec(`ALTER TABLE peers ADD COLUMN persistent_keepalive INT NOT NULL DEFAULT 25`); err != nil {
+			return fmt.Errorf("failed to migrate peers.persistent_keepalive column in sqlite: %w", err)
 		}
 	}
 	return nil

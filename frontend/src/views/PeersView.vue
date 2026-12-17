@@ -140,7 +140,7 @@
           </div>
         </div>
 
-        <div class="grid-2">
+        <div class="grid-3">
           <div class="field">
             <label class="field-label" for="pf-wg-pub">Peer WireGuard public key</label>
             <input
@@ -161,6 +161,20 @@
               placeholder="peer.example.net:51820 or [2001:db8::1]:51820"
             />
             <span class="field-hint">Leave blank if your router sits behind dynamic NAT.</span>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="pf-keepalive">PersistentKeepalive (seconds)</label>
+            <input
+              id="pf-keepalive"
+              v-model.number="form.persistentKeepalive"
+              type="number"
+              min="0"
+              max="65535"
+              class="input mono"
+              placeholder="25"
+            />
+            <span class="field-hint">Default 25 seconds; set 0 to disable keepalive.</span>
           </div>
         </div>
 
@@ -252,7 +266,10 @@
                 <div class="muted sub-cell">{{ peer.nodeRegion || '' }}</div>
               </td>
               <td>
-                <div class="mono">{{ peer.localWgPort ? `UDP ${peer.localWgPort}` : 'Port released' }}</div>
+                <div class="mono">
+                  {{ peer.localWgPort ? `UDP ${peer.localWgPort}` : 'Port released' }}
+                  <span v-if="peer.persistentKeepalive > 0" class="muted"> ({{ peer.persistentKeepalive }}s)</span>
+                </div>
                 <div class="mono muted sub-cell">{{ peer.wgEndpoint || 'Dynamic endpoint' }}</div>
               </td>
               <td class="mono sub-lines">
@@ -440,6 +457,7 @@ const form = reactive({
   asn: '',
   wgPubKey: '',
   wgEndpoint: '',
+  persistentKeepalive: 25,
   ipv4: '',
   ipv6: '',
   linkLocalIpv6: '',
@@ -526,6 +544,7 @@ function openCreateForm() {
   form.asn = userAsns.value.length > 0 ? String(userAsns.value[0].asn) : ''
   form.wgPubKey = ''
   form.wgEndpoint = ''
+  form.persistentKeepalive = 25
   form.ipv4 = ''
   form.ipv6 = ''
   form.linkLocalIpv6 = ''
@@ -542,6 +561,7 @@ function openEditForm(peer) {
   form.asn = String(peer.asn)
   form.wgPubKey = peer.wgPubKey || ''
   form.wgEndpoint = peer.wgEndpoint || ''
+  form.persistentKeepalive = peer.persistentKeepalive ?? 25
   form.ipv4 = peer.ipv4 || ''
   form.ipv6 = peer.ipv6 || ''
   form.linkLocalIpv6 = peer.linkLocalIpv6 || ''
@@ -573,6 +593,7 @@ async function submitPeerForm() {
         asn: form.asn,
         wgPubKey: form.wgPubKey,
         wgEndpoint: form.wgEndpoint,
+        persistentKeepalive: Number(form.persistentKeepalive ?? 25),
         ipv4: form.ipv4,
         ipv6: form.ipv6,
         linkLocalIpv6: form.linkLocalIpv6,
@@ -591,6 +612,7 @@ async function submitPeerForm() {
         peerId: editingPeer.value.id,
         wgPubKey: form.wgPubKey,
         wgEndpoint: form.wgEndpoint,
+        persistentKeepalive: Number(form.persistentKeepalive ?? 25),
         ipv4: form.ipv4,
         ipv6: form.ipv6,
         linkLocalIpv6: form.linkLocalIpv6,

@@ -62,23 +62,24 @@ type UserASN struct {
 
 // Peer 对应 peers 表中的 BGP 与 WireGuard 会话记录.
 type Peer struct {
-	ID              int64
-	UserID          int64
-	NodeID          int64
-	ASN             int64
-	IfName          string
-	LocalWGPort     int
-	PeerWGEndpoint  string
-	PeerWGPubKey    string
-	PeerIPv4        string
-	PeerIPv6        string
-	PeerLinkLocal   string
-	MPBGP           bool
-	ExtendedNextHop bool
-	Status          string
-	LastActiveAt    time.Time
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	ID                  int64
+	UserID              int64
+	NodeID              int64
+	ASN                 int64
+	IfName              string
+	LocalWGPort         int
+	PeerWGEndpoint      string
+	PeerWGPubKey        string
+	PeerIPv4            string
+	PeerIPv6            string
+	PeerLinkLocal       string
+	PersistentKeepalive int
+	MPBGP               bool
+	ExtendedNextHop     bool
+	Status              string
+	LastActiveAt        time.Time
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 // AuditLog 对应 audit_logs 表中的操作审计日志记录.

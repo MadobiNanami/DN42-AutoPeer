@@ -203,17 +203,18 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		t.Fatalf("expected 400 for loopback wgEndpoint, got %d", code)
 	}
 
-	// 1c. 正常申请 Peer.
+	// 1c. 正常申请 Peer (自定义 persistentKeepalive=30).
 	code, addPeerResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{
-		"nodeId":          nodeID,
-		"asn":             "AS4242422001",
-		"wgEndpoint":      "198.51.100.20:51820",
-		"wgPubKey":        peerPub,
-		"ipv4":            "172.22.200.1",
-		"ipv6":            "fd42:2001::1",
-		"linkLocalIpv6":   "fe80::2001",
-		"mpBgp":           true,
-		"extendedNextHop": true,
+		"nodeId":              nodeID,
+		"asn":                 "AS4242422001",
+		"wgEndpoint":          "198.51.100.20:51820",
+		"wgPubKey":            peerPub,
+		"persistentKeepalive": 30,
+		"ipv4":                "172.22.200.1",
+		"ipv6":                "fd42:2001::1",
+		"linkLocalIpv6":       "fe80::2001",
+		"mpBgp":               true,
+		"extendedNextHop":     true,
 	})
 	if code != http.StatusOK || !addPeerResp.Success {
 		t.Fatalf("peers/add failed: code=%d resp=%+v", code, addPeerResp)
@@ -236,10 +237,11 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		t.Fatalf("peers/list failed: code=%d resp=%+v", code, listPeersResp)
 	}
 
-	// 1f. 编辑 Peer 与强制同步.
+	// 1f. 编辑 Peer (更新 wgEndpoint 与 persistentKeepalive=45) 与强制同步.
 	code, editPeerResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/peers/edit", userToken, map[string]any{
-		"peerId":     peerID,
-		"wgEndpoint": "198.51.100.25:51821",
+		"peerId":              peerID,
+		"wgEndpoint":          "198.51.100.25:51821",
+		"persistentKeepalive": 45,
 	})
 	if code != http.StatusOK || !editPeerResp.Success {
 		t.Fatalf("peers/edit failed: code=%d resp=%+v", code, editPeerResp)
@@ -448,8 +450,9 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	mockSSH.mu.Unlock()
 	if !strings.Contains(renderedPeerWG, "AllowedIPs = 172.20.0.0/14, fd00::/8, fe80::/64") ||
 		!strings.Contains(renderedPeerWG, "PostUp = ip link set dev %i mtu 1420") ||
-		!strings.Contains(renderedPeerWG, "PostDown = ip link delete dev %i || true") {
-		t.Fatalf("expected global WG defaults in deployed peer config:\n%s", renderedPeerWG)
+		!strings.Contains(renderedPeerWG, "PostDown = ip link delete dev %i || true") ||
+		!strings.Contains(renderedPeerWG, "PersistentKeepalive = 45") {
+		t.Fatalf("expected global WG defaults and persistentKeepalive in deployed peer config:\n%s", renderedPeerWG)
 	}
 
 	code, infoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/system/info", "", nil)

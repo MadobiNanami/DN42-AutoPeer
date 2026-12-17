@@ -20,23 +20,24 @@ import (
 // peerView 返回给前端的标准化 Peer 详情视图.
 func peerView(p database.Peer, node *database.Node) map[string]any {
 	view := map[string]any{
-		"id":              p.ID,
-		"userId":          p.UserID,
-		"nodeId":          p.NodeID,
-		"asn":             p.ASN,
-		"ifName":          p.IfName,
-		"localWgPort":     p.LocalWGPort,
-		"wgEndpoint":      p.PeerWGEndpoint,
-		"wgPubKey":        p.PeerWGPubKey,
-		"ipv4":            p.PeerIPv4,
-		"ipv6":            p.PeerIPv6,
-		"linkLocalIpv6":   p.PeerLinkLocal,
-		"mpBgp":           p.MPBGP,
-		"extendedNextHop": p.ExtendedNextHop,
-		"status":          p.Status,
-		"lastActiveAt":    p.LastActiveAt.UTC().Format(time.RFC3339),
-		"createdAt":       p.CreatedAt.UTC().Format(time.RFC3339),
-		"updatedAt":       p.UpdatedAt.UTC().Format(time.RFC3339),
+		"id":                  p.ID,
+		"userId":              p.UserID,
+		"nodeId":              p.NodeID,
+		"asn":                 p.ASN,
+		"ifName":              p.IfName,
+		"localWgPort":         p.LocalWGPort,
+		"wgEndpoint":          p.PeerWGEndpoint,
+		"wgPubKey":            p.PeerWGPubKey,
+		"ipv4":                p.PeerIPv4,
+		"ipv6":                p.PeerIPv6,
+		"linkLocalIpv6":       p.PeerLinkLocal,
+		"persistentKeepalive": p.PersistentKeepalive,
+		"mpBgp":               p.MPBGP,
+		"extendedNextHop":     p.ExtendedNextHop,
+		"status":              p.Status,
+		"lastActiveAt":        p.LastActiveAt.UTC().Format(time.RFC3339),
+		"createdAt":           p.CreatedAt.UTC().Format(time.RFC3339),
+		"updatedAt":           p.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 	if node != nil {
 		view["nodeName"] = node.Name
@@ -151,15 +152,16 @@ func (s *Server) handlePeersGetInfo(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	var req struct {
-		NodeID          int64        `json:"nodeId"`
-		ASN             auth.FlexASN `json:"asn"`
-		WGEndpoint      string       `json:"wgEndpoint"`
-		WGPubKey        string       `json:"wgPubKey"`
-		IPv4            string       `json:"ipv4"`
-		IPv6            string       `json:"ipv6"`
-		LinkLocalIPv6   string       `json:"linkLocalIpv6"`
-		MPBGP           *bool        `json:"mpBgp"`
-		ExtendedNextHop *bool        `json:"extendedNextHop"`
+		NodeID              int64        `json:"nodeId"`
+		ASN                 auth.FlexASN `json:"asn"`
+		WGEndpoint          string       `json:"wgEndpoint"`
+		WGPubKey            string       `json:"wgPubKey"`
+		IPv4                string       `json:"ipv4"`
+		IPv6                string       `json:"ipv6"`
+		LinkLocalIPv6       string       `json:"linkLocalIpv6"`
+		PersistentKeepalive *int         `json:"persistentKeepalive"`
+		MPBGP               *bool        `json:"mpBgp"`
+		ExtendedNextHop     *bool        `json:"extendedNextHop"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -232,6 +234,15 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	persistentKeepalive := 25
+	if req.PersistentKeepalive != nil {
+		if *req.PersistentKeepalive < 0 || *req.PersistentKeepalive > 65535 {
+			writeError(w, http.StatusBadRequest, "persistentKeepalive must be between 0 and 65535")
+			return
+		}
+		persistentKeepalive = *req.PersistentKeepalive
+	}
+
 	mpBGP := true
 	if req.MPBGP != nil {
 		mpBGP = *req.MPBGP
@@ -242,16 +253,17 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 	}
 
 	created, err := s.db.CreatePeer(&database.Peer{
-		UserID:          user.ID,
-		NodeID:          node.ID,
-		ASN:             asn,
-		PeerWGEndpoint:  req.WGEndpoint,
-		PeerWGPubKey:    req.WGPubKey,
-		PeerIPv4:        req.IPv4,
-		PeerIPv6:        req.IPv6,
-		PeerLinkLocal:   req.LinkLocalIPv6,
-		MPBGP:           mpBGP,
-		ExtendedNextHop: extNextHop,
+		UserID:              user.ID,
+		NodeID:              node.ID,
+		ASN:                 asn,
+		PeerWGEndpoint:      req.WGEndpoint,
+		PeerWGPubKey:        req.WGPubKey,
+		PeerIPv4:            req.IPv4,
+		PeerIPv6:            req.IPv6,
+		PeerLinkLocal:       req.LinkLocalIPv6,
+		PersistentKeepalive: persistentKeepalive,
+		MPBGP:               mpBGP,
+		ExtendedNextHop:     extNextHop,
 	})
 	if err != nil {
 		switch {
@@ -312,14 +324,15 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePeersEdit(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	var req struct {
-		PeerID          int64   `json:"peerId"`
-		WGEndpoint      *string `json:"wgEndpoint"`
-		WGPubKey        *string `json:"wgPubKey"`
-		IPv4            *string `json:"ipv4"`
-		IPv6            *string `json:"ipv6"`
-		LinkLocalIPv6   *string `json:"linkLocalIpv6"`
-		MPBGP           *bool   `json:"mpBgp"`
-		ExtendedNextHop *bool   `json:"extendedNextHop"`
+		PeerID              int64   `json:"peerId"`
+		WGEndpoint          *string `json:"wgEndpoint"`
+		WGPubKey            *string `json:"wgPubKey"`
+		IPv4                *string `json:"ipv4"`
+		IPv6                *string `json:"ipv6"`
+		LinkLocalIPv6       *string `json:"linkLocalIpv6"`
+		PersistentKeepalive *int    `json:"persistentKeepalive"`
+		MPBGP               *bool   `json:"mpBgp"`
+		ExtendedNextHop     *bool   `json:"extendedNextHop"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -384,6 +397,13 @@ func (s *Server) handlePeersEdit(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		updated.PeerLinkLocal = v
+	}
+	if req.PersistentKeepalive != nil {
+		if *req.PersistentKeepalive < 0 || *req.PersistentKeepalive > 65535 {
+			writeError(w, http.StatusBadRequest, "persistentKeepalive must be between 0 and 65535")
+			return
+		}
+		updated.PersistentKeepalive = *req.PersistentKeepalive
 	}
 	if req.MPBGP != nil {
 		updated.MPBGP = *req.MPBGP

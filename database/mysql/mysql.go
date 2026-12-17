@@ -149,6 +149,7 @@ func (d *Driver) InitSchema() error {
 			peer_ipv4 VARCHAR(45) NOT NULL DEFAULT '',
 			peer_ipv6 VARCHAR(64) NOT NULL DEFAULT '',
 			peer_link_local VARCHAR(64) NOT NULL DEFAULT '',
+			persistent_keepalive INT NOT NULL DEFAULT 25,
 			mp_bgp BOOLEAN NOT NULL DEFAULT TRUE,
 			extended_next_hop BOOLEAN NOT NULL DEFAULT TRUE,
 			status VARCHAR(16) NOT NULL DEFAULT 'active',
@@ -239,6 +240,20 @@ func (d *Driver) ensureColumnMigrations() error {
 		}
 		if _, err := d.DB.Exec(`UPDATE nodes SET system_info = '{}' WHERE system_info IS NULL`); err != nil {
 			return fmt.Errorf("failed to initialize nodes.system_info values in mysql: %w", err)
+		}
+	}
+
+	var keepaliveCount int
+	err = d.DB.QueryRow(
+		`SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'peers' AND COLUMN_NAME = 'persistent_keepalive'`,
+	).Scan(&keepaliveCount)
+	if err != nil {
+		return fmt.Errorf("failed to inspect mysql peers columns: %w", err)
+	}
+	if keepaliveCount == 0 {
+		if _, err := d.DB.Exec(`ALTER TABLE peers ADD COLUMN persistent_keepalive INT NOT NULL DEFAULT 25 AFTER peer_link_local`); err != nil {
+			return fmt.Errorf("failed to migrate peers.persistent_keepalive column in mysql: %w", err)
 		}
 	}
 	return nil

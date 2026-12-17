@@ -71,7 +71,9 @@ func RenderPeerWGConfigWithDefaults(node *database.Node, peer *database.Peer, wg
 		allowedIPs = config.DefaultWireGuardAllowedIPs
 	}
 	b.WriteString(fmt.Sprintf("AllowedIPs = %s\n", allowedIPs))
-	b.WriteString("PersistentKeepalive = 25\n")
+	if peer.PersistentKeepalive > 0 {
+		b.WriteString(fmt.Sprintf("PersistentKeepalive = %d\n", peer.PersistentKeepalive))
+	}
 	return b.String()
 }
 
@@ -256,7 +258,9 @@ func GenerateClientConfig(node *database.Node, peer *database.Peer, routerType s
 		wg.WriteString(fmt.Sprintf("Endpoint = %s\n", endpointLine))
 	}
 	wg.WriteString("AllowedIPs = 10.0.0.0/8, 172.20.0.0/14, 172.31.0.0/16, fd00::/8, fe80::/64\n")
-	wg.WriteString("PersistentKeepalive = 25\n")
+	if peer.PersistentKeepalive > 0 {
+		wg.WriteString(fmt.Sprintf("PersistentKeepalive = %d\n", peer.PersistentKeepalive))
+	}
 
 	var bgp strings.Builder
 	protoName := fmt.Sprintf("dn42_%s", strings.ReplaceAll(node.Name, "-", "_"))

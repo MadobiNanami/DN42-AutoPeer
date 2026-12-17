@@ -276,7 +276,7 @@ func (b *BaseSQL) DeleteUserAndRelatedData(userID int64) ([]Peer, error) {
 
 	rows, err := tx.Query(
 		`SELECT id, user_id, node_id, asn, if_name, local_wg_port, peer_wg_endpoint, peer_wg_pubkey,
-		        peer_ipv4, peer_ipv6, peer_link_local, mp_bgp, extended_next_hop, status,
+		        peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, status,
 		        last_active_at, created_at, updated_at
 		 FROM peers WHERE user_id = ?`,
 		userID,
@@ -290,7 +290,7 @@ func (b *BaseSQL) DeleteUserAndRelatedData(userID int64) ([]Peer, error) {
 		if scanErr := rows.Scan(
 			&p.ID, &p.UserID, &p.NodeID, &p.ASN, &p.IfName, &p.LocalWGPort,
 			&p.PeerWGEndpoint, &p.PeerWGPubKey, &p.PeerIPv4, &p.PeerIPv6,
-			&p.PeerLinkLocal, &p.MPBGP, &p.ExtendedNextHop, &p.Status,
+			&p.PeerLinkLocal, &p.PersistentKeepalive, &p.MPBGP, &p.ExtendedNextHop, &p.Status,
 			&p.LastActiveAt, &p.CreatedAt, &p.UpdatedAt,
 		); scanErr != nil {
 			_ = rows.Close()

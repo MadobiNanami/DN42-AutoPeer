@@ -15,7 +15,7 @@ func scanPeer(scanner nodeScanner) (*Peer, error) {
 	err := scanner.Scan(
 		&p.ID, &p.UserID, &p.NodeID, &p.ASN, &p.IfName, &p.LocalWGPort,
 		&p.PeerWGEndpoint, &p.PeerWGPubKey, &p.PeerIPv4, &p.PeerIPv6,
-		&p.PeerLinkLocal, &p.MPBGP, &p.ExtendedNextHop, &p.Status,
+		&p.PeerLinkLocal, &p.PersistentKeepalive, &p.MPBGP, &p.ExtendedNextHop, &p.Status,
 		&p.LastActiveAt, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
@@ -29,7 +29,7 @@ func scanPeer(scanner nodeScanner) (*Peer, error) {
 
 const peerSelectColumns = `
 	id, user_id, node_id, asn, if_name, local_wg_port, peer_wg_endpoint, peer_wg_pubkey,
-	peer_ipv4, peer_ipv6, peer_link_local, mp_bgp, extended_next_hop, status,
+	peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, status,
 	last_active_at, created_at, updated_at`
 
 // allocateFreePort 在指定事务与节点端口区间内查找最小未占用端口.
@@ -172,11 +172,11 @@ func (b *BaseSQL) CreatePeer(peer *Peer) (*Peer, error) {
 	res, err := tx.Exec(
 		`INSERT INTO peers (
 			user_id, node_id, asn, if_name, local_wg_port, peer_wg_endpoint, peer_wg_pubkey,
-			peer_ipv4, peer_ipv6, peer_link_local, mp_bgp, extended_next_hop, status,
+			peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, status,
 			last_active_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		peer.UserID, peer.NodeID, peer.ASN, ifName, port, peer.PeerWGEndpoint, peer.PeerWGPubKey,
-		peer.PeerIPv4, peer.PeerIPv6, peer.PeerLinkLocal, peer.MPBGP, peer.ExtendedNextHop, "active",
+		peer.PeerIPv4, peer.PeerIPv6, peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MPBGP, peer.ExtendedNextHop, "active",
 		now, now, now,
 	)
 	if err != nil {
@@ -267,10 +267,10 @@ func (b *BaseSQL) UpdatePeer(peer *Peer) error {
 	res, err := tx.Exec(
 		`UPDATE peers SET
 			peer_wg_endpoint = ?, peer_wg_pubkey = ?, peer_ipv4 = ?, peer_ipv6 = ?,
-			peer_link_local = ?, mp_bgp = ?, extended_next_hop = ?, updated_at = ?
+			peer_link_local = ?, persistent_keepalive = ?, mp_bgp = ?, extended_next_hop = ?, updated_at = ?
 		 WHERE id = ?`,
 		peer.PeerWGEndpoint, peer.PeerWGPubKey, peer.PeerIPv4, peer.PeerIPv6,
-		peer.PeerLinkLocal, peer.MPBGP, peer.ExtendedNextHop, now, peer.ID,
+		peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MPBGP, peer.ExtendedNextHop, now, peer.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to update peer: %w", err)
