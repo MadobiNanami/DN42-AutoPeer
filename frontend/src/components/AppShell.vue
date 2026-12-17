@@ -1,0 +1,233 @@
+<!-- 本组件实现已登录控制台的响应式左侧导航栏与工作区容器, 包含当前用户信息与退出登录操作. -->
+<template>
+  <div class="shell-layout">
+    <aside class="shell-rail">
+      <div class="rail-top">
+        <div class="rail-brand">
+          <span class="rail-dot" aria-hidden="true"></span>
+          <span class="rail-title">DN42-AutoPeer</span>
+        </div>
+
+        <nav class="rail-nav" aria-label="Console sections">
+          <router-link to="/asns" class="rail-link" active-class="active">
+            Bound ASNs
+          </router-link>
+          <router-link to="/account" class="rail-link" active-class="active">
+            Account
+          </router-link>
+          <router-link to="/security" class="rail-link" active-class="active">
+            Security
+          </router-link>
+        </nav>
+      </div>
+
+      <div class="rail-footer">
+        <div v-if="authState.user" class="rail-user">
+          <div class="rail-user-name">{{ authState.user.username }}</div>
+          <span
+            class="badge"
+            :class="authState.user.role === 'admin' ? 'badge-signal' : ''"
+          >
+            {{ authState.user.role }}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="btn btn-secondary rail-signout"
+          :disabled="signingOut"
+          @click="handleSignOut"
+        >
+          {{ signingOut ? 'Signing out...' : 'Sign out' }}
+        </button>
+      </div>
+    </aside>
+
+    <main class="shell-content">
+      <div class="shell-inner">
+        <router-view />
+      </div>
+    </main>
+  </div>
+</template>
+
+<script setup>
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { authState, logoutSession } from '../utils/auth.js'
+import { pushToast } from '../utils/toast.js'
+
+const router = useRouter()
+const signingOut = ref(false)
+
+// 注销当前会话令牌并返回登录页.
+async function handleSignOut() {
+  signingOut.value = true
+  try {
+    await logoutSession()
+    pushToast('Signed out', 'info')
+    await router.replace('/login')
+  } finally {
+    signingOut.value = false
+  }
+}
+</script>
+
+<style scoped>
+.shell-layout {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 236px 1fr;
+}
+
+.shell-rail {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 24px 16px;
+  background-color: var(--paper);
+  border-right: 1px solid var(--line);
+}
+
+.rail-top {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.rail-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+}
+
+.rail-dot {
+  width: 9px;
+  height: 9px;
+  background-color: var(--signal);
+  border-radius: 2px;
+}
+
+.rail-title {
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rail-link {
+  display: block;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  border-left: 3px solid transparent;
+  color: var(--muted);
+  font-size: 0.92rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.rail-link:hover {
+  color: var(--ink);
+  background-color: #ebf0f5;
+  text-decoration: none;
+}
+
+.rail-link.active {
+  color: var(--signal);
+  background-color: var(--surface);
+  border-left-color: var(--signal);
+}
+
+.rail-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.rail-user {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.rail-user-name {
+  font-size: 0.9rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-signout {
+  width: 100%;
+  min-height: 36px;
+}
+
+.shell-content {
+  background-color: var(--surface);
+  padding: 40px 48px;
+}
+
+.shell-inner {
+  width: 100%;
+  max-width: 840px;
+}
+
+@media (max-width: 820px) {
+  .shell-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .shell-rail {
+    gap: 16px;
+    padding: 16px 20px;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .rail-top {
+    gap: 12px;
+  }
+
+  .rail-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .rail-link {
+    border-left: none;
+    border-bottom: 2px solid transparent;
+    padding: 6px 10px;
+  }
+
+  .rail-link.active {
+    border-left-color: transparent;
+    border-bottom-color: var(--signal);
+  }
+
+  .rail-footer {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 12px;
+  }
+
+  .rail-signout {
+    width: auto;
+  }
+
+  .shell-content {
+    padding: 28px 20px;
+  }
+}
+</style>
