@@ -1,0 +1,217 @@
+// 本文件包含 SSH 密钥工具接口与节点管理全部 10 个 HTTP 端点的集成测试.
+package server
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"autopeer/deployer"
+	"autopeer/sshclient"
+)
+
+type testSSHExec struct {
+	writtenFiles map[string]string
+}
+
+func (e *testSSHExec) Run(_ context.Context, cmd string) (string, string, error) {
+	switch {
+	case cmd == "bird --version 2>&1":
+		return "BIRD version 2.16.1", "", nil
+	case cmd == "test -f /etc/bird/bird.conf":
+		return "", "", nil
+	default:
+		return "ok", "", nil
+	}
+}
+
+func (e *testSSHExec) WriteFile(remotePath string, data []byte, _ os.FileMode) error {
+	if e.writtenFiles == nil {
+		e.writtenFiles = make(map[string]string)
+	}
+	e.writtenFiles[remotePath] = string(data)
+	return nil
+}
+
+func (e *testSSHExec) MkdirAll(_ string) error { return nil }
+func (e *testSSHExec) Close() error            { return nil }
+
+// TestSSHKeyUtilsAndNodesFullFlow 验证 SSH 密钥生成/校验以及节点列表、详情、添加、密码拦截、编辑、SSH 测试、BIRD 初始化与删除全流程.
+func TestSSHKeyUtilsAndNodesFullFlow(t *testing.T) {
+	srv := newTestServer(t, nil)
+	mockExec := &testSSHExec{}
+	srv.SetDeployer(deployer.New(
+		filepath.Join("..", "template", "bird"),
+		[]string{"rpki1.dn42.us:8082"},
+		func(_ context.Context, _ sshclient.ConnectConfig) (sshclient.Executor, error) {
+			return mockExec, nil
+		},
+	))
+
+	// 注册管理员和普通用户并登录.
+	_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
+		"username": "nodeadmin",
+		"password": "AdminPassword123!",
+		"email":    "admin@dn42.example",
+	})
+	_, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
+		"username": "nodeuser",
+		"password": "UserPassword123!",
+		"email":    "user@dn42.example",
+	})
+	_, adminLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "nodeadmin",
+		"password": "AdminPassword123!",
+	})
+	adminToken := adminLogin.Data.(map[string]any)["token"].(string)
+
+	_, userLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "nodeuser",
+		"password": "UserPassword123!",
+	})
+	userToken := userLogin.Data.(map[string]any)["token"].(string)
+
+	// 1. 普通用户调用管理员工具接口应被 403 拒绝.
+	code, _ := doJSONRequest(t, srv, http.MethodGet, "/api/v1/utils/sshKey/algorithms", userToken, nil)
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for user accessing sshKey algorithms, got %d", code)
+	}
+
+	// 2. 管理员查询支持的 SSH 密钥算法并生成托管密钥.
+	code, algoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/utils/sshKey/algorithms", adminToken, nil)
+	if code != http.StatusOK || algoResp.Data.(map[string]any)["defaultAlgorithm"] != "ed25519" {
+		t.Fatalf("unexpected sshKey algorithms response: code=%d resp=%+v", code, algoResp)
+	}
+
+	code, genResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/utils/sshKey/generate", adminToken, map[string]any{
+		"algorithm":     "ed25519",
+		"comment":       "edge-hk",
+		"saveAsManaged": true,
+	})
+	if code != http.StatusOK || !genResp.Success {
+		t.Fatalf("managed ssh key generate failed: code=%d resp=%+v", code, genResp)
+	}
+	genData := genResp.Data.(map[string]any)
+	sshKeyID := genData["sshKeyId"].(string)
+	if sshKeyID == "" || genData["privateKey"] != nil {
+		t.Fatalf("managed key response must contain sshKeyId and omit privateKey: %+v", genData)
+	}
+
+	// 3. 无状态生成并调用 validate 接口校验私钥.
+	code, statelessResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/utils/sshKey/generate", adminToken, map[string]any{
+		"algorithm":     "ecdsa",
+		"curve":         "P256",
+		"saveAsManaged": false,
+	})
+	if code != http.StatusOK || !statelessResp.Success {
+		t.Fatalf("stateless ssh key generate failed: code=%d resp=%+v", code, statelessResp)
+	}
+	statelessPriv := statelessResp.Data.(map[string]any)["privateKey"].(string)
+
+	code, valResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/utils/sshKey/validate", adminToken, map[string]any{
+		"privateKey": statelessPriv,
+	})
+	if code != http.StatusOK || valResp.Data.(map[string]any)["valid"] != true {
+		t.Fatalf("sshKey validate failed: code=%d resp=%+v", code, valResp)
+	}
+
+	wgPub := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	wgPriv := base64.StdEncoding.EncodeToString(make([]byte, 32))
+
+	// 4. 添加节点时严禁传入 sshPassword.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/nodes/add", adminToken, map[string]any{
+		"name":        "bad-node",
+		"sshPassword": "forbidden",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when sshPassword is provided, got %d", code)
+	}
+
+	// 5. 使用托管 sshKeyId 添加节点并自动初始化 BIRD 2.
+	code, addResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/nodes/add", adminToken, map[string]any{
+		"name":           "hk-edge-01",
+		"region":         "AP-HK",
+		"sshHost":        "203.0.113.10",
+		"sshPort":        22,
+		"sshUser":        "root",
+		"sshKeyId":       sshKeyID,
+		"dn42Asn":        "AS4242421234",
+		"publicIpv4":     "203.0.113.10",
+		"localDn42Ipv4":  "172.22.100.1",
+		"localDn42Ipv6":  "fd42:4242:1234::1",
+		"localLinkLocal": "fe80::1",
+		"dn42OwnNetsV4":  []string{"172.22.100.0/24"},
+		"dn42OwnNetsV6":  []string{"fd42:4242:1234::/48"},
+		"intraNetsV4":    []string{"192.168.1.0/24"},
+		"wgPubKey":       wgPub,
+		"wgPrivKey":      wgPriv,
+		"portRangeStart": 20000,
+		"portRangeEnd":   29999,
+		"maxPeers":       100,
+	})
+	if code != http.StatusOK || !addResp.Success {
+		t.Fatalf("nodes/add failed: code=%d resp=%+v", code, addResp)
+	}
+	addData := addResp.Data.(map[string]any)
+	nodeID := int64(addData["nodeId"].(float64))
+	if addData["birdInitialized"] != true || len(mockExec.writtenFiles) != 10 {
+		t.Fatalf("expected auto BIRD init to succeed and write 10 files: data=%+v files=%d", addData, len(mockExec.writtenFiles))
+	}
+
+	// 6. 公开访问 /nodes/list (none 权限) 与已登录访问 /nodes/getInfo (不泄露私钥).
+	code, listResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/nodes/list", "", nil)
+	if code != http.StatusOK || len(listResp.Data.(map[string]any)["nodes"].([]any)) != 1 {
+		t.Fatalf("public nodes/list failed: code=%d resp=%+v", code, listResp)
+	}
+
+	code, userInfoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/nodes/getInfo?nodeId=1", userToken, nil)
+	if code != http.StatusOK || !userInfoResp.Success {
+		t.Fatalf("user nodes/getInfo failed: code=%d resp=%+v", code, userInfoResp)
+	}
+	userNodeInfo := userInfoResp.Data.(map[string]any)["nodeInfo"].(map[string]any)
+	if userNodeInfo["wgPrivKey"] != nil || userNodeInfo["sshHost"] != nil {
+		t.Fatalf("regular user nodeInfo leaked sensitive fields: %+v", userNodeInfo)
+	}
+
+	// 7. 管理员编辑节点切换维护模式并轮换为自定义私钥.
+	code, editResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/nodes/edit", adminToken, map[string]any{
+		"nodeId":        nodeID,
+		"status":        "maintenance",
+		"maxPeers":      120,
+		"sshPrivateKey": statelessPriv,
+	})
+	if code != http.StatusOK || !editResp.Success {
+		t.Fatalf("nodes/edit failed: code=%d resp=%+v", code, editResp)
+	}
+
+	// 8. 测试 SSH 连通性与手动 initBird.
+	code, testResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/nodes/testSsh", adminToken, map[string]any{
+		"nodeId": nodeID,
+	})
+	if code != http.StatusOK || !strings.Contains(testResp.Data.(map[string]any)["birdVersion"].(string), "2.16.1") {
+		t.Fatalf("nodes/testSsh failed: code=%d resp=%+v", code, testResp)
+	}
+
+	code, initResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/nodes/initBird", adminToken, map[string]any{
+		"nodeId": nodeID,
+	})
+	if code != http.StatusOK || initResp.Data.(map[string]any)["birdInitialized"] != true {
+		t.Fatalf("nodes/initBird failed: code=%d resp=%+v", code, initResp)
+	}
+
+	// 9. 删除节点并确认列表清空.
+	code, delResp := doJSONRequest(t, srv, http.MethodDelete, "/api/v1/nodes/delete", adminToken, map[string]any{
+		"nodeId": nodeID,
+	})
+	if code != http.StatusOK || !delResp.Success {
+		t.Fatalf("nodes/delete failed: code=%d resp=%+v", code, delResp)
+	}
+	_, listAfter := doJSONRequest(t, srv, http.MethodGet, "/api/v1/nodes/list", "", nil)
+	if len(listAfter.Data.(map[string]any)["nodes"].([]any)) != 0 {
+		t.Fatalf("expected 0 nodes after deletion: %+v", listAfter.Data)
+	}
+}

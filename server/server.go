@@ -14,6 +14,7 @@ import (
 	"autopeer/auth"
 	"autopeer/config"
 	"autopeer/database"
+	"autopeer/deployer"
 	"autopeer/postLog"
 )
 
@@ -43,6 +44,7 @@ type Server struct {
 	db            *database.Controller
 	tokens        *auth.TokenManager
 	oauthRegistry *auth.OAuthRegistry
+	deployer      *deployer.Deployer
 	authLimiter   *authRateLimiter
 	mux           *http.ServeMux
 	peerCleanup   PeerCleanupHook
@@ -57,16 +59,28 @@ func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager,
 			oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.OAuthCallbackURL(), nil))
 		}
 	}
+	var defaultRPKI []string
+	if cfg != nil {
+		defaultRPKI = cfg.DN42.DefaultRPKIServers
+	}
 	s := &Server{
 		cfg:           cfg,
 		db:            db,
 		tokens:        tokens,
 		oauthRegistry: oauthRegistry,
+		deployer:      deployer.New("", defaultRPKI, nil),
 		authLimiter:   newAuthRateLimiter(30, time.Minute),
 		mux:           http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s
+}
+
+// SetDeployer 替换远程节点 SSH/BIRD 部署器实例 (便于测试注入自定义 SSH 拨号器或模板路径).
+func (s *Server) SetDeployer(d *deployer.Deployer) {
+	if d != nil {
+		s.deployer = d
+	}
 }
 
 // SetPeerCleanupHook 注册注销用户前清理远端节点 Peer 配置的回调函数.
@@ -99,6 +113,20 @@ func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodPut, "/user/edit", "user/edit", false, s.handleUserEdit)
 	s.registerRoute(http.MethodPost, "/user/bindAsn", "user/bindAsn", false, s.handleUserBindASN)
 	s.registerRoute(http.MethodDelete, "/user/destroy", "user/destroy", false, s.handleUserDestroy)
+
+	// 节点管理 (nodes)
+	s.registerRoute(http.MethodGet, "/nodes/list", "nodes/list", false, s.handleNodesList)
+	s.registerRoute(http.MethodGet, "/nodes/getInfo", "nodes/getInfo", false, s.handleNodesGetInfo)
+	s.registerRoute(http.MethodPost, "/nodes/add", "nodes/add", false, s.handleNodesAdd)
+	s.registerRoute(http.MethodPut, "/nodes/edit", "nodes/edit", false, s.handleNodesEdit)
+	s.registerRoute(http.MethodDelete, "/nodes/delete", "nodes/delete", false, s.handleNodesDelete)
+	s.registerRoute(http.MethodPost, "/nodes/testSsh", "nodes/testSsh", false, s.handleNodesTestSSH)
+	s.registerRoute(http.MethodPost, "/nodes/initBird", "nodes/initBird", false, s.handleNodesInitBird)
+
+	// 工具接口 (utils)
+	s.registerRoute(http.MethodGet, "/utils/sshKey/algorithms", "utils/sshKey/algorithms", false, s.handleSSHKeyAlgorithms)
+	s.registerRoute(http.MethodPost, "/utils/sshKey/generate", "utils/sshKey/generate", false, s.handleSSHKeyGenerate)
+	s.registerRoute(http.MethodPost, "/utils/sshKey/validate", "utils/sshKey/validate", false, s.handleSSHKeyValidate)
 
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
