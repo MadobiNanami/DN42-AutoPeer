@@ -4,6 +4,10 @@ import AuthView from '../views/AuthView.vue'
 import OAuthCallbackView from '../views/OAuthCallbackView.vue'
 import AppShell from '../components/AppShell.vue'
 import NodesView from '../views/NodesView.vue'
+import PeersView from '../views/PeersView.vue'
+import ProbeView from '../views/ProbeView.vue'
+import WireGuardView from '../views/WireGuardView.vue'
+import SystemView from '../views/SystemView.vue'
 import AsnView from '../views/AsnView.vue'
 import SshKeysView from '../views/SshKeysView.vue'
 import AccountView from '../views/AccountView.vue'
@@ -32,12 +36,22 @@ const routes = [
     path: '/',
     component: AppShell,
     meta: { requiresAuth: true },
-    redirect: '/asns',
+    redirect: '/peers',
     children: [
+      {
+        path: 'peers',
+        name: 'peers',
+        component: PeersView
+      },
       {
         path: 'nodes',
         name: 'nodes',
         component: NodesView
+      },
+      {
+        path: 'probe',
+        name: 'probe',
+        component: ProbeView
       },
       {
         path: 'asns',
@@ -45,9 +59,21 @@ const routes = [
         component: AsnView
       },
       {
+        path: 'wg',
+        name: 'wg',
+        component: WireGuardView,
+        meta: { requiresAdmin: true }
+      },
+      {
         path: 'ssh-keys',
         name: 'ssh-keys',
         component: SshKeysView,
+        meta: { requiresAdmin: true }
+      },
+      {
+        path: 'system',
+        name: 'system',
+        component: SystemView,
         meta: { requiresAdmin: true }
       },
       {
@@ -97,7 +123,7 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.guestOnly && authed) {
-    return '/asns'
+    return '/peers'
   }
 
   return true

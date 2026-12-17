@@ -1,0 +1,531 @@
+<!-- 本页面为管理员专属系统运维页, 提供全局配置热更新、僵尸 Peer 清理调度与审计日志分页检索. -->
+<template>
+  <div class="page-stack">
+    <!-- 全局系统设置 -->
+    <section class="section-block">
+      <div class="section-head">
+        <div>
+          <h1>System settings</h1>
+          <p class="muted">
+            Configure the public domain, zombie peer cleanup threshold, default RPKI servers, and Kioubit OAuth credentials.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="btn btn-secondary"
+          :disabled="loadingSettings"
+          @click="loadSettings"
+        >
+          {{ loadingSettings ? 'Reloading...' : 'Reload' }}
+        </button>
+      </div>
+
+      <div v-if="settingsError" class="notice notice-error block-gap" role="alert">
+        {{ settingsError }}
+      </div>
+
+      <form class="settings-form" @submit.prevent="saveSettings">
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label" for="sys-domain">Public domain</label>
+            <input
+              id="sys-domain"
+              v-model.trim="settingsForm.domain"
+              class="input mono"
+              placeholder="https://autopeer.example.com"
+            />
+            <span class="field-hint">
+              OAuth callback URL: <span class="mono">{{ derivedCallbackUrl }}</span>
+            </span>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="sys-zombie">Zombie cleanup threshold (days)</label>
+            <input
+              id="sys-zombie"
+              v-model.number="settingsForm.zombieDays"
+              type="number"
+              min="1"
+              max="365"
+              class="input mono"
+              required
+            />
+            <span class="field-hint">Active peers inactive beyond this threshold are suspended and have ports released.</span>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="sys-rpki">Default RPKI servers (one host:port per line or comma-separated)</label>
+          <textarea
+            id="sys-rpki"
+            v-model="settingsForm.rpkiText"
+            class="input mono textarea"
+            rows="3"
+            placeholder="rpki1.dn42.us:8082"
+          ></textarea>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label" for="sys-oauth-id">Kioubit OAuth client ID</label>
+            <input
+              id="sys-oauth-id"
+              v-model.trim="settingsForm.kioubitClientId"
+              class="input mono"
+              placeholder="client-id"
+            />
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="sys-oauth-secret">Kioubit OAuth client secret</label>
+            <input
+              id="sys-oauth-secret"
+              v-model.trim="settingsForm.kioubitClientSecret"
+              type="password"
+              class="input mono"
+              :placeholder="secretConfigured ? 'Configured (leave blank to keep current)' : 'Enter client secret'"
+            />
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="field">
+            <label class="field-label" for="sys-auth-url">Kioubit authorize URL</label>
+            <input id="sys-auth-url" v-model.trim="settingsForm.kioubitAuthUrl" class="input mono" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="sys-token-url">Kioubit token URL</label>
+            <input id="sys-token-url" v-model.trim="settingsForm.kioubitTokenUrl" class="input mono" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="sys-userinfo-url">Kioubit userinfo URL</label>
+            <input id="sys-userinfo-url" v-model.trim="settingsForm.kioubitUserInfoUrl" class="input mono" />
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" :disabled="savingSettings">
+            {{ savingSettings ? 'Saving...' : 'Save settings' }}
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 僵尸 Peer 清理 -->
+    <section class="section-block">
+      <div class="section-head">
+        <div>
+          <h2>Zombie peer cleanup</h2>
+          <p class="muted">
+            Preview or suspend active peers whose WireGuard handshake and BGP session have been stale for more than {{ settingsForm.zombieDays }} days.
+          </p>
+        </div>
+        <div class="head-actions">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="cleanupRunning"
+            @click="runCleanup(true)"
+          >
+            {{ cleanupRunning && cleanupDry ? 'Scanning...' : 'Run dry scan' }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-danger"
+            :disabled="cleanupRunning"
+            @click="runCleanup(false)"
+          >
+            {{ cleanupRunning && !cleanupDry ? 'Cleaning...' : 'Suspend stale peers' }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="cleanupError" class="notice notice-error block-gap" role="alert">
+        {{ cleanupError }}
+      </div>
+
+      <div v-if="cleanupResult" class="block-gap">
+        <div class="notice" :class="cleanupResult.affectedCount > 0 ? 'notice-warn' : 'notice-ok'">
+          {{ cleanupResult.dryRun ? 'Dry scan complete' : 'Cleanup complete' }}:
+          {{ cleanupResult.affectedCount }} stale peer(s) matched (threshold: {{ cleanupResult.thresholdDays }} days).
+        </div>
+
+        <div v-if="cleanupResult.affectedPeers?.length > 0" class="data-table-wrap table-top-gap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Peer ID</th>
+                <th>ASN</th>
+                <th>Interface</th>
+                <th>Last active</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="p in cleanupResult.affectedPeers" :key="p.peerId">
+                <td class="mono">#{{ p.peerId }}</td>
+                <td class="mono">AS{{ p.asn }}</td>
+                <td class="mono">{{ p.ifName }}</td>
+                <td class="mono muted">{{ formatTime(p.lastActiveAt) }}</td>
+                <td><span class="badge">{{ p.action }}</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 审计日志 -->
+    <section class="section-block">
+      <div class="section-head">
+        <div>
+          <h2>Audit log</h2>
+          <p class="muted">
+            Chronological record of authentication, node provisioning, peer lifecycle, and SSH deployment events.
+          </p>
+        </div>
+        <div class="head-actions">
+          <select
+            v-model="auditTargetType"
+            class="input audit-filter"
+            aria-label="Filter by target type"
+            @change="resetAuditPage"
+          >
+            <option value="">All target types</option>
+            <option value="user">user</option>
+            <option value="node">node</option>
+            <option value="peer">peer</option>
+            <option value="wg">wg</option>
+            <option value="ssh_key">ssh_key</option>
+            <option value="system">system</option>
+          </select>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="loadingAudit"
+            @click="loadAuditLogs"
+          >
+            {{ loadingAudit ? 'Loading...' : 'Refresh' }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="auditError" class="notice notice-error block-gap" role="alert">
+        {{ auditError }}
+      </div>
+
+      <div v-if="!loadingAudit && auditLogs.length === 0" class="empty-state">
+        <p class="empty-title">No audit entries match this filter</p>
+      </div>
+
+      <div v-else-if="auditLogs.length > 0">
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Action</th>
+                <th>Target</th>
+                <th>User</th>
+                <th>Result</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="entry in auditLogs" :key="entry.id">
+                <td class="mono muted time-cell">{{ formatTime(entry.createdAt) }}</td>
+                <td class="mono">{{ entry.action }}</td>
+                <td class="mono">{{ entry.targetType }}#{{ entry.targetId }}</td>
+                <td class="mono">#{{ entry.userId }}</td>
+                <td>
+                  <span class="badge" :class="entry.success ? 'badge-ok' : 'badge-danger'">
+                    {{ entry.success ? 'OK' : 'Failed' }}
+                  </span>
+                </td>
+                <td class="mono detail-cell">{{ entry.detail || '-' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="pager">
+          <span class="muted mono">
+            Page {{ auditPage }} of {{ totalPages }} ({{ auditTotal }} total)
+          </span>
+          <div class="head-actions">
+            <button
+              type="button"
+              class="btn btn-secondary btn-compact"
+              :disabled="auditPage <= 1 || loadingAudit"
+              @click="changeAuditPage(auditPage - 1)"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-compact"
+              :disabled="auditPage >= totalPages || loadingAudit"
+              @click="changeAuditPage(auditPage + 1)"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { systemApi } from '../api/system.js'
+import { pushToast } from '../utils/toast.js'
+
+const loadingSettings = ref(false)
+const savingSettings = ref(false)
+const settingsError = ref('')
+const secretConfigured = ref(false)
+
+const settingsForm = reactive({
+  domain: '',
+  zombieDays: 30,
+  rpkiText: '',
+  kioubitClientId: '',
+  kioubitClientSecret: '',
+  kioubitAuthUrl: '',
+  kioubitTokenUrl: '',
+  kioubitUserInfoUrl: ''
+})
+
+const cleanupRunning = ref(false)
+const cleanupDry = ref(true)
+const cleanupError = ref('')
+const cleanupResult = ref(null)
+
+const loadingAudit = ref(false)
+const auditError = ref('')
+const auditLogs = ref([])
+const auditTotal = ref(0)
+const auditPage = ref(1)
+const auditPageSize = 20
+const auditTargetType = ref('')
+
+const totalPages = computed(() => Math.max(1, Math.ceil(auditTotal.value / auditPageSize)))
+
+const derivedCallbackUrl = computed(() => {
+  const raw = settingsForm.domain.trim().replace(/\/+$/, '')
+  if (!raw) return '/oauth/callback'
+  const base = raw.includes('://') ? raw : `https://${raw}`
+  return `${base}/oauth/callback`
+})
+
+function formatTime(iso) {
+  if (!iso) return '-'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toISOString().replace('T', ' ').slice(0, 19)
+}
+
+async function loadSettings() {
+  loadingSettings.value = true
+  settingsError.value = ''
+  try {
+    const res = await systemApi.getSettings()
+    const s = res.data?.settings || {}
+    settingsForm.domain = s.domain || ''
+    settingsForm.zombieDays = s.zombieDays || 30
+    settingsForm.rpkiText = (s.defaultRpkiServers || []).join('\n')
+    settingsForm.kioubitClientId = s.kioubitClientId || ''
+    settingsForm.kioubitClientSecret = ''
+    settingsForm.kioubitAuthUrl = s.kioubitAuthUrl || ''
+    settingsForm.kioubitTokenUrl = s.kioubitTokenUrl || ''
+    settingsForm.kioubitUserInfoUrl = s.kioubitUserInfoUrl || ''
+    secretConfigured.value = Boolean(s.kioubitClientSecretConfigured)
+  } catch (err) {
+    settingsError.value = err.message || 'Failed to load system settings'
+  } finally {
+    loadingSettings.value = false
+  }
+}
+
+async function saveSettings() {
+  savingSettings.value = true
+  settingsError.value = ''
+  try {
+    const rpkiServers = settingsForm.rpkiText
+      .split(/[\n,]/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+
+    const payload = {
+      domain: settingsForm.domain,
+      zombieDays: Number(settingsForm.zombieDays),
+      defaultRpkiServers: rpkiServers,
+      kioubitClientId: settingsForm.kioubitClientId,
+      kioubitAuthUrl: settingsForm.kioubitAuthUrl,
+      kioubitTokenUrl: settingsForm.kioubitTokenUrl,
+      kioubitUserInfoUrl: settingsForm.kioubitUserInfoUrl
+    }
+    if (settingsForm.kioubitClientSecret) {
+      payload.kioubitClientSecret = settingsForm.kioubitClientSecret
+    }
+
+    const res = await systemApi.updateSettings(payload)
+    const s = res.data?.settings || {}
+    secretConfigured.value = Boolean(s.kioubitClientSecretConfigured)
+    settingsForm.kioubitClientSecret = ''
+    pushToast('Settings saved', 'ok')
+    await loadAuditLogs()
+  } catch (err) {
+    settingsError.value = err.message || 'Failed to save settings'
+  } finally {
+    savingSettings.value = false
+  }
+}
+
+async function runCleanup(dryRun) {
+  cleanupRunning.value = true
+  cleanupDry.value = dryRun
+  cleanupError.value = ''
+  try {
+    const res = await systemApi.cleanupZombies(dryRun)
+    cleanupResult.value = res.data
+    pushToast(dryRun ? 'Dry scan completed' : 'Stale peers suspended', 'ok')
+    if (!dryRun) {
+      await loadAuditLogs()
+    }
+  } catch (err) {
+    cleanupError.value = err.message || 'Zombie cleanup failed'
+  } finally {
+    cleanupRunning.value = false
+  }
+}
+
+async function loadAuditLogs() {
+  loadingAudit.value = true
+  auditError.value = ''
+  try {
+    const params = { page: auditPage.value, pageSize: auditPageSize }
+    if (auditTargetType.value) {
+      params.targetType = auditTargetType.value
+    }
+    const res = await systemApi.auditLog(params)
+    auditLogs.value = res.data?.logs || []
+    auditTotal.value = res.data?.total || 0
+  } catch (err) {
+    auditError.value = err.message || 'Failed to load audit logs'
+  } finally {
+    loadingAudit.value = false
+  }
+}
+
+function resetAuditPage() {
+  auditPage.value = 1
+  loadAuditLogs()
+}
+
+function changeAuditPage(nextPage) {
+  auditPage.value = nextPage
+  loadAuditLogs()
+}
+
+onMounted(() => {
+  loadSettings()
+  loadAuditLogs()
+})
+</script>
+
+<style scoped>
+.head-actions,
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.textarea {
+  min-height: 78px;
+  resize: vertical;
+  font-size: 0.85rem;
+}
+
+.block-gap {
+  margin-bottom: 16px;
+}
+
+.table-top-gap {
+  margin-top: 12px;
+}
+
+.audit-filter {
+  width: 170px;
+}
+
+.time-cell {
+  white-space: nowrap;
+  font-size: 0.82rem;
+}
+
+.detail-cell {
+  font-size: 0.82rem;
+  max-width: 340px;
+  word-break: break-word;
+}
+
+.badge-danger {
+  border-color: #f3c4c0;
+  background-color: var(--danger-soft);
+  color: var(--danger);
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 0.875rem;
+}
+
+.btn-compact {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 0.825rem;
+}
+
+.empty-state {
+  padding: 28px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.empty-title {
+  font-weight: 600;
+}
+
+@media (max-width: 820px) {
+  .grid-2,
+  .grid-3 {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

@@ -1,0 +1,586 @@
+<!-- 本页面为管理员专属 WireGuard 接口运维页, 支持按节点查看接口列表、检视配置与运行态、创建/编辑、热重载与删除接口. -->
+<template>
+  <div class="page-stack">
+    <section class="section-block">
+      <div class="section-head">
+        <div>
+          <h1>WireGuard interfaces</h1>
+          <p class="muted">
+            Inspect, create, hot-reload, or remove WireGuard interfaces directly on managed edge nodes.
+          </p>
+        </div>
+        <div class="head-actions">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="loading || !selectedNodeId"
+            @click="loadInterfaces"
+          >
+            {{ loading ? 'Refreshing...' : 'Refresh' }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary"
+            :disabled="!selectedNodeId"
+            @click="openCreateForm"
+          >
+            {{ showForm && formMode === 'create' ? 'Close form' : 'Create interface' }}
+          </button>
+        </div>
+      </div>
+
+      <div class="node-selector">
+        <div class="field selector-field">
+          <label class="field-label" for="wg-node-select">Target edge node</label>
+          <select
+            id="wg-node-select"
+            v-model.number="selectedNodeId"
+            class="input"
+            @change="handleNodeChange"
+          >
+            <option :value="0" disabled>Select a node</option>
+            <option v-for="n in nodes" :key="n.id" :value="n.id">
+              {{ n.name }} ({{ n.region }}, {{ n.status }})
+            </option>
+          </select>
+        </div>
+      </div>
+
+      <div v-if="tableError" class="notice notice-error block-gap" role="alert">
+        {{ tableError }}
+      </div>
+
+      <!-- 创建或编辑 WireGuard 接口表单 -->
+      <form v-if="showForm" class="form-panel" @submit.prevent="submitForm">
+        <div class="panel-head">
+          <h2>{{ formMode === 'create' ? 'Create WireGuard interface' : `Edit ${form.ifName}` }}</h2>
+          <button type="button" class="btn btn-secondary btn-compact" @click="closeForm">
+            Cancel
+          </button>
+        </div>
+
+        <div v-if="formError" class="notice notice-error block-gap" role="alert">
+          {{ formError }}
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label" for="wg-ifname">Interface name</label>
+            <input
+              id="wg-ifname"
+              v-model.trim="form.ifName"
+              class="input mono"
+              placeholder="wg_custom1"
+              :disabled="formMode === 'edit'"
+              required
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="wg-port">Listen port (UDP)</label>
+            <input
+              id="wg-port"
+              v-model.number="form.listenPort"
+              type="number"
+              min="1"
+              max="65535"
+              class="input mono"
+              placeholder="25000"
+              :required="formMode === 'create'"
+            />
+          </div>
+        </div>
+
+        <div v-if="formMode === 'create'" class="grid-2">
+          <div class="field">
+            <label class="field-label" for="wg-priv">Interface private key</label>
+            <input
+              id="wg-priv"
+              v-model.trim="form.privateKey"
+              class="input mono"
+              placeholder="44-character base64 private key"
+              required
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="wg-addr">Local interface address (optional)</label>
+            <input
+              id="wg-addr"
+              v-model.trim="form.address"
+              class="input mono"
+              placeholder="172.22.100.1/32, fe80::1/64"
+            />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div v-if="formMode === 'create'" class="field">
+            <label class="field-label" for="wg-peer-pub">Peer public key</label>
+            <input
+              id="wg-peer-pub"
+              v-model.trim="form.peerPubKey"
+              class="input mono"
+              placeholder="44-character base64 public key"
+              required
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="wg-peer-ep">Peer endpoint</label>
+            <input
+              id="wg-peer-ep"
+              v-model.trim="form.peerEndpoint"
+              class="input mono"
+              placeholder="198.51.100.30:51820"
+            />
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="wg-allowed">Allowed IPs</label>
+          <input
+            id="wg-allowed"
+            v-model.trim="form.allowedIps"
+            class="input mono"
+            placeholder="10.0.0.0/8, 172.20.0.0/14, fd00::/8, fe80::/64"
+          />
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" :disabled="submitting">
+            {{ submitting ? 'Applying...' : formMode === 'create' ? 'Create interface' : 'Save and reload' }}
+          </button>
+        </div>
+      </form>
+
+      <!-- 接口列表 -->
+      <div v-if="!selectedNodeId && !loading" class="empty-state">
+        <p class="empty-title">Select an edge node</p>
+        <p class="muted">Choose a managed node above to list its WireGuard interfaces.</p>
+      </div>
+
+      <div v-else-if="!loading && interfaces.length === 0" class="empty-state">
+        <p class="empty-title">No WireGuard interfaces found on this node</p>
+        <p class="muted">Interfaces under /etc/wireguard/*.conf will appear here.</p>
+      </div>
+
+      <div v-else-if="interfaces.length > 0" class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Interface</th>
+              <th>Listen port</th>
+              <th>Linked ASN</th>
+              <th>Peer public key</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="iface in interfaces" :key="iface.ifName">
+              <td class="mono strong-cell">{{ iface.ifName }}</td>
+              <td class="mono">{{ iface.listenPort || '-' }}</td>
+              <td class="mono">
+                {{ iface.peerAsn ? `AS${iface.peerAsn}` : '-' }}
+              </td>
+              <td class="mono key-cell">{{ iface.peerPubKey || '-' }}</td>
+              <td>
+                <span class="badge" :class="iface.status === 'up' ? 'badge-ok' : ''">
+                  {{ iface.status }}
+                </span>
+              </td>
+              <td>
+                <div class="row-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-compact"
+                    @click="inspectInterface(iface.ifName)"
+                  >
+                    Inspect
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-compact"
+                    @click="openEditForm(iface)"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-compact"
+                    :disabled="busyIf === iface.ifName"
+                    @click="reloadInterface(iface.ifName)"
+                  >
+                    {{ busyIf === iface.ifName && busyAction === 'reload' ? 'Reloading...' : 'Reload' }}
+                  </button>
+                  <template v-if="pendingDeleteIf !== iface.ifName">
+                    <button
+                      type="button"
+                      class="btn btn-ghost-danger"
+                      @click="pendingDeleteIf = iface.ifName"
+                    >
+                      Delete
+                    </button>
+                  </template>
+                  <template v-else>
+                    <button
+                      type="button"
+                      class="btn btn-danger btn-compact"
+                      :disabled="busyIf === iface.ifName"
+                      @click="confirmDelete(iface.ifName)"
+                    >
+                      {{ busyIf === iface.ifName && busyAction === 'delete' ? 'Deleting...' : 'Confirm' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-compact"
+                      @click="pendingDeleteIf = null"
+                    >
+                      Cancel
+                    </button>
+                  </template>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 接口配置与运行态检视面板 -->
+    <section v-if="inspectIfName" class="section-block">
+      <div class="section-head">
+        <div>
+          <h2>Inspect <span class="mono">{{ inspectIfName }}</span></h2>
+          <p class="muted">
+            Current configuration file and live wg show output from the edge router.
+          </p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-compact" @click="inspectIfName = ''">
+          Close
+        </button>
+      </div>
+
+      <div v-if="inspectError" class="notice notice-error block-gap" role="alert">
+        {{ inspectError }}
+      </div>
+      <div v-else-if="inspectLoading" class="muted">Loading interface details...</div>
+      <div v-else-if="inspectDetail" class="inspect-grid">
+        <div class="code-block-wrap">
+          <div class="code-bar"><span>/etc/wireguard/{{ inspectIfName }}.conf</span></div>
+          <pre class="code-plate mono">{{ inspectDetail.configContent }}</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-bar"><span>wg show {{ inspectIfName }}</span></div>
+          <pre class="code-plate mono">{{ inspectDetail.runtimeDump || 'Interface is down or has no runtime output.' }}</pre>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
+
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import { nodesApi } from '../api/nodes.js'
+import { wgApi } from '../api/wg.js'
+import { pushToast } from '../utils/toast.js'
+
+const nodes = ref([])
+const selectedNodeId = ref(0)
+const interfaces = ref([])
+const loading = ref(false)
+const tableError = ref('')
+
+const showForm = ref(false)
+const formMode = ref('create')
+const submitting = ref(false)
+const formError = ref('')
+const form = reactive({
+  ifName: '',
+  listenPort: 25000,
+  privateKey: '',
+  address: '',
+  peerPubKey: '',
+  peerEndpoint: '',
+  allowedIps: '10.0.0.0/8, 172.20.0.0/14, fd00::/8, fe80::/64'
+})
+
+const busyIf = ref('')
+const busyAction = ref('')
+const pendingDeleteIf = ref(null)
+
+const inspectIfName = ref('')
+const inspectLoading = ref(false)
+const inspectError = ref('')
+const inspectDetail = ref(null)
+
+async function initNodes() {
+  try {
+    const res = await nodesApi.list()
+    nodes.value = res.data?.nodes || []
+    if (nodes.value.length > 0) {
+      selectedNodeId.value = nodes.value[0].id
+      await loadInterfaces()
+    }
+  } catch (err) {
+    tableError.value = err.message || 'Failed to load nodes'
+  }
+}
+
+async function handleNodeChange() {
+  inspectIfName.value = ''
+  closeForm()
+  await loadInterfaces()
+}
+
+async function loadInterfaces() {
+  if (!selectedNodeId.value) return
+  loading.value = true
+  tableError.value = ''
+  try {
+    const res = await wgApi.list(selectedNodeId.value)
+    interfaces.value = res.data?.interfaces || []
+  } catch (err) {
+    interfaces.value = []
+    tableError.value = err.message || 'Failed to list WireGuard interfaces'
+  } finally {
+    loading.value = false
+  }
+}
+
+function openCreateForm() {
+  if (showForm.value && formMode.value === 'create') {
+    closeForm()
+    return
+  }
+  formMode.value = 'create'
+  formError.value = ''
+  form.ifName = ''
+  form.listenPort = 25000
+  form.privateKey = ''
+  form.address = ''
+  form.peerPubKey = ''
+  form.peerEndpoint = ''
+  form.allowedIps = '10.0.0.0/8, 172.20.0.0/14, fd00::/8, fe80::/64'
+  showForm.value = true
+}
+
+function openEditForm(iface) {
+  formMode.value = 'edit'
+  formError.value = ''
+  form.ifName = iface.ifName
+  form.listenPort = iface.listenPort || 0
+  form.peerEndpoint = ''
+  form.allowedIps = ''
+  showForm.value = true
+}
+
+function closeForm() {
+  showForm.value = false
+  formError.value = ''
+}
+
+async function submitForm() {
+  formError.value = ''
+  submitting.value = true
+  try {
+    if (formMode.value === 'create') {
+      await wgApi.create({
+        nodeId: Number(selectedNodeId.value),
+        ifName: form.ifName,
+        listenPort: Number(form.listenPort),
+        privateKey: form.privateKey,
+        address: form.address,
+        peerPubKey: form.peerPubKey,
+        peerEndpoint: form.peerEndpoint,
+        allowedIps: form.allowedIps
+      })
+      pushToast('Interface created', 'ok')
+    } else {
+      await wgApi.edit({
+        nodeId: Number(selectedNodeId.value),
+        ifName: form.ifName,
+        listenPort: Number(form.listenPort || 0),
+        peerEndpoint: form.peerEndpoint,
+        allowedIps: form.allowedIps
+      })
+      pushToast('Interface updated', 'ok')
+    }
+    closeForm()
+    await loadInterfaces()
+  } catch (err) {
+    formError.value = err.message || 'WireGuard operation failed'
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function inspectInterface(ifName) {
+  inspectIfName.value = ifName
+  inspectLoading.value = true
+  inspectError.value = ''
+  inspectDetail.value = null
+  try {
+    const res = await wgApi.getInfo(selectedNodeId.value, ifName)
+    inspectDetail.value = res.data
+  } catch (err) {
+    inspectError.value = err.message || 'Failed to inspect interface'
+  } finally {
+    inspectLoading.value = false
+  }
+}
+
+async function reloadInterface(ifName) {
+  busyIf.value = ifName
+  busyAction.value = 'reload'
+  tableError.value = ''
+  try {
+    await wgApi.reload(selectedNodeId.value, ifName)
+    pushToast(`Reloaded ${ifName}`, 'ok')
+    if (inspectIfName.value === ifName) {
+      await inspectInterface(ifName)
+    }
+  } catch (err) {
+    tableError.value = err.message || 'Failed to reload interface'
+  } finally {
+    busyIf.value = ''
+    busyAction.value = ''
+  }
+}
+
+async function confirmDelete(ifName) {
+  busyIf.value = ifName
+  busyAction.value = 'delete'
+  tableError.value = ''
+  try {
+    await wgApi.remove(selectedNodeId.value, ifName)
+    pendingDeleteIf.value = null
+    if (inspectIfName.value === ifName) {
+      inspectIfName.value = ''
+    }
+    pushToast(`Deleted ${ifName}`, 'ok')
+    await loadInterfaces()
+  } catch (err) {
+    tableError.value = err.message || 'Failed to delete interface'
+  } finally {
+    busyIf.value = ''
+    busyAction.value = ''
+  }
+}
+
+onMounted(initNodes)
+</script>
+
+<style scoped>
+.head-actions,
+.row-actions,
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.node-selector {
+  margin-bottom: 18px;
+}
+
+.selector-field {
+  max-width: 340px;
+}
+
+.form-panel {
+  margin-bottom: 24px;
+  padding: 20px;
+  background-color: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.block-gap {
+  margin-bottom: 16px;
+}
+
+.strong-cell {
+  font-weight: 600;
+}
+
+.key-cell {
+  font-size: 0.8rem;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn-compact {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 0.825rem;
+}
+
+.empty-state {
+  padding: 28px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.empty-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.inspect-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.code-block-wrap {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.code-bar {
+  padding: 8px 12px;
+  background-color: var(--paper);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.code-plate {
+  margin: 0;
+  padding: 14px;
+  background-color: var(--plate);
+  color: var(--plate-text);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  overflow-x: auto;
+  flex: 1;
+}
+
+@media (max-width: 820px) {
+  .grid-2,
+  .inspect-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

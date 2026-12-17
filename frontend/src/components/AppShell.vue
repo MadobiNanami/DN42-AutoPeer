@@ -9,11 +9,25 @@
         </div>
 
         <nav class="rail-nav" aria-label="Console sections">
+          <router-link to="/peers" class="rail-link" active-class="active">
+            Peers
+          </router-link>
           <router-link to="/nodes" class="rail-link" active-class="active">
             Edge nodes
           </router-link>
+          <router-link to="/probe" class="rail-link" active-class="active">
+            Probe and Looking Glass
+          </router-link>
           <router-link to="/asns" class="rail-link" active-class="active">
             Bound ASNs
+          </router-link>
+          <router-link
+            v-if="isAdmin"
+            to="/wg"
+            class="rail-link"
+            active-class="active"
+          >
+            WireGuard
           </router-link>
           <router-link
             v-if="isAdmin"
@@ -22,6 +36,14 @@
             active-class="active"
           >
             SSH Key Configuration
+          </router-link>
+          <router-link
+            v-if="isAdmin"
+            to="/system"
+            class="rail-link"
+            active-class="active"
+          >
+            System
           </router-link>
           <router-link to="/account" class="rail-link" active-class="active">
             Account
@@ -190,7 +212,7 @@ async function handleSignOut() {
 
 .shell-inner {
   width: 100%;
-  max-width: 840px;
+  max-width: 1040px;
 }
 
 @media (max-width: 820px) {
