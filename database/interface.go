@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"autopeer/config"
 )
@@ -32,6 +33,7 @@ type Database interface {
 	SyncOAuthASNs(userID int64, mntner, verifiedBy string, asns []int64) (*ASNSyncResult, error)
 
 	CreateAuditLog(entry *AuditLog) error
+	ListAuditLogs(page, pageSize int, targetType string) (int64, []AuditLog, error)
 
 	CreateSSHKey(key *SSHKey) (*SSHKey, error)
 	GetSSHKeyByKeyID(keyID string) (*SSHKey, error)
@@ -44,6 +46,18 @@ type Database interface {
 	UpdateNode(node *Node, newManagedKeyID string) (string, error)
 	UpdateNodeBirdInitialized(nodeID int64, initialized bool) error
 	DeleteNode(nodeID int64) (string, error)
+
+	CreatePeer(peer *Peer) (*Peer, error)
+	GetPeerByID(id int64) (*Peer, error)
+	ListPeers(userID int64, isAdmin bool, nodeID, asn int64) ([]Peer, error)
+	UpdatePeer(peer *Peer) error
+	UpdatePeerStatus(id int64, status string) (int, error)
+	TouchPeerLastActive(id int64, at time.Time) error
+	DeletePeer(id int64) (*Peer, error)
+	ListStaleActivePeers(cutoff time.Time) ([]Peer, error)
+
+	UpsertProbeSnapshot(snap *ProbeSnapshot) error
+	ListProbeSnapshots(targetType string) ([]ProbeSnapshot, error)
 }
 
 // DriverFactory 根据配置创建具体数据库后端实例的工厂函数类型.

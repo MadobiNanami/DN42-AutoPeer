@@ -4,6 +4,7 @@ package sqlite
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"autopeer/config"
 	"autopeer/database"
@@ -317,5 +318,81 @@ func TestNodeAndSSHKeyCRUD(t *testing.T) {
 	}
 	if _, err := ctrl.GetNodeByID(node.ID); !errors.Is(err, database.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound after node deletion, got %v", err)
+	}
+}
+
+// TestPeerPortAllocProbeAndAudit 验证 Peer 自动端口分配、冲突拦截、挂起释放端口、探针快照覆盖及审计日志分页.
+func TestPeerPortAllocProbeAndAudit(t *testing.T) {
+	cfg := &config.Config{
+		UserdataDir: t.TempDir(),
+		Database:    config.DatabaseConfig{Type: "sqlite", SQLiteFile: "ops.db"},
+	}
+	ctrl, err := database.NewController(cfg)
+	if err != nil {
+		t.Fatalf("init sqlite failed: %v", err)
+	}
+	defer ctrl.Close()
+
+	u, _ := ctrl.CreateLocalUser(&database.User{Username: "opuser", PasswordHash: "h", Email: "op@dn42.example"})
+	n, _ := ctrl.CreateNode(&database.Node{
+		Name: "edge-01", Region: "AP-HK", SSHHost: "203.0.113.10", SSHPort: 22, SSHUser: "root",
+		SSHKeyPath: "k.key", SSHKeyAlgo: "ed25519", SSHPublicKey: "ssh-ed25519 AAAA",
+		RouterID: "172.22.100.1", DN42ASN: 4242421000, LocalDN42IPv4: "172.22.100.1",
+		LocalDN42IPv6: "fd42:4242:1000::1", LocalLinkLocal: "fe80::1",
+		WGPublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", WGPrivateKey: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+		PortRangeStart: 20000, PortRangeEnd: 20002, MaxPeers: 10, Status: "online",
+	}, "")
+
+	p1, err := ctrl.CreatePeer(&database.Peer{
+		UserID: u.ID, NodeID: n.ID, ASN: 4242421234, PeerWGPubKey: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=",
+		PeerIPv4: "172.22.100.2", PeerIPv6: "fd42:4242:1000::2", PeerLinkLocal: "fe80::2", MPBGP: true, ExtendedNextHop: true,
+	})
+	if err != nil || p1.LocalWGPort != 20000 || p1.IfName != "dn42_1234" {
+		t.Fatalf("CreatePeer p1 unexpected: p1=%+v err=%v", p1, err)
+	}
+
+	// 同节点 IP 冲突应返回 ErrPeerConflict.
+	if _, err := ctrl.CreatePeer(&database.Peer{
+		UserID: u.ID, NodeID: n.ID, ASN: 4242425678, PeerWGPubKey: "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD=",
+		PeerIPv4: "172.22.100.2",
+	}); !errors.Is(err, database.ErrPeerConflict) {
+		t.Fatalf("expected ErrPeerConflict, got %v", err)
+	}
+
+	// 挂起释放端口, 重新激活再次分配.
+	port, err := ctrl.UpdatePeerStatus(p1.ID, "suspended")
+	if err != nil || port != 0 {
+		t.Fatalf("suspend peer failed: port=%d err=%v", port, err)
+	}
+	port, err = ctrl.UpdatePeerStatus(p1.ID, "active")
+	if err != nil || port != 20000 {
+		t.Fatalf("reactivate peer failed: port=%d err=%v", port, err)
+	}
+
+	// 僵尸 Peer 查询.
+	oldTime := time.Now().UTC().Add(-40 * 24 * time.Hour)
+	_ = ctrl.TouchPeerLastActive(p1.ID, oldTime)
+	stale, err := ctrl.ListStaleActivePeers(time.Now().UTC().Add(-30 * 24 * time.Hour))
+	if err != nil || len(stale) != 1 {
+		t.Fatalf("expected 1 stale peer, got %+v err=%v", stale, err)
+	}
+
+	// 探针快照写入与更新.
+	now := time.Now().UTC()
+	if err := ctrl.UpsertProbeSnapshot(&database.ProbeSnapshot{
+		TargetType: "peer", TargetID: p1.ID, IsUp: true, BGPState: "Established", BGPImported: 42, WGHandshakeAt: &now,
+	}); err != nil {
+		t.Fatalf("UpsertProbeSnapshot failed: %v", err)
+	}
+	snaps, err := ctrl.ListProbeSnapshots("peer")
+	if err != nil || len(snaps) != 1 || snaps[0].BGPImported != 42 {
+		t.Fatalf("ListProbeSnapshots unexpected: %+v err=%v", snaps, err)
+	}
+
+	// 审计日志分页查询.
+	_ = ctrl.CreateAuditLog(&database.AuditLog{UserID: u.ID, Action: "peer.create", TargetType: "peer", TargetID: p1.ID, Success: true})
+	total, logs, err := ctrl.ListAuditLogs(1, 10, "peer")
+	if err != nil || total != 1 || len(logs) != 1 {
+		t.Fatalf("ListAuditLogs unexpected: total=%d logs=%+v err=%v", total, logs, err)
 	}
 }

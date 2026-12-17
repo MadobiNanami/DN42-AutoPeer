@@ -17,6 +17,14 @@ var (
 	ErrNodeInUse = errors.New("node still has active peer records")
 	// ErrSSHKeyInUse 表示托管 SSH 密钥已绑定到其他节点.
 	ErrSSHKeyInUse = errors.New("managed ssh key is already bound to another node")
+	// ErrNodeUnavailable 表示目标节点处于维护或离线状态, 暂停新建 Peer.
+	ErrNodeUnavailable = errors.New("target node is not online")
+	// ErrNodeFull 表示目标节点已达到最大承载 Peer 上限.
+	ErrNodeFull = errors.New("target node has reached maximum peer capacity")
+	// ErrPortExhausted 表示目标节点可用 WireGuard 端口池已耗尽.
+	ErrPortExhausted = errors.New("no available WireGuard port in node port range")
+	// ErrPeerConflict 表示对端 Tunnel IP 或 Link-Local 地址与节点或同节点其他 Peer 冲突.
+	ErrPeerConflict = errors.New("peer tunnel address conflicts with node or another peer on the same node")
 )
 
 // ASNSyncResult 记录一次 OAuth 多 ASN 事务同步的变更摘要.
@@ -130,4 +138,21 @@ type SSHKey struct {
 	NodeID         *int64
 	NodeName       string
 	CreatedAt      time.Time
+}
+
+// ProbeSnapshot 对应 probe_snapshots 表中的节点/Peer/WireGuard 探针状态快照.
+type ProbeSnapshot struct {
+	ID            int64
+	TargetType    string
+	TargetID      int64
+	IsUp          bool
+	LatencyMs     int
+	BGPState      string
+	BGPImported   int
+	BGPExported   int
+	WGHandshakeAt *time.Time
+	WGRXBytes     int64
+	WGTXBytes     int64
+	RawDetail     string
+	UpdatedAt     time.Time
 }

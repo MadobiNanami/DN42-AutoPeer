@@ -3,6 +3,7 @@ package database
 
 import (
 	"fmt"
+	"time"
 
 	"autopeer/config"
 	"autopeer/postLog"
@@ -369,4 +370,128 @@ func (c *Controller) DeleteNode(nodeID int64) (string, error) {
 		return "", ErrNotFound
 	}
 	return c.db.DeleteNode(nodeID)
+}
+
+// checkPeerSQLSafety 在写入数据库前检查 Peer 字段的 SQL 注入风险.
+func checkPeerSQLSafety(peer *Peer) error {
+	if peer == nil {
+		return fmt.Errorf("peer must not be nil")
+	}
+	fields := map[string]string{
+		"peer_wg_endpoint": peer.PeerWGEndpoint,
+		"peer_wg_pubkey":   peer.PeerWGPubKey,
+		"peer_ipv4":        peer.PeerIPv4,
+		"peer_ipv6":        peer.PeerIPv6,
+		"peer_link_local":  peer.PeerLinkLocal,
+	}
+	for name, val := range fields {
+		if err := security.CheckSQLInjection(name, val); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CreatePeer 校验输入安全性后创建 Peer 并自动分配空闲 WG 端口与接口名.
+func (c *Controller) CreatePeer(peer *Peer) (*Peer, error) {
+	if err := checkPeerSQLSafety(peer); err != nil {
+		return nil, err
+	}
+	if err := security.ValidateDN42ASN(peer.ASN); err != nil {
+		return nil, err
+	}
+	return c.db.CreatePeer(peer)
+}
+
+// GetPeerByID 根据 Peer ID 查询记录.
+func (c *Controller) GetPeerByID(id int64) (*Peer, error) {
+	if id <= 0 {
+		return nil, ErrNotFound
+	}
+	return c.db.GetPeerByID(id)
+}
+
+// ListPeers 查询符合权限与过滤条件的 Peer 列表.
+func (c *Controller) ListPeers(userID int64, isAdmin bool, nodeID, asn int64) ([]Peer, error) {
+	if asn > 0 {
+		if err := security.ValidateDN42ASN(asn); err != nil {
+			return nil, err
+		}
+	}
+	return c.db.ListPeers(userID, isAdmin, nodeID, asn)
+}
+
+// UpdatePeer 校验字段安全性后更新已有 Peer 的对端配置参数.
+func (c *Controller) UpdatePeer(peer *Peer) error {
+	if err := checkPeerSQLSafety(peer); err != nil {
+		return err
+	}
+	if peer.ID <= 0 {
+		return ErrNotFound
+	}
+	return c.db.UpdatePeer(peer)
+}
+
+// UpdatePeerStatus 切换 Peer 状态 (挂起释放端口, 恢复自动重新分配端口).
+func (c *Controller) UpdatePeerStatus(id int64, status string) (int, error) {
+	if id <= 0 {
+		return 0, ErrNotFound
+	}
+	if err := security.ValidatePeerStatus(status); err != nil {
+		return 0, err
+	}
+	return c.db.UpdatePeerStatus(id, status)
+}
+
+// TouchPeerLastActive 更新 Peer 最近活跃时间戳.
+func (c *Controller) TouchPeerLastActive(id int64, at time.Time) error {
+	if id <= 0 {
+		return nil
+	}
+	return c.db.TouchPeerLastActive(id, at)
+}
+
+// DeletePeer 删除 Peer 及其探针快照并返回被删除的记录.
+func (c *Controller) DeletePeer(id int64) (*Peer, error) {
+	if id <= 0 {
+		return nil, ErrNotFound
+	}
+	return c.db.DeletePeer(id)
+}
+
+// ListStaleActivePeers 查询超过截止时间仍处于失联状态的活跃 Peer.
+func (c *Controller) ListStaleActivePeers(cutoff time.Time) ([]Peer, error) {
+	return c.db.ListStaleActivePeers(cutoff)
+}
+
+// UpsertProbeSnapshot 校验安全性后更新探针快照.
+func (c *Controller) UpsertProbeSnapshot(snap *ProbeSnapshot) error {
+	if snap == nil {
+		return fmt.Errorf("probe snapshot must not be nil")
+	}
+	if err := security.CheckSQLInjection("target_type", snap.TargetType); err != nil {
+		return err
+	}
+	if err := security.CheckSQLInjection("bgp_state", snap.BGPState); err != nil {
+		return err
+	}
+	return c.db.UpsertProbeSnapshot(snap)
+}
+
+// ListProbeSnapshots 查询指定类型的最新探针快照列表.
+func (c *Controller) ListProbeSnapshots(targetType string) ([]ProbeSnapshot, error) {
+	if err := security.CheckSQLInjection("target_type", targetType); err != nil {
+		return nil, err
+	}
+	return c.db.ListProbeSnapshots(targetType)
+}
+
+// ListAuditLogs 校验过滤参数安全性后分页查询系统审计日志.
+func (c *Controller) ListAuditLogs(page, pageSize int, targetType string) (int64, []AuditLog, error) {
+	if targetType != "" {
+		if err := security.CheckSQLInjection("target_type", targetType); err != nil {
+			return 0, nil, err
+		}
+	}
+	return c.db.ListAuditLogs(page, pageSize, targetType)
 }
