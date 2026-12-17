@@ -207,11 +207,16 @@
         <template v-if="isAdmin">
           <div class="kv-row">
             <dt>SSH target</dt>
-            <dd class="mono">{{ selectedNode.sshUser }}@{{ selectedNode.sshHost }}:{{ selectedNode.sshPort }} ({{ selectedNode.sshKeyAlgo }})</dd>
+            <dd class="mono">
+              {{ selectedNode.sshUser }}@{{ selectedNode.sshHost }}:{{ selectedNode.sshPort }}
+              <span v-if="selectedNode.sshKeyAlgo">({{ selectedNode.sshKeyAlgo }})</span>
+              <span v-else class="badge">No SSH key</span>
+            </dd>
           </div>
           <div class="kv-row">
             <dt>SSH public key</dt>
-            <dd class="mono break-all">{{ selectedNode.sshPublicKey }}</dd>
+            <dd v-if="selectedNode.sshPublicKey" class="mono break-all">{{ selectedNode.sshPublicKey }}</dd>
+            <dd v-else class="muted">Not configured. Edit this node to assign a managed SSH key.</dd>
           </div>
           <div class="kv-row">
             <dt>Announced DN42 CIDRs</dt>

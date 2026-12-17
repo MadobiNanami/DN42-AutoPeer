@@ -277,10 +277,10 @@ func (c *Controller) ListSSHKeys() ([]SSHKey, error) {
 	return c.db.ListSSHKeys()
 }
 
-// DeleteSSHKeyByKeyID 校验 keyID 安全性后删除未绑定的托管 SSH 密钥并返回相对私钥路径.
-func (c *Controller) DeleteSSHKeyByKeyID(keyID string) (string, error) {
+// DeleteSSHKeyByKeyID 校验 keyID 安全性后删除托管 SSH 密钥, 将引用它的节点 SSH Key 配置置空并返回私钥路径与解绑节点数.
+func (c *Controller) DeleteSSHKeyByKeyID(keyID string) (string, int64, error) {
 	if err := security.CheckSQLInjection("key_id", keyID); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	return c.db.DeleteSSHKeyByKeyID(keyID)
 }

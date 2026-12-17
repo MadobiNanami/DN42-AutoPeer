@@ -155,6 +155,7 @@ type SSHKey struct {
 	Comment        string
 	NodeID         *int64
 	NodeName       string
+	NodeNames      []string
 	CreatedAt      time.Time
 }
 

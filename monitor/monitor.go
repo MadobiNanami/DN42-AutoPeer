@@ -110,6 +110,16 @@ func (m *Manager) RunProbeOnce(ctx context.Context) {
 			continue
 		}
 
+		if strings.TrimSpace(n.SSHKeyPath) == "" {
+			_ = m.db.UpsertProbeSnapshot(&database.ProbeSnapshot{
+				TargetType: "node",
+				TargetID:   n.ID,
+				IsUp:       false,
+				RawDetail:  "no SSH key configured",
+			})
+			continue
+		}
+
 		keyPath, err := sshclient.ResolveManagedKeyPath(m.cfg.UserdataDir, n.SSHKeyPath)
 		if err != nil {
 			continue

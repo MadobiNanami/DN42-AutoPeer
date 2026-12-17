@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -247,7 +248,7 @@ func TestSSHKeyUtilsAndNodesFullFlow(t *testing.T) {
 		t.Fatalf("nodes/initBird failed: code=%d resp=%+v", code, initResp)
 	}
 
-	// 9. 删除节点并确认列表清空.
+	// 9. 删除节点后确认列表清空, 且原托管 SSH Key 依然完好保留 (完全解耦).
 	code, delResp := doJSONRequest(t, srv, http.MethodDelete, "/api/v1/nodes/delete", adminToken, map[string]any{
 		"nodeId": nodeID,
 	})
@@ -257,5 +258,59 @@ func TestSSHKeyUtilsAndNodesFullFlow(t *testing.T) {
 	_, listAfter := doJSONRequest(t, srv, http.MethodGet, "/api/v1/nodes/list", "", nil)
 	if len(listAfter.Data.(map[string]any)["nodes"].([]any)) != 0 {
 		t.Fatalf("expected 0 nodes after deletion: %+v", listAfter.Data)
+	}
+
+	code, keysAfterNodeDel := doJSONRequest(t, srv, http.MethodGet, "/api/v1/utils/sshKey/list", adminToken, nil)
+	if code != http.StatusOK || len(keysAfterNodeDel.Data.(map[string]any)["keys"].([]any)) != 1 {
+		t.Fatalf("expected managed ssh key to remain intact after node deletion: code=%d resp=%+v", code, keysAfterNodeDel)
+	}
+
+	// 10. 使用同一托管 SSH Key 创建新节点, 然后直接删除该 SSH Key: 应保留节点且自动清空其 SSH Key 配置.
+	code, addSecondResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/nodes/add", adminToken, map[string]any{
+		"name":           "sg-edge-02",
+		"region":         "AP-SG",
+		"sshHost":        "203.0.113.20",
+		"sshPort":        22,
+		"sshUser":        "root",
+		"sshKeyId":       sshKeyID,
+		"dn42Asn":        "AS4242421234",
+		"publicIpv4":     "203.0.113.20",
+		"localDn42Ipv4":  "172.22.100.2",
+		"localDn42Ipv6":  "fd42:4242:1234::2",
+		"localLinkLocal": "fe80::2",
+		"wgPubKey":       wgPub,
+		"wgPrivKey":      wgPriv,
+		"portRangeStart": 20000,
+		"portRangeEnd":   29999,
+		"maxPeers":       100,
+	})
+	if code != http.StatusOK || !addSecondResp.Success {
+		t.Fatalf("nodes/add reusing preserved sshKeyId failed: code=%d resp=%+v", code, addSecondResp)
+	}
+	secondNodeID := int64(addSecondResp.Data.(map[string]any)["nodeId"].(float64))
+
+	code, delRefKeyResp := doJSONRequest(t, srv, http.MethodDelete, "/api/v1/utils/sshKey/delete", adminToken, map[string]any{
+		"sshKeyId": sshKeyID,
+	})
+	if code != http.StatusOK || !delRefKeyResp.Success || int(delRefKeyResp.Data.(map[string]any)["detachedNodes"].(float64)) != 1 {
+		t.Fatalf("deleting referenced sshKey failed: code=%d resp=%+v", code, delRefKeyResp)
+	}
+
+	// 确认节点仍然存在, 且其 sshKeyAlgo 与 sshPublicKey 均已置空.
+	code, detachedNodeResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/nodes/getInfo?nodeId="+strings.TrimSpace(fmt.Sprintf("%d", secondNodeID)), adminToken, nil)
+	if code != http.StatusOK || !detachedNodeResp.Success {
+		t.Fatalf("expected node to remain intact after ssh key deletion: code=%d resp=%+v", code, detachedNodeResp)
+	}
+	detachedInfo := detachedNodeResp.Data.(map[string]any)["nodeInfo"].(map[string]any)
+	if detachedInfo["sshKeyAlgo"] != "" || detachedInfo["sshPublicKey"] != "" {
+		t.Fatalf("expected node ssh key config to be cleared after key deletion: %+v", detachedInfo)
+	}
+
+	// 未重新分配 SSH Key 前调用 testSsh 应返回明确错误.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/nodes/testSsh", adminToken, map[string]any{
+		"nodeId": secondNodeID,
+	})
+	if code == http.StatusOK {
+		t.Fatalf("expected testSsh to fail when node ssh key has been cleared")
 	}
 }

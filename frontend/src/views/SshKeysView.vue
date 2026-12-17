@@ -37,7 +37,7 @@
               <th>Label / Key ID</th>
               <th>Algorithm</th>
               <th>Fingerprint</th>
-              <th>Assigned node</th>
+              <th>Referenced by</th>
               <th>Created at</th>
               <th>Actions</th>
             </tr>
@@ -51,10 +51,16 @@
               <td class="mono">{{ item.algorithm }}</td>
               <td class="mono fingerprint-cell">{{ item.fingerprint }}</td>
               <td>
-                <span v-if="item.nodeName" class="badge badge-signal">
-                  {{ item.nodeName }}
-                </span>
-                <span v-else class="badge">Unbound</span>
+                <div v-if="item.nodeNames && item.nodeNames.length > 0" class="ref-badges">
+                  <span
+                    v-for="name in item.nodeNames"
+                    :key="name"
+                    class="badge badge-signal"
+                  >
+                    {{ name }}
+                  </span>
+                </div>
+                <span v-else class="badge">Unused</span>
               </td>
               <td class="mono muted">{{ formatTime(item.createdAt) }}</td>
               <td>
@@ -66,32 +72,36 @@
                   >
                     Copy public key
                   </button>
-                  <template v-if="!item.nodeId">
+                  <button
+                    v-if="pendingDeleteId !== item.sshKeyId"
+                    type="button"
+                    class="btn btn-ghost-danger"
+                    @click="pendingDeleteId = item.sshKeyId"
+                  >
+                    Delete
+                  </button>
+                  <template v-else>
                     <button
-                      v-if="pendingDeleteId !== item.sshKeyId"
                       type="button"
-                      class="btn btn-ghost-danger"
-                      @click="pendingDeleteId = item.sshKeyId"
+                      class="btn btn-danger btn-compact"
+                      :disabled="deletingId === item.sshKeyId"
+                      @click="confirmDelete(item.sshKeyId)"
                     >
-                      Delete
+                      {{
+                        deletingId === item.sshKeyId
+                          ? 'Deleting...'
+                          : item.nodeNames?.length > 0
+                            ? `Confirm (clear ${item.nodeNames.length} node)`
+                            : 'Confirm'
+                      }}
                     </button>
-                    <template v-else>
-                      <button
-                        type="button"
-                        class="btn btn-danger btn-compact"
-                        :disabled="deletingId === item.sshKeyId"
-                        @click="confirmDelete(item.sshKeyId)"
-                      >
-                        {{ deletingId === item.sshKeyId ? 'Deleting...' : 'Confirm' }}
-                      </button>
-                      <button
-                        type="button"
-                        class="btn btn-secondary btn-compact"
-                        @click="pendingDeleteId = null"
-                      >
-                        Cancel
-                      </button>
-                    </template>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-compact"
+                      @click="pendingDeleteId = null"
+                    >
+                      Cancel
+                    </button>
                   </template>
                 </div>
               </td>
@@ -444,14 +454,20 @@ async function submitImport() {
   }
 }
 
-// 删除未绑定节点的托管 SSH 密钥.
+// 删除托管 SSH 密钥 (若正被节点引用, 后端会自动清空对应节点的 SSH Key 配置而保留节点本身).
 async function confirmDelete(sshKeyId) {
   tableError.value = ''
   deletingId.value = sshKeyId
   try {
-    await sshKeyApi.remove(sshKeyId)
+    const res = await sshKeyApi.remove(sshKeyId)
     pendingDeleteId.value = null
-    pushToast('SSH key deleted', 'ok')
+    const detached = Number(res.data?.detachedNodes || 0)
+    pushToast(
+      detached > 0
+        ? `SSH key deleted (cleared from ${detached} node(s))`
+        : 'SSH key deleted',
+      'ok'
+    )
     await loadKeys()
   } catch (err) {
     tableError.value = err.message || 'Failed to delete SSH key'
@@ -464,6 +480,12 @@ async function confirmDelete(sshKeyId) {
 <style scoped>
 .block-gap {
   margin-bottom: 16px;
+}
+
+.ref-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .empty-state {

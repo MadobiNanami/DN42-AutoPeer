@@ -54,6 +54,10 @@
         </div>
       </div>
 
+      <div v-if="isEdit && !props.initialNode?.sshPublicKey" class="notice notice-warn">
+        This node currently has no SSH key configured (its previous key was removed). Select a managed SSH key below to restore SSH connectivity.
+      </div>
+
       <div class="field">
         <label class="field-label" for="nf-ssh-key">
           Managed SSH key {{ isEdit ? '(optional, leave unchanged to keep current key)' : '' }}
@@ -65,7 +69,13 @@
           :required="!isEdit"
         >
           <option value="">
-            {{ isEdit ? 'Keep current SSH key' : 'Select an available managed SSH key' }}
+            {{
+              isEdit
+                ? props.initialNode?.sshPublicKey
+                  ? 'Keep current SSH key'
+                  : 'Select a managed SSH key'
+                : 'Select a managed SSH key'
+            }}
           </option>
           <option v-for="k in availableKeys" :key="k.sshKeyId" :value="k.sshKeyId">
             {{ formatKeyOption(k) }}
@@ -257,12 +267,8 @@ const form = reactive({
   autoInitBird: true
 })
 
-// 仅展示未绑定节点 (或属于当前编辑节点) 的可用托管 SSH 密钥.
-const availableKeys = computed(() => {
-  return managedKeys.value.filter(
-    (k) => !k.nodeId || (isEdit.value && k.nodeId === props.initialNode.id)
-  )
-})
+// SSH Key 与节点完全解耦, 全部托管密钥均可供任意节点选用.
+const availableKeys = computed(() => managedKeys.value)
 
 const selectedKeyObj = computed(() => {
   if (!form.sshKeyId) return null

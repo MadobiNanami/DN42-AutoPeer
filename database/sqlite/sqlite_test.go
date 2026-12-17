@@ -282,21 +282,22 @@ func TestNodeAndSSHKeyCRUD(t *testing.T) {
 		t.Fatalf("CreateNode failed: node=%+v err=%v", node, err)
 	}
 
-	// 同一个托管密钥不能再绑定给第二个节点.
+	// 节点与托管 SSH Key 完全解耦: 同一托管密钥允许被多个节点同时引用.
 	dupNode := *node
 	dupNode.Name = "hk-edge-02"
-	if _, err := ctrl.CreateNode(&dupNode, k1.KeyID); !errors.Is(err, database.ErrSSHKeyInUse) {
-		t.Fatalf("expected ErrSSHKeyInUse for reusing bound ssh key, got %v", err)
+	node2, err := ctrl.CreateNode(&dupNode, k1.KeyID)
+	if err != nil || node2.ID == 0 {
+		t.Fatalf("expected reusing managed ssh key across nodes to succeed, got node2=%+v err=%v", node2, err)
 	}
 
-	// 轮换 SSH 密钥并返回旧路径.
+	// 切换节点 SSH Key 为 k2 时, 绝不删除原托管密钥 k1 (oldPath 为空).
 	node.SSHKeyPath = k2.PrivateKeyPath
 	node.SSHKeyAlgo = k2.Algorithm
 	node.SSHPublicKey = k2.PublicKey
 	node.Status = "maintenance"
 	oldPath, err := ctrl.UpdateNode(node, k2.KeyID)
-	if err != nil || oldPath != "key-uuid-1.key" {
-		t.Fatalf("UpdateNode key rotation unexpected: oldPath=%q err=%v", oldPath, err)
+	if err != nil || oldPath != "" {
+		t.Fatalf("UpdateNode managed key switch must not delete old managed key: oldPath=%q err=%v", oldPath, err)
 	}
 
 	if err := ctrl.UpdateNodeBirdInitialized(node.ID, true); err != nil {
@@ -308,16 +309,33 @@ func TestNodeAndSSHKeyCRUD(t *testing.T) {
 	}
 
 	list, err := ctrl.ListNodes()
-	if err != nil || len(list) != 1 {
+	if err != nil || len(list) != 2 {
 		t.Fatalf("ListNodes unexpected: list=%+v err=%v", list, err)
 	}
 
+	// 删除节点 hk-edge-01 绝不删除其引用的托管密钥 k2 (delKeyPath 为空, k2 仍存在).
 	delKeyPath, err := ctrl.DeleteNode(node.ID)
-	if err != nil || delKeyPath != "key-uuid-2.key" {
-		t.Fatalf("DeleteNode unexpected: delKeyPath=%q err=%v", delKeyPath, err)
+	if err != nil || delKeyPath != "" {
+		t.Fatalf("DeleteNode must preserve managed ssh key: delKeyPath=%q err=%v", delKeyPath, err)
 	}
 	if _, err := ctrl.GetNodeByID(node.ID); !errors.Is(err, database.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound after node deletion, got %v", err)
+	}
+	if _, err := ctrl.GetSSHKeyByKeyID(k2.KeyID); err != nil {
+		t.Fatalf("expected managed ssh key k2 to survive node deletion: %v", err)
+	}
+
+	// 删除仍被 node2 引用的托管密钥 k1: 不删除 node2, 并将 node2 的 SSH Key 配置清空.
+	removedKeyPath, detachedCount, err := ctrl.DeleteSSHKeyByKeyID(k1.KeyID)
+	if err != nil || removedKeyPath != k1.PrivateKeyPath || detachedCount != 1 {
+		t.Fatalf("DeleteSSHKeyByKeyID unexpected: path=%q detached=%d err=%v", removedKeyPath, detachedCount, err)
+	}
+	node2After, err := ctrl.GetNodeByID(node2.ID)
+	if err != nil {
+		t.Fatalf("expected node2 to survive ssh key deletion: %v", err)
+	}
+	if node2After.SSHKeyPath != "" || node2After.SSHKeyAlgo != "" || node2After.SSHPublicKey != "" {
+		t.Fatalf("expected node2 ssh key fields to be cleared: %+v", node2After)
 	}
 }
 

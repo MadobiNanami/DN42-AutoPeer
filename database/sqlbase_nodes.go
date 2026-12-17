@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -88,14 +89,12 @@ func (b *BaseSQL) GetSSHKeyByKeyID(keyID string) (*SSHKey, error) {
 	return &item, nil
 }
 
-// ListSSHKeys 查询全部托管 SSH 密钥元数据及其关联节点名称 (不涉及私钥内容).
+// ListSSHKeys 查询全部托管 SSH 密钥元数据及其当前被引用的节点列表 (不涉及私钥内容).
 func (b *BaseSQL) ListSSHKeys() ([]SSHKey, error) {
 	rows, err := b.DB.Query(
-		`SELECT k.id, k.key_id, k.algorithm, k.fingerprint, k.public_key, k.private_key_path,
-		        k.comment, k.node_id, COALESCE(n.name, ''), k.created_at
-		 FROM ssh_keys k
-		 LEFT JOIN nodes n ON n.id = k.node_id
-		 ORDER BY k.id DESC`,
+		`SELECT id, key_id, algorithm, fingerprint, public_key, private_key_path, comment, created_at
+		 FROM ssh_keys
+		 ORDER BY id DESC`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list managed ssh keys: %w", err)
@@ -105,56 +104,81 @@ func (b *BaseSQL) ListSSHKeys() ([]SSHKey, error) {
 	result := make([]SSHKey, 0)
 	for rows.Next() {
 		var item SSHKey
-		var nodeID sql.NullInt64
 		if err := rows.Scan(
 			&item.ID, &item.KeyID, &item.Algorithm, &item.Fingerprint,
-			&item.PublicKey, &item.PrivateKeyPath, &item.Comment,
-			&nodeID, &item.NodeName, &item.CreatedAt,
+			&item.PublicKey, &item.PrivateKeyPath, &item.Comment, &item.CreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan ssh key row: %w", err)
 		}
-		if nodeID.Valid {
-			v := nodeID.Int64
-			item.NodeID = &v
-		}
+		item.NodeNames = []string{}
 		result = append(result, item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to iterate ssh key rows: %w", err)
 	}
+
+	// 按 private_key_path 关联当前引用各密钥的节点名称 (节点与密钥解耦, 允许一对多引用).
+	nodeRows, err := b.DB.Query(`SELECT name, ssh_key_path FROM nodes WHERE ssh_key_path != '' ORDER BY id ASC`)
+	if err == nil {
+		defer nodeRows.Close()
+		refsByPath := make(map[string][]string)
+		for nodeRows.Next() {
+			var nodeName, keyPath string
+			if scanErr := nodeRows.Scan(&nodeName, &keyPath); scanErr == nil && keyPath != "" {
+				refsByPath[keyPath] = append(refsByPath[keyPath], nodeName)
+			}
+		}
+		for i := range result {
+			if names := refsByPath[result[i].PrivateKeyPath]; len(names) > 0 {
+				result[i].NodeNames = names
+				result[i].NodeName = strings.Join(names, ", ")
+			}
+		}
+	}
+
 	return result, nil
 }
 
-// DeleteSSHKeyByKeyID 在事务中删除未绑定节点的托管 SSH 密钥记录并返回待清理的私钥相对路径; 若仍被节点绑定则返回 ErrSSHKeyInUse.
-func (b *BaseSQL) DeleteSSHKeyByKeyID(keyID string) (string, error) {
+// DeleteSSHKeyByKeyID 在事务中删除托管 SSH 密钥记录, 将所有引用该密钥的节点 SSH Key 配置置空 (绝不删除节点), 返回私钥相对路径与置空节点数.
+func (b *BaseSQL) DeleteSSHKeyByKeyID(keyID string) (string, int64, error) {
 	tx, err := b.DB.Begin()
 	if err != nil {
-		return "", fmt.Errorf("failed to begin transaction: %w", err)
+		return "", 0, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	var keyPath string
-	var nodeID sql.NullInt64
 	if err := tx.QueryRow(
-		`SELECT private_key_path, node_id FROM ssh_keys WHERE key_id = ?`,
+		`SELECT private_key_path FROM ssh_keys WHERE key_id = ?`,
 		keyID,
-	).Scan(&keyPath, &nodeID); err != nil {
+	).Scan(&keyPath); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", ErrNotFound
+			return "", 0, ErrNotFound
 		}
-		return "", fmt.Errorf("failed to query managed ssh key before deletion: %w", err)
+		return "", 0, fmt.Errorf("failed to query managed ssh key before deletion: %w", err)
 	}
-	if nodeID.Valid && nodeID.Int64 > 0 {
-		return "", ErrSSHKeyInUse
+
+	var detachedCount int64
+	if keyPath != "" {
+		res, updErr := tx.Exec(
+			`UPDATE nodes SET ssh_key_path = '', ssh_key_algo = '', ssh_public_key = '' WHERE ssh_key_path = ?`,
+			keyPath,
+		)
+		if updErr != nil {
+			return "", 0, fmt.Errorf("failed to detach nodes referencing ssh key: %w", updErr)
+		}
+		if affected, aErr := res.RowsAffected(); aErr == nil {
+			detachedCount = affected
+		}
 	}
 
 	if _, err := tx.Exec(`DELETE FROM ssh_keys WHERE key_id = ?`, keyID); err != nil {
-		return "", fmt.Errorf("failed to delete managed ssh key metadata: %w", err)
+		return "", 0, fmt.Errorf("failed to delete managed ssh key metadata: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("failed to commit ssh key deletion transaction: %w", err)
+		return "", 0, fmt.Errorf("failed to commit ssh key deletion transaction: %w", err)
 	}
-	return keyPath, nil
+	return keyPath, detachedCount, nil
 }
 
 // encodeNodeSystemInfo 将节点系统探测结构序列化为 JSON 字符串存储.
@@ -176,7 +200,7 @@ func decodeNodeSystemInfo(raw string) NodeSystemInfo {
 	return info
 }
 
-// CreateNode 在事务中创建边缘节点记录; 若引用了托管密钥 managedKeyID, 同步校验其未被其他节点占用并完成绑定.
+// CreateNode 在事务中创建边缘节点记录; 托管 SSH Key 作为独立资源仅校验存在性, 不做独占绑定.
 func (b *BaseSQL) CreateNode(node *Node, managedKeyID string) (*Node, error) {
 	tx, err := b.DB.Begin()
 	if err != nil {
@@ -185,15 +209,12 @@ func (b *BaseSQL) CreateNode(node *Node, managedKeyID string) (*Node, error) {
 	defer func() { _ = tx.Rollback() }()
 
 	if managedKeyID != "" {
-		var boundNodeID sql.NullInt64
-		if err := tx.QueryRow(`SELECT node_id FROM ssh_keys WHERE key_id = ?`, managedKeyID).Scan(&boundNodeID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, ErrNotFound
-			}
+		var exists int64
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM ssh_keys WHERE key_id = ?`, managedKeyID).Scan(&exists); err != nil {
 			return nil, fmt.Errorf("failed to verify managed ssh key: %w", err)
 		}
-		if boundNodeID.Valid && boundNodeID.Int64 > 0 {
-			return nil, ErrSSHKeyInUse
+		if exists == 0 {
+			return nil, ErrNotFound
 		}
 	}
 
@@ -229,12 +250,6 @@ func (b *BaseSQL) CreateNode(node *Node, managedKeyID string) (*Node, error) {
 	id, err := res.LastInsertId()
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch inserted node id: %w", err)
-	}
-
-	if managedKeyID != "" {
-		if _, err := tx.Exec(`UPDATE ssh_keys SET node_id = ? WHERE key_id = ?`, id, managedKeyID); err != nil {
-			return nil, fmt.Errorf("failed to bind managed ssh key to node: %w", err)
-		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -322,7 +337,22 @@ func (b *BaseSQL) ListNodes() ([]Node, error) {
 	return result, nil
 }
 
-// UpdateNode 在事务中更新节点配置与可选 SSH Key 轮换; 若发生了密钥替换则返回旧的相对私钥路径以便清理磁盘文件.
+// isUnmanagedOrphanKeyLocked 检查某私钥路径是否不再被 ssh_keys 或任何其他节点引用 (仅孤立的非托管私钥才允许随节点清理).
+func isUnmanagedOrphanKeyLocked(tx *sql.Tx, keyPath string) bool {
+	if strings.TrimSpace(keyPath) == "" {
+		return false
+	}
+	var managedCount, nodeCount int64
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM ssh_keys WHERE private_key_path = ?`, keyPath).Scan(&managedCount); err != nil || managedCount > 0 {
+		return false
+	}
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM nodes WHERE ssh_key_path = ?`, keyPath).Scan(&nodeCount); err != nil || nodeCount > 0 {
+		return false
+	}
+	return true
+}
+
+// UpdateNode 在事务中更新节点配置与可选 SSH Key 切换; 绝不删除受托管的 ssh_keys 记录或磁盘密钥文件.
 func (b *BaseSQL) UpdateNode(node *Node, newManagedKeyID string) (string, error) {
 	tx, err := b.DB.Begin()
 	if err != nil {
@@ -339,15 +369,12 @@ func (b *BaseSQL) UpdateNode(node *Node, newManagedKeyID string) (string, error)
 	}
 
 	if newManagedKeyID != "" {
-		var boundNodeID sql.NullInt64
-		if err := tx.QueryRow(`SELECT node_id FROM ssh_keys WHERE key_id = ?`, newManagedKeyID).Scan(&boundNodeID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return "", ErrNotFound
-			}
+		var exists int64
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM ssh_keys WHERE key_id = ?`, newManagedKeyID).Scan(&exists); err != nil {
 			return "", fmt.Errorf("failed to verify managed ssh key: %w", err)
 		}
-		if boundNodeID.Valid && boundNodeID.Int64 != node.ID {
-			return "", ErrSSHKeyInUse
+		if exists == 0 {
+			return "", ErrNotFound
 		}
 	}
 
@@ -377,17 +404,10 @@ func (b *BaseSQL) UpdateNode(node *Node, newManagedKeyID string) (string, error)
 		return "", fmt.Errorf("failed to update node: %w", err)
 	}
 
+	// 仅当旧路径为非托管孤立私钥且不再被任何节点引用时才返回清理路径; 托管 SSH Key 完整保留.
 	rotatedOldPath := ""
-	if node.SSHKeyPath != oldKeyPath {
+	if node.SSHKeyPath != oldKeyPath && isUnmanagedOrphanKeyLocked(tx, oldKeyPath) {
 		rotatedOldPath = oldKeyPath
-		if _, err := tx.Exec(`DELETE FROM ssh_keys WHERE node_id = ? AND private_key_path = ?`, node.ID, oldKeyPath); err != nil {
-			return "", fmt.Errorf("failed to remove old managed ssh key metadata: %w", err)
-		}
-		if newManagedKeyID != "" {
-			if _, err := tx.Exec(`UPDATE ssh_keys SET node_id = ? WHERE key_id = ?`, node.ID, newManagedKeyID); err != nil {
-				return "", fmt.Errorf("failed to bind rotated managed ssh key: %w", err)
-			}
-		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -425,7 +445,7 @@ func (b *BaseSQL) UpdateNodeSystemInfo(nodeID int64, info *NodeSystemInfo) error
 	return nil
 }
 
-// DeleteNode 在事务中删除节点记录及关联密钥元数据与探针快照, 返回私钥相对路径以便调用方删除本地文件; 若存在活跃 Peer 则拒绝删除.
+// DeleteNode 在事务中删除节点记录与探针快照, 绝不删除该节点引用的托管 SSH Key; 若存在活跃 Peer 则拒绝删除.
 func (b *BaseSQL) DeleteNode(nodeID int64) (string, error) {
 	tx, err := b.DB.Begin()
 	if err != nil {
@@ -449,9 +469,6 @@ func (b *BaseSQL) DeleteNode(nodeID int64) (string, error) {
 		return "", ErrNodeInUse
 	}
 
-	if _, err := tx.Exec(`DELETE FROM ssh_keys WHERE node_id = ?`, nodeID); err != nil {
-		return "", fmt.Errorf("failed to delete node ssh key metadata: %w", err)
-	}
 	if _, err := tx.Exec(`DELETE FROM probe_snapshots WHERE target_type = 'node' AND target_id = ?`, nodeID); err != nil {
 		return "", fmt.Errorf("failed to delete node probe snapshots: %w", err)
 	}
@@ -459,8 +476,14 @@ func (b *BaseSQL) DeleteNode(nodeID int64) (string, error) {
 		return "", fmt.Errorf("failed to delete node: %w", err)
 	}
 
+	// 仅清理非托管且已无任何引用的孤立私钥文件, 绝不删除托管 SSH Key.
+	orphanPath := ""
+	if isUnmanagedOrphanKeyLocked(tx, keyPath) {
+		orphanPath = keyPath
+	}
+
 	if err := tx.Commit(); err != nil {
 		return "", fmt.Errorf("failed to commit delete node transaction: %w", err)
 	}
-	return keyPath, nil
+	return orphanPath, nil
 }

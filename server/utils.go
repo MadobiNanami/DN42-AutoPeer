@@ -128,9 +128,9 @@ func (s *Server) handleSSHKeyList(w http.ResponseWriter, _ *http.Request) {
 
 	items := make([]map[string]any, 0, len(keys))
 	for _, k := range keys {
-		var nodeID any
-		if k.NodeID != nil {
-			nodeID = *k.NodeID
+		nodeNames := k.NodeNames
+		if nodeNames == nil {
+			nodeNames = []string{}
 		}
 		items = append(items, map[string]any{
 			"sshKeyId":    k.KeyID,
@@ -138,8 +138,8 @@ func (s *Server) handleSSHKeyList(w http.ResponseWriter, _ *http.Request) {
 			"fingerprint": k.Fingerprint,
 			"publicKey":   k.PublicKey,
 			"comment":     k.Comment,
-			"nodeId":      nodeID,
 			"nodeName":    k.NodeName,
+			"nodeNames":   nodeNames,
 			"createdAt":   k.CreatedAt.UTC().Format(time.RFC3339),
 		})
 	}
@@ -207,7 +207,7 @@ func (s *Server) handleSSHKeyImport(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleSSHKeyDelete 处理 DELETE /api/v1/utils/sshKey/delete 请求, 删除未绑定节点的托管密钥元数据及其 0600 本地私钥文件.
+// handleSSHKeyDelete 处理 DELETE /api/v1/utils/sshKey/delete 请求, 删除托管密钥元数据与本地私钥文件, 并将引用它的节点 SSH Key 配置置空 (绝不删除节点).
 func (s *Server) handleSSHKeyDelete(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	sshKeyID := strings.TrimSpace(r.URL.Query().Get("sshKeyId"))
@@ -230,14 +230,10 @@ func (s *Server) handleSSHKeyDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	keyPath, err := s.db.DeleteSSHKeyByKeyID(sshKeyID)
+	keyPath, detachedNodes, err := s.db.DeleteSSHKeyByKeyID(sshKeyID)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "managed ssh key not found")
-			return
-		}
-		if errors.Is(err, database.ErrSSHKeyInUse) {
-			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		postLog.Error(fmt.Sprintf("failed to delete managed ssh key (keyId=%s): %v", sshKeyID, err))
@@ -249,8 +245,10 @@ func (s *Server) handleSSHKeyDelete(w http.ResponseWriter, r *http.Request) {
 		postLog.Warning(fmt.Sprintf("managed ssh key metadata deleted (keyId=%s) but disk cleanup failed: %v", sshKeyID, rmErr))
 	}
 
-	s.recordAudit(user.ID, "sshkey.delete", "sshkey", 0, true, fmt.Sprintf("keyId=%s", sshKeyID))
-	postLog.Info(fmt.Sprintf("managed ssh key deleted: keyId=%s", sshKeyID))
+	s.recordAudit(user.ID, "sshkey.delete", "sshkey", 0, true, fmt.Sprintf("keyId=%s detachedNodes=%d", sshKeyID, detachedNodes))
+	postLog.Info(fmt.Sprintf("managed ssh key deleted: keyId=%s detachedNodes=%d", sshKeyID, detachedNodes))
 
-	writeSuccess(w, "managed ssh key deleted", nil)
+	writeSuccess(w, "managed ssh key deleted", map[string]any{
+		"detachedNodes": detachedNodes,
+	})
 }

@@ -40,6 +40,9 @@ func (s *Server) nodeBirdParams(n *database.Node) deployer.BirdNodeParams {
 
 // buildNodeSSHConfig 解析节点托管私钥路径并构造仅公钥认证的 SSH 连接配置.
 func (s *Server) buildNodeSSHConfig(n *database.Node) (sshclient.ConnectConfig, error) {
+	if strings.TrimSpace(n.SSHKeyPath) == "" {
+		return sshclient.ConnectConfig{}, errors.New("node has no SSH key configured; assign a managed SSH key in node settings first")
+	}
 	fullKeyPath, err := sshclient.ResolveManagedKeyPath(s.cfg.UserdataDir, n.SSHKeyPath)
 	if err != nil {
 		return sshclient.ConnectConfig{}, err
@@ -75,9 +78,6 @@ func (s *Server) resolveNodeSSHKey(sshKeyID, sshPrivateKey string) (keyPath, alg
 				return "", "", "", "", "", errors.New("managed sshKeyId not found")
 			}
 			return "", "", "", "", "", fmt.Errorf("failed to query managed ssh key: %w", err)
-		}
-		if meta.NodeID != nil && *meta.NodeID > 0 {
-			return "", "", "", "", "", database.ErrSSHKeyInUse
 		}
 		if _, err := sshclient.ResolveManagedKeyPath(s.cfg.UserdataDir, meta.PrivateKeyPath); err != nil {
 			return "", "", "", "", "", err
@@ -811,14 +811,16 @@ func (s *Server) handleNodesDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if rmErr := sshclient.RemovePrivateKeyFromDisk(s.cfg.UserdataDir, keyPath); rmErr != nil {
-		postLog.Warning(fmt.Sprintf("node deleted (id=%d) but failed to remove local ssh key file: %v", nodeID, rmErr))
+	if keyPath != "" {
+		if rmErr := sshclient.RemovePrivateKeyFromDisk(s.cfg.UserdataDir, keyPath); rmErr != nil {
+			postLog.Warning(fmt.Sprintf("node deleted (id=%d) but failed to remove orphaned ssh key file: %v", nodeID, rmErr))
+		}
 	}
 	if rmErr := deployer.RemoveLocalBirdMirror(s.cfg.UserdataDir, nodeID); rmErr != nil {
 		postLog.Warning(fmt.Sprintf("node deleted (id=%d) but failed to remove local bird mirror: %v", nodeID, rmErr))
 	}
 
-	s.recordAudit(user.ID, "node.delete", "node", nodeID, true, "node and managed ssh key removed")
+	s.recordAudit(user.ID, "node.delete", "node", nodeID, true, "node removed (managed ssh keys preserved)")
 	postLog.Info(fmt.Sprintf("node deleted: id=%d", nodeID))
 
 	writeSuccess(w, "node deleted", nil)
