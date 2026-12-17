@@ -35,6 +35,7 @@ type WGCreateParams struct {
 	PeerPubKey   string
 	PeerEndpoint string
 	AllowedIPs   string
+	InitSystem   string
 }
 
 // ListWGInterfaces 枚举指定节点上的所有受管 WireGuard 接口及端口占用状态.
@@ -142,7 +143,7 @@ func (d *Deployer) CreateWGInterface(ctx context.Context, sshCfg sshclient.Conne
 	if err := exec.WriteFile(confPath, []byte(b.String()), 0600); err != nil {
 		return err
 	}
-	if out, errOut, err := exec.Run(ctx, fmt.Sprintf("wg-quick up %s 2>&1", params.IfName)); err != nil {
+	if out, errOut, err := exec.Run(ctx, BuildWGUpCommand(params.InitSystem, params.IfName)); err != nil {
 		return fmt.Errorf("wg-quick up %s failed: %s %s (%w)", params.IfName, out, errOut, err)
 	}
 	return nil
@@ -186,14 +187,14 @@ func (d *Deployer) EditWGInterface(ctx context.Context, sshCfg sshclient.Connect
 	if err := exec.WriteFile(confPath, []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
 		return err
 	}
-	if out, eOut, rErr := exec.Run(ctx, fmt.Sprintf("bash -c 'wg syncconf %s <(wg-quick strip %s)' 2>&1", ifName, ifName)); rErr != nil {
+	if out, eOut, rErr := exec.Run(ctx, BuildWGReloadCommand(ifName)); rErr != nil {
 		return fmt.Errorf("wg syncconf %s failed: %s %s (%w)", ifName, out, eOut, rErr)
 	}
 	return nil
 }
 
-// DeleteWGInterface 停止并删除远程节点上的指定 WireGuard 接口配置.
-func (d *Deployer) DeleteWGInterface(ctx context.Context, sshCfg sshclient.ConnectConfig, ifName string) error {
+// DeleteWGInterface 按节点 Init System 适配停止并删除远程节点上的指定 WireGuard 接口配置.
+func (d *Deployer) DeleteWGInterface(ctx context.Context, sshCfg sshclient.ConnectConfig, ifName, initSystem string) error {
 	if err := security.ValidateWGInterfaceName(ifName); err != nil {
 		return err
 	}
@@ -203,14 +204,14 @@ func (d *Deployer) DeleteWGInterface(ctx context.Context, sshCfg sshclient.Conne
 	}
 	defer exec.Close()
 
-	_, _, _ = exec.Run(ctx, fmt.Sprintf("wg-quick down %s 2>&1 || true", ifName))
+	_, _, _ = exec.Run(ctx, BuildWGDownCommand(initSystem, ifName))
 	if out, errOut, err := exec.Run(ctx, fmt.Sprintf("rm -f %s 2>&1", path.Join("/etc/wireguard", ifName+".conf"))); err != nil {
 		return fmt.Errorf("failed to remove wg config: %s %s (%w)", out, errOut, err)
 	}
 	return nil
 }
 
-// ReloadWGInterface 对远程节点指定 WireGuard 接口执行 wg syncconf 热重载并返回命令输出.
+// ReloadWGInterface 对远程节点指定 WireGuard 接口执行 POSIX sh 兼容的 wg syncconf 热重载并返回命令输出.
 func (d *Deployer) ReloadWGInterface(ctx context.Context, sshCfg sshclient.ConnectConfig, ifName string) (string, error) {
 	if err := security.ValidateWGInterfaceName(ifName); err != nil {
 		return "", err
@@ -221,7 +222,7 @@ func (d *Deployer) ReloadWGInterface(ctx context.Context, sshCfg sshclient.Conne
 	}
 	defer exec.Close()
 
-	out, errOut, err := exec.Run(ctx, fmt.Sprintf("bash -c 'wg syncconf %s <(wg-quick strip %s)' 2>&1", ifName, ifName))
+	out, errOut, err := exec.Run(ctx, BuildWGReloadCommand(ifName))
 	combined := strings.TrimSpace(out + " " + errOut)
 	if err != nil {
 		return combined, fmt.Errorf("wg syncconf %s failed: %s", ifName, combined)

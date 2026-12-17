@@ -157,11 +157,11 @@ func (d *Deployer) DeployPeer(ctx context.Context, sshCfg sshclient.ConnectConfi
 	_, _, _ = exec.Run(ctx, fmt.Sprintf("rm -f %s %s", birdBak, wgBak))
 
 	if _, _, upErr := exec.Run(ctx, fmt.Sprintf("ip link show %s >/dev/null 2>&1", peer.IfName)); upErr == nil {
-		if out, errOut, syncErr := exec.Run(ctx, fmt.Sprintf("bash -c 'wg syncconf %s <(wg-quick strip %s)' 2>&1", peer.IfName, peer.IfName)); syncErr != nil {
+		if out, errOut, syncErr := exec.Run(ctx, BuildWGReloadCommand(peer.IfName)); syncErr != nil {
 			return &PeerDeployResult{DeployStatus: "error", BirdCheckOutput: strings.TrimSpace(out + " " + errOut)}, fmt.Errorf("wg syncconf failed: %s %s", out, errOut)
 		}
 	} else {
-		if out, errOut, startErr := exec.Run(ctx, fmt.Sprintf("wg-quick up %s 2>&1", peer.IfName)); startErr != nil {
+		if out, errOut, startErr := exec.Run(ctx, BuildWGUpCommand(node.SystemInfo.InitSystem, peer.IfName)); startErr != nil {
 			return &PeerDeployResult{DeployStatus: "error", BirdCheckOutput: strings.TrimSpace(out + " " + errOut)}, fmt.Errorf("wg-quick up failed: %s %s", out, errOut)
 		}
 	}
@@ -176,8 +176,8 @@ func (d *Deployer) DeployPeer(ctx context.Context, sshCfg sshclient.ConnectConfi
 	}, nil
 }
 
-// RemovePeer 从远程节点停用并清理指定 Peer 的 WireGuard 接口与 BIRD 2 配置文件.
-func (d *Deployer) RemovePeer(ctx context.Context, sshCfg sshclient.ConnectConfig, ifName string) error {
+// RemovePeer 从远程节点按 Init System 适配停用并清理指定 Peer 的 WireGuard 接口与 BIRD 2 配置文件.
+func (d *Deployer) RemovePeer(ctx context.Context, sshCfg sshclient.ConnectConfig, ifName, initSystem string) error {
 	if err := security.ValidateWGInterfaceName(ifName); err != nil {
 		return err
 	}
@@ -191,7 +191,7 @@ func (d *Deployer) RemovePeer(ctx context.Context, sshCfg sshclient.ConnectConfi
 	wgPath := path.Join("/etc/wireguard", ifName+".conf")
 	birdPath := path.Join("/etc/bird/dn42/peers", ifName+".conf")
 
-	_, _, _ = exec.Run(ctx, fmt.Sprintf("wg-quick down %s 2>&1 || true", ifName))
+	_, _, _ = exec.Run(ctx, BuildWGDownCommand(initSystem, ifName))
 	_, _, _ = exec.Run(ctx, fmt.Sprintf("rm -f %s %s", wgPath, birdPath))
 	if out, errOut, err := exec.Run(ctx, "birdc configure 2>&1"); err != nil {
 		return fmt.Errorf("birdc configure after peer removal failed: %s %s (%w)", out, errOut, err)

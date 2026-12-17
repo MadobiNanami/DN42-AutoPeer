@@ -237,7 +237,7 @@ func (m *Manager) RunZombieCleanup(ctx context.Context, dryRun bool, operatorUse
 						KeyFilePath: keyPath,
 						Timeout:     15 * time.Second,
 					}
-					if rmErr := m.deployer.RemovePeer(ctx, sshCfg, p.IfName); rmErr != nil {
+					if rmErr := m.deployer.RemovePeer(ctx, sshCfg, p.IfName, node.SystemInfo.InitSystem); rmErr != nil {
 						postLog.Warning(fmt.Sprintf("zombie cleanup remote removal failed (peerId=%d if=%s): %v", p.ID, p.IfName, rmErr))
 					}
 				}

@@ -136,6 +136,7 @@ func (d *Driver) InitSchema() error {
 			max_peers INT NOT NULL DEFAULT 100,
 			bird_initialized BOOLEAN NOT NULL DEFAULT FALSE,
 			status VARCHAR(16) NOT NULL DEFAULT 'online',
+			system_info TEXT NOT NULL DEFAULT '{}',
 			created_at DATETIME NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS peers (
@@ -236,6 +237,34 @@ func (d *Driver) ensureColumnMigrations() error {
 	if !hasEmailVerified {
 		if _, err := d.DB.Exec(`ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT FALSE`); err != nil {
 			return fmt.Errorf("failed to migrate users.email_verified column in sqlite: %w", err)
+		}
+	}
+
+	nodeRows, err := d.DB.Query(`PRAGMA table_info(nodes)`)
+	if err != nil {
+		return fmt.Errorf("failed to inspect sqlite nodes columns: %w", err)
+	}
+	hasSystemInfo := false
+	for nodeRows.Next() {
+		var (
+			cid       int
+			name      string
+			colType   string
+			notNull   int
+			dfltValue sql.NullString
+			pk        int
+		)
+		if scanErr := nodeRows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); scanErr == nil {
+			if strings.EqualFold(name, "system_info") {
+				hasSystemInfo = true
+			}
+		}
+	}
+	_ = nodeRows.Close()
+
+	if !hasSystemInfo {
+		if _, err := d.DB.Exec(`ALTER TABLE nodes ADD COLUMN system_info TEXT NOT NULL DEFAULT '{}'`); err != nil {
+			return fmt.Errorf("failed to migrate nodes.system_info column in sqlite: %w", err)
 		}
 	}
 	return nil

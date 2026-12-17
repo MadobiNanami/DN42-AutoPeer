@@ -133,6 +133,7 @@ func (d *Driver) InitSchema() error {
 			max_peers INT NOT NULL DEFAULT 100,
 			bird_initialized BOOLEAN NOT NULL DEFAULT FALSE,
 			status VARCHAR(16) NOT NULL DEFAULT 'online',
+			system_info TEXT NOT NULL,
 			created_at DATETIME NOT NULL,
 			UNIQUE KEY uk_nodes_name (name)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
@@ -221,6 +222,23 @@ func (d *Driver) ensureColumnMigrations() error {
 	if count == 0 {
 		if _, err := d.DB.Exec(`ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT FALSE AFTER email`); err != nil {
 			return fmt.Errorf("failed to migrate users.email_verified column in mysql: %w", err)
+		}
+	}
+
+	var sysInfoCount int
+	err = d.DB.QueryRow(
+		`SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'nodes' AND COLUMN_NAME = 'system_info'`,
+	).Scan(&sysInfoCount)
+	if err != nil {
+		return fmt.Errorf("failed to inspect mysql nodes columns: %w", err)
+	}
+	if sysInfoCount == 0 {
+		if _, err := d.DB.Exec(`ALTER TABLE nodes ADD COLUMN system_info TEXT NULL AFTER status`); err != nil {
+			return fmt.Errorf("failed to migrate nodes.system_info column in mysql: %w", err)
+		}
+		if _, err := d.DB.Exec(`UPDATE nodes SET system_info = '{}' WHERE system_info IS NULL`); err != nil {
+			return fmt.Errorf("failed to initialize nodes.system_info values in mysql: %w", err)
 		}
 	}
 	return nil

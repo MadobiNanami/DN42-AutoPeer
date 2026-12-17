@@ -93,6 +93,22 @@ type AuditLog struct {
 	CreatedAt  time.Time
 }
 
+// NodeSystemInfo 记录从边缘路由节点探测得到的操作系统发行版、内核、Init System 与硬件规格信息.
+type NodeSystemInfo struct {
+	OSDistro      string `json:"osDistro"`
+	KernelVersion string `json:"kernelVersion"`
+	Architecture  string `json:"architecture"`
+	InitSystem    string `json:"initSystem"`
+	BirdService   string `json:"birdService"`
+	CPUModel      string `json:"cpuModel"`
+	CPUCores      int    `json:"cpuCores"`
+	MemoryTotalMB int64  `json:"memoryTotalMb"`
+	DiskTotalGB   int64  `json:"diskTotalGb"`
+	BirdVersion   string `json:"birdVersion"`
+	WGVersion     string `json:"wgVersion"`
+	CollectedAt   string `json:"collectedAt"`
+}
+
 // Node 对应 nodes 表中的边缘路由节点记录 (严禁包含任何 SSH 密码字段).
 type Node struct {
 	ID              int64
@@ -123,6 +139,7 @@ type Node struct {
 	MaxPeers        int
 	BirdInitialized bool
 	Status          string
+	SystemInfo      NodeSystemInfo
 	PeerCount       int
 	CreatedAt       time.Time
 }

@@ -76,6 +76,8 @@ type BirdNodeParams struct {
 	IntraNetsV4   []string
 	IntraNetsV6   []string
 	RPKIServers   []string
+	InitSystem    string
+	BirdService   string
 }
 
 // BirdInitResult 记录一次节点 BIRD 2 初始化部署的返回结果.
@@ -236,9 +238,10 @@ func (d *Deployer) InitNodeBird(ctx context.Context, sshCfg sshclient.ConnectCon
 		return result, fmt.Errorf("bird configuration pre-check failed: %s", combinedCheck)
 	}
 
-	// 预检通过后热重载 BIRD (若服务尚未启动则尝试启动).
+	// 预检通过后热重载 BIRD (若服务尚未启动则按节点 Init System 适配启动并开启自启).
 	if reloadOut, reloadErrOut, reloadErr := exec.Run(ctx, "birdc configure 2>&1"); reloadErr != nil {
-		startOut, startErrOut, startErr := exec.Run(ctx, "systemctl start bird 2>&1 || bird -c /etc/bird/bird.conf 2>&1")
+		startCmd := BuildStartBirdCommand(params.InitSystem, params.BirdService)
+		startOut, startErrOut, startErr := exec.Run(ctx, startCmd)
 		if startErr != nil {
 			detail := strings.TrimSpace(strings.Join([]string{reloadOut, reloadErrOut, startOut, startErrOut}, " "))
 			return result, fmt.Errorf("bird config validated but reload/start failed: %s", detail)

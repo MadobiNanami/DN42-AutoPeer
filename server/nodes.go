@@ -18,7 +18,7 @@ import (
 	"autopeer/sshclient"
 )
 
-// nodeBirdParams 将数据库 Node 实体转换为 deployer 使用的 BIRD 2 渲染参数.
+// nodeBirdParams 将数据库 Node 实体转换为 deployer 使用的 BIRD 2 渲染参数 (含已探测的 Init System 与服务名).
 func nodeBirdParams(n *database.Node) deployer.BirdNodeParams {
 	return deployer.BirdNodeParams{
 		Name:          n.Name,
@@ -32,6 +32,8 @@ func nodeBirdParams(n *database.Node) deployer.BirdNodeParams {
 		IntraNetsV4:   n.IntraNetsV4,
 		IntraNetsV6:   n.IntraNetsV6,
 		RPKIServers:   n.RPKIServers,
+		InitSystem:    n.SystemInfo.InitSystem,
+		BirdService:   n.SystemInfo.BirdService,
 	}
 }
 
@@ -93,8 +95,25 @@ func (s *Server) resolveNodeSSHKey(sshKeyID, sshPrivateKey string) (keyPath, alg
 	return relPath, keyInfo.Algorithm, keyInfo.PublicKey, "", relPath, nil
 }
 
-// handleNodesList 处理 GET /api/v1/nodes/list 公开请求, 返回全部节点的基础信息与负载状态 (不暴露任何私钥与 SSH 信息).
-func (s *Server) handleNodesList(w http.ResponseWriter, _ *http.Request) {
+// isRequestFromAdmin 检查公开端点请求中是否携带有效的管理员 Bearer Token.
+func (s *Server) isRequestFromAdmin(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	rawAuth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if !strings.HasPrefix(rawAuth, "Bearer ") {
+		return false
+	}
+	claims, err := s.tokens.ParseAndValidate(strings.TrimSpace(strings.TrimPrefix(rawAuth, "Bearer ")))
+	if err != nil {
+		return false
+	}
+	user, err := s.db.GetUserByID(claims.UserID)
+	return err == nil && auth.Role(user.Role) == auth.RoleAdmin
+}
+
+// handleNodesList 处理 GET /api/v1/nodes/list 公开请求, 返回全部节点的基础信息与负载状态; 仅管理员额外可见节点系统信息.
+func (s *Server) handleNodesList(w http.ResponseWriter, r *http.Request) {
 	nodes, err := s.db.ListNodes()
 	if err != nil {
 		postLog.Error(fmt.Sprintf("failed to list nodes: %v", err))
@@ -102,9 +121,10 @@ func (s *Server) handleNodesList(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 
+	includeAdminInfo := s.isRequestFromAdmin(r)
 	items := make([]map[string]any, 0, len(nodes))
 	for _, n := range nodes {
-		items = append(items, map[string]any{
+		entry := map[string]any{
 			"id":              n.ID,
 			"name":            n.Name,
 			"region":          n.Region,
@@ -116,7 +136,11 @@ func (s *Server) handleNodesList(w http.ResponseWriter, _ *http.Request) {
 			"maxPeers":        n.MaxPeers,
 			"dn42Asn":         n.DN42ASN,
 			"birdInitialized": n.BirdInitialized,
-		})
+		}
+		if includeAdminInfo {
+			entry["systemInfo"] = n.SystemInfo
+		}
+		items = append(items, entry)
 	}
 
 	writeSuccess(w, "", map[string]any{
@@ -183,6 +207,7 @@ func (s *Server) handleNodesGetInfo(w http.ResponseWriter, r *http.Request) {
 		nodeInfo["intraNetsV4"] = n.IntraNetsV4
 		nodeInfo["intraNetsV6"] = n.IntraNetsV6
 		nodeInfo["rpkiServers"] = n.RPKIServers
+		nodeInfo["systemInfo"] = n.SystemInfo
 	}
 
 	writeSuccess(w, "", map[string]any{
@@ -369,31 +394,46 @@ func (s *Server) handleNodesAdd(w http.ResponseWriter, r *http.Request) {
 
 	birdInitialized := false
 	birdCheckOutput := ""
-	if autoInit && s.deployer != nil {
+	if s.deployer != nil {
 		sshCfg, cfgErr := s.buildNodeSSHConfig(created)
 		if cfgErr != nil {
 			birdCheckOutput = cfgErr.Error()
 		} else {
-			initCtx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
-			initRes, initErr := s.deployer.InitNodeBird(initCtx, sshCfg, nodeBirdParams(created), true)
-			cancel()
-			if initRes != nil {
-				birdCheckOutput = initRes.BirdCheckOutput
-			}
-			if initErr != nil {
-				if birdCheckOutput == "" {
-					birdCheckOutput = initErr.Error()
+			// 添加节点时优先探测节点发行版、内核、硬件与 Init System 并持久化, 供后续服务控制适配使用.
+			probeCtx, probeCancel := context.WithTimeout(r.Context(), 15*time.Second)
+			sysInfo, probeErr := s.deployer.CollectNodeSystemInfo(probeCtx, sshCfg)
+			probeCancel()
+			if probeErr != nil {
+				postLog.Warning(fmt.Sprintf("node added (id=%d name=%s) but system info probe failed: %v", created.ID, created.Name, probeErr))
+			} else if sysInfo != nil {
+				created.SystemInfo = *sysInfo
+				if saveErr := s.db.UpdateNodeSystemInfo(created.ID, sysInfo); saveErr != nil {
+					postLog.Warning(fmt.Sprintf("failed to persist node system info (id=%d): %v", created.ID, saveErr))
 				}
-				postLog.Warning(fmt.Sprintf("node added (id=%d name=%s) but auto BIRD init failed: %v", created.ID, created.Name, initErr))
-			} else if initRes != nil && initRes.BirdInitialized {
-				birdInitialized = true
-				_ = s.db.UpdateNodeBirdInitialized(created.ID, true)
+			}
+
+			if autoInit {
+				initCtx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+				initRes, initErr := s.deployer.InitNodeBird(initCtx, sshCfg, nodeBirdParams(created), true)
+				cancel()
+				if initRes != nil {
+					birdCheckOutput = initRes.BirdCheckOutput
+				}
+				if initErr != nil {
+					if birdCheckOutput == "" {
+						birdCheckOutput = initErr.Error()
+					}
+					postLog.Warning(fmt.Sprintf("node added (id=%d name=%s) but auto BIRD init failed: %v", created.ID, created.Name, initErr))
+				} else if initRes != nil && initRes.BirdInitialized {
+					birdInitialized = true
+					_ = s.db.UpdateNodeBirdInitialized(created.ID, true)
+				}
 			}
 		}
 	}
 
-	s.recordAudit(user.ID, "node.add", "node", created.ID, true, fmt.Sprintf("name=%s region=%s birdInitialized=%t", created.Name, created.Region, birdInitialized))
-	postLog.Info(fmt.Sprintf("node added: id=%d name=%s region=%s birdInitialized=%t", created.ID, created.Name, created.Region, birdInitialized))
+	s.recordAudit(user.ID, "node.add", "node", created.ID, true, fmt.Sprintf("name=%s region=%s init=%s birdInitialized=%t", created.Name, created.Region, created.SystemInfo.InitSystem, birdInitialized))
+	postLog.Info(fmt.Sprintf("node added: id=%d name=%s region=%s os=%q init=%s birdInitialized=%t", created.ID, created.Name, created.Region, created.SystemInfo.OSDistro, created.SystemInfo.InitSystem, birdInitialized))
 
 	writeSuccess(w, "node created", map[string]any{
 		"nodeId":          created.ID,
@@ -401,6 +441,7 @@ func (s *Server) handleNodesAdd(w http.ResponseWriter, r *http.Request) {
 		"sshPublicKey":    created.SSHPublicKey,
 		"birdInitialized": birdInitialized,
 		"birdCheckOutput": birdCheckOutput,
+		"systemInfo":      created.SystemInfo,
 	})
 }
 
@@ -789,8 +830,20 @@ func (s *Server) handleNodesTestSSH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 同步刷新并持久化节点发行版、内核、硬件与 Init System 信息.
+	sysInfo, probeErr := deployer.CollectNodeSystemInfo(ctx, exec)
+	if probeErr == nil && sysInfo != nil {
+		_ = s.db.UpdateNodeSystemInfo(n.ID, sysInfo)
+	}
+
 	s.recordAudit(user.ID, "node.test_ssh", "node", n.ID, true, fmt.Sprintf("bird=%s wg=%t writable=%t", res.BirdVersion, res.WGInstalled, res.BirdDirWritable))
-	writeSuccess(w, "ssh connectivity verified", res)
+	writeSuccess(w, "ssh connectivity verified", map[string]any{
+		"latencyMs":       res.LatencyMs,
+		"birdVersion":     res.BirdVersion,
+		"wgInstalled":     res.WGInstalled,
+		"birdDirWritable": res.BirdDirWritable,
+		"systemInfo":      sysInfo,
+	})
 }
 
 // handleNodesInitBird 处理 POST /api/v1/nodes/initBird 请求, 使用 ./template/bird 原子下发并重载节点 BIRD 2 配置.

@@ -175,6 +175,7 @@ func (s *Server) handleWGCreate(w http.ResponseWriter, r *http.Request) {
 		PeerPubKey:   strings.TrimSpace(req.PeerPubKey),
 		PeerEndpoint: strings.TrimSpace(req.PeerEndpoint),
 		AllowedIPs:   req.AllowedIPs,
+		InitSystem:   node.SystemInfo.InitSystem,
 	})
 	cancel()
 	if err != nil {
@@ -263,7 +264,7 @@ func (s *Server) handleWGDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-	err := s.deployer.DeleteWGInterface(ctx, sshCfg, req.IfName)
+	err := s.deployer.DeleteWGInterface(ctx, sshCfg, req.IfName, node.SystemInfo.InitSystem)
 	cancel()
 	if err != nil {
 		s.recordAudit(user.ID, "wg.delete", "wg", node.ID, false, err.Error())

@@ -20,6 +20,8 @@ type testSSHExec struct {
 
 func (e *testSSHExec) Run(_ context.Context, cmd string) (string, string, error) {
 	switch {
+	case strings.Contains(cmd, "BIRDSVC="):
+		return "OS=Alpine Linux v3.21\nKERNEL=6.12.9-0-lts\nARCH=x86_64\nINIT=openrc\nBIRDSVC=bird\nCPU=AMD EPYC 7763\nCORES=2\nMEMKB=2097152\nDISKMB=20480\nBIRDVER=BIRD version 2.16.1\nWGVER=wireguard-tools v1.0.20210914\n", "", nil
 	case cmd == "bird --version 2>&1":
 		return "BIRD version 2.16.1", "", nil
 	case cmd == "test -f /etc/bird/bird.conf":
@@ -177,11 +179,23 @@ func TestSSHKeyUtilsAndNodesFullFlow(t *testing.T) {
 	if addData["birdInitialized"] != true || len(mockExec.writtenFiles) != 10 {
 		t.Fatalf("expected auto BIRD init to succeed and write 10 files: data=%+v files=%d", addData, len(mockExec.writtenFiles))
 	}
+	sysInfoMap := addData["systemInfo"].(map[string]any)
+	if sysInfoMap["osDistro"] != "Alpine Linux v3.21" || sysInfoMap["initSystem"] != "openrc" || sysInfoMap["kernelVersion"] != "6.12.9-0-lts" {
+		t.Fatalf("expected probed systemInfo in nodes/add response: %+v", sysInfoMap)
+	}
 
-	// 6. 公开访问 /nodes/list (none 权限) 与已登录访问 /nodes/getInfo (不泄露私钥).
+	// 6. 公开访问 /nodes/list (不暴露 systemInfo)、管理员访问 /nodes/list 与 /nodes/getInfo 可见 systemInfo.
 	code, listResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/nodes/list", "", nil)
 	if code != http.StatusOK || len(listResp.Data.(map[string]any)["nodes"].([]any)) != 1 {
 		t.Fatalf("public nodes/list failed: code=%d resp=%+v", code, listResp)
+	}
+	if listResp.Data.(map[string]any)["nodes"].([]any)[0].(map[string]any)["systemInfo"] != nil {
+		t.Fatalf("public nodes/list must not leak systemInfo")
+	}
+
+	code, adminInfoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/nodes/getInfo?nodeId=1", adminToken, nil)
+	if code != http.StatusOK || adminInfoResp.Data.(map[string]any)["nodeInfo"].(map[string]any)["systemInfo"].(map[string]any)["initSystem"] != "openrc" {
+		t.Fatalf("admin nodes/getInfo missing systemInfo: code=%d resp=%+v", code, adminInfoResp)
 	}
 
 	code, userInfoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/nodes/getInfo?nodeId=1", userToken, nil)
@@ -189,7 +203,7 @@ func TestSSHKeyUtilsAndNodesFullFlow(t *testing.T) {
 		t.Fatalf("user nodes/getInfo failed: code=%d resp=%+v", code, userInfoResp)
 	}
 	userNodeInfo := userInfoResp.Data.(map[string]any)["nodeInfo"].(map[string]any)
-	if userNodeInfo["wgPrivKey"] != nil || userNodeInfo["sshHost"] != nil {
+	if userNodeInfo["wgPrivKey"] != nil || userNodeInfo["sshHost"] != nil || userNodeInfo["systemInfo"] != nil {
 		t.Fatalf("regular user nodeInfo leaked sensitive fields: %+v", userNodeInfo)
 	}
 

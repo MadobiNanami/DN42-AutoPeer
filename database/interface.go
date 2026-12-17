@@ -47,6 +47,7 @@ type Database interface {
 	ListNodes() ([]Node, error)
 	UpdateNode(node *Node, newManagedKeyID string) (string, error)
 	UpdateNodeBirdInitialized(nodeID int64, initialized bool) error
+	UpdateNodeSystemInfo(nodeID int64, info *NodeSystemInfo) error
 	DeleteNode(nodeID int64) (string, error)
 
 	CreatePeer(peer *Peer) (*Peer, error)

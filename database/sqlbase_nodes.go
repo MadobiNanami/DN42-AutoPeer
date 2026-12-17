@@ -157,6 +157,25 @@ func (b *BaseSQL) DeleteSSHKeyByKeyID(keyID string) (string, error) {
 	return keyPath, nil
 }
 
+// encodeNodeSystemInfo 将节点系统探测结构序列化为 JSON 字符串存储.
+func encodeNodeSystemInfo(info NodeSystemInfo) string {
+	raw, err := json.Marshal(info)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// decodeNodeSystemInfo 将数据库中的 system_info JSON 文本反序列化为 NodeSystemInfo.
+func decodeNodeSystemInfo(raw string) NodeSystemInfo {
+	var info NodeSystemInfo
+	if raw == "" || raw == "{}" {
+		return info
+	}
+	_ = json.Unmarshal([]byte(raw), &info)
+	return info
+}
+
 // CreateNode 在事务中创建边缘节点记录; 若引用了托管密钥 managedKeyID, 同步校验其未被其他节点占用并完成绑定.
 func (b *BaseSQL) CreateNode(node *Node, managedKeyID string) (*Node, error) {
 	tx, err := b.DB.Begin()
@@ -190,15 +209,15 @@ func (b *BaseSQL) CreateNode(node *Node, managedKeyID string) (*Node, error) {
 			router_id, dn42_asn, public_ipv4, public_ipv6, local_dn42_ipv4, local_dn42_ipv6, local_link_local,
 			dn42_own_nets_v4, dn42_own_nets_v6, intra_nets_v4, intra_nets_v6, rpki_servers,
 			wg_public_key, wg_private_key, port_range_start, port_range_end, max_peers,
-			bird_initialized, status, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			bird_initialized, status, system_info, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		node.Name, node.Region, node.SSHHost, node.SSHPort, node.SSHUser, node.SSHKeyPath, node.SSHKeyAlgo, node.SSHPublicKey,
 		node.RouterID, node.DN42ASN, node.PublicIPv4, node.PublicIPv6, node.LocalDN42IPv4, node.LocalDN42IPv6, node.LocalLinkLocal,
 		encodeStringSlice(node.DN42OwnNetsV4), encodeStringSlice(node.DN42OwnNetsV6),
 		encodeStringSlice(node.IntraNetsV4), encodeStringSlice(node.IntraNetsV6),
 		encodeStringSlice(node.RPKIServers),
 		node.WGPublicKey, node.WGPrivateKey, node.PortRangeStart, node.PortRangeEnd, node.MaxPeers,
-		node.BirdInitialized, status, now,
+		node.BirdInitialized, status, encodeNodeSystemInfo(node.SystemInfo), now,
 	)
 	if err != nil {
 		if b.IsDuplicateErr != nil && b.IsDuplicateErr(err) {
@@ -234,22 +253,23 @@ type nodeScanner interface {
 	Scan(dest ...any) error
 }
 
-// scanNode 从查询结果行扫描构造完整 Node 实体 (含实时 Peer 数量).
+// scanNode 从查询结果行扫描构造完整 Node 实体 (含系统信息与实时 Peer 数量).
 func scanNode(scanner nodeScanner) (*Node, error) {
 	var (
-		n         Node
-		ownV4JSON string
-		ownV6JSON string
-		intV4JSON string
-		intV6JSON string
-		rpkiJSON  string
+		n           Node
+		ownV4JSON   string
+		ownV6JSON   string
+		intV4JSON   string
+		intV6JSON   string
+		rpkiJSON    string
+		sysInfoJSON sql.NullString
 	)
 	err := scanner.Scan(
 		&n.ID, &n.Name, &n.Region, &n.SSHHost, &n.SSHPort, &n.SSHUser, &n.SSHKeyPath, &n.SSHKeyAlgo, &n.SSHPublicKey,
 		&n.RouterID, &n.DN42ASN, &n.PublicIPv4, &n.PublicIPv6, &n.LocalDN42IPv4, &n.LocalDN42IPv6, &n.LocalLinkLocal,
 		&ownV4JSON, &ownV6JSON, &intV4JSON, &intV6JSON, &rpkiJSON,
 		&n.WGPublicKey, &n.WGPrivateKey, &n.PortRangeStart, &n.PortRangeEnd, &n.MaxPeers,
-		&n.BirdInitialized, &n.Status, &n.CreatedAt, &n.PeerCount,
+		&n.BirdInitialized, &n.Status, &sysInfoJSON, &n.CreatedAt, &n.PeerCount,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -262,6 +282,7 @@ func scanNode(scanner nodeScanner) (*Node, error) {
 	n.IntraNetsV4 = decodeStringSlice(intV4JSON)
 	n.IntraNetsV6 = decodeStringSlice(intV6JSON)
 	n.RPKIServers = decodeStringSlice(rpkiJSON)
+	n.SystemInfo = decodeNodeSystemInfo(sysInfoJSON.String)
 	return &n, nil
 }
 
@@ -270,7 +291,7 @@ const nodeSelectColumns = `
 	n.router_id, n.dn42_asn, n.public_ipv4, n.public_ipv6, n.local_dn42_ipv4, n.local_dn42_ipv6, n.local_link_local,
 	n.dn42_own_nets_v4, n.dn42_own_nets_v6, n.intra_nets_v4, n.intra_nets_v6, n.rpki_servers,
 	n.wg_public_key, n.wg_private_key, n.port_range_start, n.port_range_end, n.max_peers,
-	n.bird_initialized, n.status, n.created_at,
+	n.bird_initialized, n.status, n.system_info, n.created_at,
 	(SELECT COUNT(*) FROM peers p WHERE p.node_id = n.id) AS peer_count`
 
 // GetNodeByID 根据节点 ID 查询完整节点记录及当前承载 Peer 数量.
@@ -380,6 +401,22 @@ func (b *BaseSQL) UpdateNodeBirdInitialized(nodeID int64, initialized bool) erro
 	res, err := b.DB.Exec(`UPDATE nodes SET bird_initialized = ? WHERE id = ?`, initialized, nodeID)
 	if err != nil {
 		return fmt.Errorf("failed to update node bird_initialized flag: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err == nil && affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// UpdateNodeSystemInfo 更新节点的发行版、内核、Init System 与硬件系统信息 JSON 字段.
+func (b *BaseSQL) UpdateNodeSystemInfo(nodeID int64, info *NodeSystemInfo) error {
+	if info == nil {
+		return fmt.Errorf("node system info must not be nil")
+	}
+	res, err := b.DB.Exec(`UPDATE nodes SET system_info = ? WHERE id = ?`, encodeNodeSystemInfo(*info), nodeID)
+	if err != nil {
+		return fmt.Errorf("failed to update node system_info: %w", err)
 	}
 	affected, err := res.RowsAffected()
 	if err == nil && affected == 0 {

@@ -59,6 +59,7 @@
             <tr>
               <th>Node</th>
               <th>Region</th>
+              <th v-if="isAdmin">System</th>
               <th>DN42 ASN</th>
               <th>Capacity</th>
               <th>BIRD 2</th>
@@ -70,6 +71,16 @@
             <tr v-for="node in nodes" :key="node.id">
               <td class="mono strong-cell">{{ node.name }}</td>
               <td class="mono">{{ node.region }}</td>
+              <td v-if="isAdmin">
+                <template v-if="node.systemInfo && (node.systemInfo.osDistro || node.systemInfo.kernelVersion)">
+                  <div class="sys-distro">{{ node.systemInfo.osDistro || 'Linux' }}</div>
+                  <div class="sys-meta">
+                    <span class="badge badge-signal">{{ node.systemInfo.initSystem || 'unknown' }}</span>
+                    <span class="mono muted">{{ node.systemInfo.kernelVersion }}</span>
+                  </div>
+                </template>
+                <span v-else class="muted">Not probed</span>
+              </td>
               <td class="mono">AS{{ node.dn42Asn }}</td>
               <td class="mono">{{ node.peerCount }} / {{ node.maxPeers }}</td>
               <td>
@@ -222,6 +233,67 @@
           </div>
         </template>
       </dl>
+
+      <!-- 管理员专属: 节点操作系统、内核、Init System 与硬件规格信息 -->
+      <div v-if="isAdmin" class="sys-profile">
+        <div class="sys-profile-head">
+          <h3>Host system profile</h3>
+          <span v-if="selectedNode.systemInfo?.collectedAt" class="mono muted sys-time">
+            Probed {{ formatTime(selectedNode.systemInfo.collectedAt) }}
+          </span>
+        </div>
+
+        <div
+          v-if="!selectedNode.systemInfo || (!selectedNode.systemInfo.osDistro && !selectedNode.systemInfo.kernelVersion)"
+          class="notice"
+        >
+          Host system information has not been collected yet. Click Test SSH above to probe distribution, kernel, init system, and hardware specs.
+        </div>
+
+        <dl v-else class="kv-list">
+          <div class="kv-row">
+            <dt>OS distribution</dt>
+            <dd>
+              <span>{{ selectedNode.systemInfo.osDistro || '-' }}</span>
+              <span v-if="selectedNode.systemInfo.architecture" class="mono muted arch-tag">
+                ({{ selectedNode.systemInfo.architecture }})
+              </span>
+            </dd>
+          </div>
+          <div class="kv-row">
+            <dt>Kernel version</dt>
+            <dd class="mono">{{ selectedNode.systemInfo.kernelVersion || '-' }}</dd>
+          </div>
+          <div class="kv-row">
+            <dt>Init system</dt>
+            <dd class="init-row">
+              <span class="badge badge-signal">{{ selectedNode.systemInfo.initSystem || 'unknown' }}</span>
+              <span class="mono muted">
+                BIRD service: {{ selectedNode.systemInfo.birdService || 'bird' }}
+              </span>
+            </dd>
+          </div>
+          <div class="kv-row">
+            <dt>CPU</dt>
+            <dd class="mono">
+              {{ formatCpu(selectedNode.systemInfo) }}
+            </dd>
+          </div>
+          <div class="kv-row">
+            <dt>Memory / Root disk</dt>
+            <dd class="mono">
+              {{ formatMemoryDisk(selectedNode.systemInfo) }}
+            </dd>
+          </div>
+          <div class="kv-row">
+            <dt>BIRD / WireGuard</dt>
+            <dd class="mono sub-lines">
+              <div>{{ selectedNode.systemInfo.birdVersion || 'BIRD version not detected' }}</div>
+              <div>{{ selectedNode.systemInfo.wgVersion || 'WireGuard tools not detected' }}</div>
+            </dd>
+          </div>
+        </dl>
+      </div>
     </section>
   </div>
 </template>
@@ -258,6 +330,30 @@ function statusBadgeClass(status) {
   if (status === 'online') return 'badge-ok'
   if (status === 'maintenance') return 'badge-signal'
   return ''
+}
+
+function formatTime(iso) {
+  if (!iso) return '-'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
+}
+
+function formatCpu(info) {
+  const model = info?.cpuModel || ''
+  const cores = Number(info?.cpuCores || 0)
+  if (model && cores > 0) return `${model} (${cores} vCPU)`
+  if (model) return model
+  if (cores > 0) return `${cores} vCPU`
+  return '-'
+}
+
+function formatMemoryDisk(info) {
+  const mem = Number(info?.memoryTotalMb || 0)
+  const disk = Number(info?.diskTotalGb || 0)
+  const memStr = mem > 0 ? (mem >= 1024 ? `${(mem / 1024).toFixed(1)} GB RAM (${mem} MB)` : `${mem} MB RAM`) : 'RAM unknown'
+  const diskStr = disk > 0 ? `${disk} GB root disk` : 'Disk unknown'
+  return `${memStr} / ${diskStr}`
 }
 
 // 加载全部边缘节点公开列表.
@@ -332,8 +428,23 @@ async function runTestSsh(nodeId) {
   try {
     const res = await nodesApi.testSsh(nodeId)
     const d = res.data || {}
+    const si = d.systemInfo
+    const lines = [
+      `BIRD: ${d.birdVersion}`,
+      `WireGuard installed: ${d.wgInstalled}`,
+      `/etc/bird writable: ${d.birdDirWritable}`,
+      `Latency: ${d.latencyMs} ms`
+    ]
+    if (si) {
+      lines.push(`OS: ${si.osDistro || '-'} (${si.kernelVersion || '-'})`)
+      lines.push(`Init system: ${si.initSystem || 'unknown'} (BIRD service: ${si.birdService || 'bird'})`)
+      if (selectedNode.value && selectedNode.value.id === nodeId) {
+        selectedNode.value = { ...selectedNode.value, systemInfo: si }
+      }
+      await loadNodes()
+    }
     opTitle.value = 'SSH connectivity test passed'
-    opOutput.value = `BIRD: ${d.birdVersion}\nWireGuard installed: ${d.wgInstalled}\n/etc/bird writable: ${d.birdDirWritable}\nLatency: ${d.latencyMs} ms`
+    opOutput.value = lines.join('\n')
     pushToast('SSH connectivity verified', 'ok')
   } catch (err) {
     opTitle.value = 'SSH connectivity test failed'
@@ -470,6 +581,56 @@ async function confirmDelete(nodeId) {
 
 .break-all {
   word-break: break-all;
+}
+
+.sys-distro {
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+
+.sys-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 0.78rem;
+}
+
+.sys-profile {
+  margin-top: 24px;
+}
+
+.sys-profile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.sys-time {
+  font-size: 0.8rem;
+}
+
+.arch-tag {
+  margin-left: 6px;
+  font-size: 0.82rem;
+}
+
+.init-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.sub-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.84rem;
 }
 
 @media (max-width: 640px) {

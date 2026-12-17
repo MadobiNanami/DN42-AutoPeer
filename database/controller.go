@@ -380,6 +380,17 @@ func (c *Controller) UpdateNodeBirdInitialized(nodeID int64, initialized bool) e
 	return c.db.UpdateNodeBirdInitialized(nodeID, initialized)
 }
 
+// UpdateNodeSystemInfo 校验并持久化节点的发行版、内核、Init System 与硬件系统信息.
+func (c *Controller) UpdateNodeSystemInfo(nodeID int64, info *NodeSystemInfo) error {
+	if nodeID <= 0 {
+		return ErrNotFound
+	}
+	if info == nil {
+		return fmt.Errorf("node system info must not be nil")
+	}
+	return c.db.UpdateNodeSystemInfo(nodeID, info)
+}
+
 // DeleteNode 删除指定节点及其关联元数据并返回需清理的私钥相对路径.
 func (c *Controller) DeleteNode(nodeID int64) (string, error) {
 	if nodeID <= 0 {

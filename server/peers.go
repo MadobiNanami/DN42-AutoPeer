@@ -80,7 +80,7 @@ func (s *Server) cleanupUserPeers(ctx context.Context, peers []database.Peer) er
 		if err != nil {
 			continue
 		}
-		if rmErr := s.deployer.RemovePeer(ctx, sshCfg, p.IfName); rmErr != nil {
+		if rmErr := s.deployer.RemovePeer(ctx, sshCfg, p.IfName, node.SystemInfo.InitSystem); rmErr != nil {
 			postLog.Warning(fmt.Sprintf("failed to remove remote peer during user destroy (peerId=%d if=%s): %v", p.ID, p.IfName, rmErr))
 		}
 	}
@@ -461,7 +461,7 @@ func (s *Server) handlePeersDelete(w http.ResponseWriter, r *http.Request) {
 	if node, err := s.db.GetNodeByID(peer.NodeID); err == nil {
 		if sshCfg, cErr := s.buildNodeSSHConfig(node); cErr == nil {
 			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-			if rmErr := s.deployer.RemovePeer(ctx, sshCfg, peer.IfName); rmErr != nil {
+			if rmErr := s.deployer.RemovePeer(ctx, sshCfg, peer.IfName, node.SystemInfo.InitSystem); rmErr != nil {
 				postLog.Warning(fmt.Sprintf("failed to remove remote peer config (peerId=%d if=%s): %v", peer.ID, peer.IfName, rmErr))
 			}
 			cancel()
@@ -583,7 +583,7 @@ func (s *Server) handlePeersToggle(w http.ResponseWriter, r *http.Request) {
 	if sshCfg, cErr := s.buildNodeSSHConfig(node); cErr == nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		if targetStatus == "suspended" {
-			_ = s.deployer.RemovePeer(ctx, sshCfg, peer.IfName)
+			_ = s.deployer.RemovePeer(ctx, sshCfg, peer.IfName, node.SystemInfo.InitSystem)
 		} else {
 			if _, depErr := s.deployer.DeployPeer(ctx, sshCfg, node, peer); depErr != nil {
 				postLog.Warning(fmt.Sprintf("re-enabled peer %d but remote deploy failed: %v", peer.ID, depErr))
