@@ -158,9 +158,11 @@ func TestSSHKeyUtilsAndNodesFullFlow(t *testing.T) {
 		"sshPort":        22,
 		"sshUser":        "root",
 		"sshKeyId":       sshKeyID,
-		"dn42Asn":        "AS4242421234",
-		"publicIpv4":     "203.0.113.10",
-		"localDn42Ipv4":  "172.22.100.1",
+		"dn42Asn":              "AS4242421234",
+		"publicIpv4":           "v4.hk.dn42.example",
+		"publicIpv6":           "v6.hk.dn42.example",
+		"defaultPublicAddress": "hk.dn42.example",
+		"localDn42Ipv4":        "172.22.100.1",
 		"localDn42Ipv6":  "fd42:4242:1234::1",
 		"localLinkLocal": "fe80::1",
 		"dn42OwnNetsV4":  []string{"172.22.100.0/24"},
@@ -206,6 +208,11 @@ func TestSSHKeyUtilsAndNodesFullFlow(t *testing.T) {
 	userNodeInfo := userInfoResp.Data.(map[string]any)["nodeInfo"].(map[string]any)
 	if userNodeInfo["wgPrivKey"] != nil || userNodeInfo["sshHost"] != nil || userNodeInfo["systemInfo"] != nil {
 		t.Fatalf("regular user nodeInfo leaked sensitive fields: %+v", userNodeInfo)
+	}
+	if userNodeInfo["publicIpv4"] != "v4.hk.dn42.example" ||
+		userNodeInfo["publicIpv6"] != "v6.hk.dn42.example" ||
+		userNodeInfo["defaultPublicAddress"] != "hk.dn42.example" {
+		t.Fatalf("expected domain public addresses in nodeInfo, got: %+v", userNodeInfo)
 	}
 
 	// 7. 管理员编辑节点切换维护模式、修改 BIRD 参数 (RouterID/ASN/网段/RPKI) 并轮换为自定义私钥, 验证本地镜像精确替换并同步远端.

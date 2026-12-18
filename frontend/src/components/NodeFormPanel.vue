@@ -120,14 +120,27 @@
         </div>
       </div>
 
+      <div class="field">
+        <label class="field-label" for="nf-pub-default">Default Public Address (optional)</label>
+        <input
+          id="nf-pub-default"
+          v-model.trim="form.defaultPublicAddress"
+          class="input mono"
+          placeholder="edge.example.dn42 (dual-stack domain or IP)"
+        />
+        <span class="field-hint">
+          Preferred dual-stack domain or address used in generated WireGuard peer endpoints.
+        </span>
+      </div>
+
       <div class="grid-2">
         <div class="field">
-          <label class="field-label" for="nf-pub-v4">Public IPv4 endpoint (optional)</label>
-          <input id="nf-pub-v4" v-model.trim="form.publicIpv4" class="input mono" placeholder="203.0.113.10" />
+          <label class="field-label" for="nf-pub-v4">Public IPv4 Address (optional)</label>
+          <input id="nf-pub-v4" v-model.trim="form.publicIpv4" class="input mono" placeholder="203.0.113.10 or v4.edge.example.dn42" />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-pub-v6">Public IPv6 endpoint (optional)</label>
-          <input id="nf-pub-v6" v-model.trim="form.publicIpv6" class="input mono" placeholder="2001:db8::10" />
+          <label class="field-label" for="nf-pub-v6">Public IPv6 Address (optional)</label>
+          <input id="nf-pub-v6" v-model.trim="form.publicIpv6" class="input mono" placeholder="2001:db8::10 or v6.edge.example.dn42" />
         </div>
       </div>
 
@@ -247,6 +260,7 @@ const form = reactive({
   localLinkLocal: n.localLinkLocal || '',
   publicIpv4: n.publicIpv4 || '',
   publicIpv6: n.publicIpv6 || '',
+  defaultPublicAddress: n.defaultPublicAddress || '',
   dn42OwnNetsV4Text: (n.dn42OwnNetsV4 || []).join(', '),
   dn42OwnNetsV6Text: (n.dn42OwnNetsV6 || []).join(', '),
   intraNetsV4Text: (n.intraNetsV4 || []).join(', '),
@@ -319,6 +333,7 @@ async function handleSubmit() {
     localLinkLocal: form.localLinkLocal,
     publicIpv4: form.publicIpv4,
     publicIpv6: form.publicIpv6,
+    defaultPublicAddress: form.defaultPublicAddress,
     dn42OwnNetsV4: splitCSV(form.dn42OwnNetsV4Text),
     dn42OwnNetsV6: splitCSV(form.dn42OwnNetsV6Text),
     intraNetsV4: splitCSV(form.intraNetsV4Text),

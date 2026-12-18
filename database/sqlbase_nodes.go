@@ -227,13 +227,13 @@ func (b *BaseSQL) CreateNode(node *Node, managedKeyID string) (*Node, error) {
 	res, err := tx.Exec(
 		`INSERT INTO nodes (
 			name, region, ssh_host, ssh_port, ssh_user, ssh_key_path, ssh_key_algo, ssh_public_key,
-			router_id, dn42_asn, public_ipv4, public_ipv6, local_dn42_ipv4, local_dn42_ipv6, local_link_local,
+			router_id, dn42_asn, public_ipv4, public_ipv6, default_public_address, local_dn42_ipv4, local_dn42_ipv6, local_link_local,
 			dn42_own_nets_v4, dn42_own_nets_v6, intra_nets_v4, intra_nets_v6, rpki_servers,
 			wg_public_key, wg_private_key, port_range_start, port_range_end, max_peers,
 			bird_initialized, status, system_info, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		node.Name, node.Region, node.SSHHost, node.SSHPort, node.SSHUser, node.SSHKeyPath, node.SSHKeyAlgo, node.SSHPublicKey,
-		node.RouterID, node.DN42ASN, node.PublicIPv4, node.PublicIPv6, node.LocalDN42IPv4, node.LocalDN42IPv6, node.LocalLinkLocal,
+		node.RouterID, node.DN42ASN, node.PublicIPv4, node.PublicIPv6, node.DefaultPublicAddress, node.LocalDN42IPv4, node.LocalDN42IPv6, node.LocalLinkLocal,
 		encodeStringSlice(node.DN42OwnNetsV4), encodeStringSlice(node.DN42OwnNetsV6),
 		encodeStringSlice(node.IntraNetsV4), encodeStringSlice(node.IntraNetsV6),
 		encodeStringSlice(node.RPKIServers),
@@ -281,7 +281,7 @@ func scanNode(scanner nodeScanner) (*Node, error) {
 	)
 	err := scanner.Scan(
 		&n.ID, &n.Name, &n.Region, &n.SSHHost, &n.SSHPort, &n.SSHUser, &n.SSHKeyPath, &n.SSHKeyAlgo, &n.SSHPublicKey,
-		&n.RouterID, &n.DN42ASN, &n.PublicIPv4, &n.PublicIPv6, &n.LocalDN42IPv4, &n.LocalDN42IPv6, &n.LocalLinkLocal,
+		&n.RouterID, &n.DN42ASN, &n.PublicIPv4, &n.PublicIPv6, &n.DefaultPublicAddress, &n.LocalDN42IPv4, &n.LocalDN42IPv6, &n.LocalLinkLocal,
 		&ownV4JSON, &ownV6JSON, &intV4JSON, &intV6JSON, &rpkiJSON,
 		&n.WGPublicKey, &n.WGPrivateKey, &n.PortRangeStart, &n.PortRangeEnd, &n.MaxPeers,
 		&n.BirdInitialized, &n.Status, &sysInfoJSON, &n.CreatedAt, &n.PeerCount,
@@ -303,7 +303,7 @@ func scanNode(scanner nodeScanner) (*Node, error) {
 
 const nodeSelectColumns = `
 	n.id, n.name, n.region, n.ssh_host, n.ssh_port, n.ssh_user, n.ssh_key_path, n.ssh_key_algo, n.ssh_public_key,
-	n.router_id, n.dn42_asn, n.public_ipv4, n.public_ipv6, n.local_dn42_ipv4, n.local_dn42_ipv6, n.local_link_local,
+	n.router_id, n.dn42_asn, n.public_ipv4, n.public_ipv6, n.default_public_address, n.local_dn42_ipv4, n.local_dn42_ipv6, n.local_link_local,
 	n.dn42_own_nets_v4, n.dn42_own_nets_v6, n.intra_nets_v4, n.intra_nets_v6, n.rpki_servers,
 	n.wg_public_key, n.wg_private_key, n.port_range_start, n.port_range_end, n.max_peers,
 	n.bird_initialized, n.status, n.system_info, n.created_at,
@@ -382,14 +382,14 @@ func (b *BaseSQL) UpdateNode(node *Node, newManagedKeyID string) (string, error)
 		`UPDATE nodes SET
 			name = ?, region = ?, ssh_host = ?, ssh_port = ?, ssh_user = ?,
 			ssh_key_path = ?, ssh_key_algo = ?, ssh_public_key = ?,
-			router_id = ?, dn42_asn = ?, public_ipv4 = ?, public_ipv6 = ?,
+			router_id = ?, dn42_asn = ?, public_ipv4 = ?, public_ipv6 = ?, default_public_address = ?,
 			local_dn42_ipv4 = ?, local_dn42_ipv6 = ?, local_link_local = ?,
 			dn42_own_nets_v4 = ?, dn42_own_nets_v6 = ?, intra_nets_v4 = ?, intra_nets_v6 = ?, rpki_servers = ?,
 			wg_public_key = ?, wg_private_key = ?, port_range_start = ?, port_range_end = ?, max_peers = ?, status = ?
 		 WHERE id = ?`,
 		node.Name, node.Region, node.SSHHost, node.SSHPort, node.SSHUser,
 		node.SSHKeyPath, node.SSHKeyAlgo, node.SSHPublicKey,
-		node.RouterID, node.DN42ASN, node.PublicIPv4, node.PublicIPv6,
+		node.RouterID, node.DN42ASN, node.PublicIPv4, node.PublicIPv6, node.DefaultPublicAddress,
 		node.LocalDN42IPv4, node.LocalDN42IPv6, node.LocalLinkLocal,
 		encodeStringSlice(node.DN42OwnNetsV4), encodeStringSlice(node.DN42OwnNetsV6),
 		encodeStringSlice(node.IntraNetsV4), encodeStringSlice(node.IntraNetsV6),

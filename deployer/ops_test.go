@@ -48,6 +48,13 @@ func TestPeerRenderAndClientConfig(t *testing.T) {
 			t.Fatalf("GenerateClientConfig(%s) failed: gen=%+v err=%v", rt, gen, err)
 		}
 	}
+
+	// 配置了 DefaultPublicAddress (双栈域名) 时优先将其作为对端 WireGuard Endpoint.
+	node.DefaultPublicAddress = "hk.dn42.example"
+	genDual, err := GenerateClientConfig(node, peer, "bird2")
+	if err != nil || !strings.Contains(genDual.WGConfigText, "Endpoint = hk.dn42.example:20001") {
+		t.Fatalf("expected DefaultPublicAddress in generated WG Endpoint, got:\n%s (err=%v)", genDual.WGConfigText, err)
+	}
 }
 
 // TestProbeParsers 验证 wg show all dump 与 birdc show protocols all 的输出解析.

@@ -95,6 +95,30 @@ func ValidateNodeStatus(status string) error {
 	}
 }
 
+// ValidatePublicAddress 校验节点公网接入地址 (允许为空, 支持 IPv4、IPv6 或域名, 拦截空白与注入字符).
+func ValidatePublicAddress(field, value string) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	if len(value) > 253 {
+		return fmt.Errorf("field %s must be at most 253 characters", field)
+	}
+	if err := CheckSafeInput(field, value); err != nil {
+		return err
+	}
+	if strings.ContainsAny(value, " \t\r\n/") {
+		return fmt.Errorf("field %s must be a valid IP address or domain name", field)
+	}
+	if _, err := netip.ParseAddr(value); err == nil {
+		return nil
+	}
+	if !hostnamePattern.MatchString(value) {
+		return fmt.Errorf("field %s must be a valid IP address or domain name", field)
+	}
+	return nil
+}
+
 // ValidateIPv4 校验单个 IPv4 地址合法性 (required 为 false 时允许为空).
 func ValidateIPv4(field, value string, required bool) error {
 	value = strings.TrimSpace(value)

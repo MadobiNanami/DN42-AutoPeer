@@ -127,10 +127,11 @@ type Node struct {
 	SSHKeyAlgo      string
 	SSHPublicKey    string
 	RouterID        string
-	DN42ASN         int64
-	PublicIPv4      string
-	PublicIPv6      string
-	LocalDN42IPv4   string
+	DN42ASN              int64
+	PublicIPv4           string
+	PublicIPv6           string
+	DefaultPublicAddress string
+	LocalDN42IPv4        string
 	LocalDN42IPv6   string
 	LocalLinkLocal  string
 	DN42OwnNetsV4   []string

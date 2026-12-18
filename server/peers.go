@@ -235,7 +235,7 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 	req.IPv6 = strings.TrimSpace(req.IPv6)
 	req.LinkLocalIPv6 = strings.TrimSpace(req.LinkLocalIPv6)
 
-	selfIPs := []string{node.PublicIPv4, node.PublicIPv6, node.SSHHost, node.LocalDN42IPv4, node.LocalDN42IPv6}
+	selfIPs := []string{node.DefaultPublicAddress, node.PublicIPv4, node.PublicIPv6, node.SSHHost, node.LocalDN42IPv4, node.LocalDN42IPv6}
 	if err := security.ValidateWGEndpoint(req.WGEndpoint, selfIPs); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -411,7 +411,7 @@ func (s *Server) handlePeersEdit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	updated := *existing
-	selfIPs := []string{node.PublicIPv4, node.PublicIPv6, node.SSHHost, node.LocalDN42IPv4, node.LocalDN42IPv6}
+	selfIPs := []string{node.DefaultPublicAddress, node.PublicIPv4, node.PublicIPv6, node.SSHHost, node.LocalDN42IPv4, node.LocalDN42IPv6}
 	if req.WGEndpoint != nil {
 		v := strings.TrimSpace(*req.WGEndpoint)
 		if err := security.ValidateWGEndpoint(v, selfIPs); err != nil {

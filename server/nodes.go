@@ -129,8 +129,9 @@ func (s *Server) handleNodesList(w http.ResponseWriter, r *http.Request) {
 			"id":              n.ID,
 			"name":            n.Name,
 			"region":          n.Region,
-			"ipv4":            n.PublicIPv4,
-			"ipv6":            n.PublicIPv6,
+			"ipv4":                 n.PublicIPv4,
+			"ipv6":                 n.PublicIPv6,
+			"defaultPublicAddress": n.DefaultPublicAddress,
 			"wgPubKey":        n.WGPublicKey,
 			"status":          n.Status,
 			"peerCount":       n.PeerCount,
@@ -176,8 +177,9 @@ func (s *Server) handleNodesGetInfo(w http.ResponseWriter, r *http.Request) {
 		"region":          n.Region,
 		"dn42Asn":         n.DN42ASN,
 		"routerId":        n.RouterID,
-		"publicIpv4":      n.PublicIPv4,
-		"publicIpv6":      n.PublicIPv6,
+		"publicIpv4":           n.PublicIPv4,
+		"publicIpv6":           n.PublicIPv6,
+		"defaultPublicAddress": n.DefaultPublicAddress,
 		"localDn42Ipv4":   n.LocalDN42IPv4,
 		"localDn42Ipv6":   n.LocalDN42IPv6,
 		"localLinkLocal":  n.LocalLinkLocal,
@@ -230,8 +232,9 @@ func (s *Server) handleNodesAdd(w http.ResponseWriter, r *http.Request) {
 		SSHPrivateKey  string       `json:"sshPrivateKey"`
 		RouterID       string       `json:"routerId"`
 		DN42ASN        auth.FlexASN `json:"dn42Asn"`
-		PublicIPv4     string       `json:"publicIpv4"`
-		PublicIPv6     string       `json:"publicIpv6"`
+		PublicIPv4           string       `json:"publicIpv4"`
+		PublicIPv6           string       `json:"publicIpv6"`
+		DefaultPublicAddress string       `json:"defaultPublicAddress"`
 		LocalDN42IPv4  string       `json:"localDn42Ipv4"`
 		LocalDN42IPv6  string       `json:"localDn42Ipv6"`
 		LocalLinkLocal string       `json:"localLinkLocal"`
@@ -277,6 +280,7 @@ func (s *Server) handleNodesAdd(w http.ResponseWriter, r *http.Request) {
 	req.LocalLinkLocal = strings.TrimSpace(req.LocalLinkLocal)
 	req.PublicIPv4 = strings.TrimSpace(req.PublicIPv4)
 	req.PublicIPv6 = strings.TrimSpace(req.PublicIPv6)
+	req.DefaultPublicAddress = strings.TrimSpace(req.DefaultPublicAddress)
 	req.RouterID = strings.TrimSpace(req.RouterID)
 	if req.RouterID == "" {
 		req.RouterID = req.LocalDN42IPv4
@@ -290,8 +294,9 @@ func (s *Server) handleNodesAdd(w http.ResponseWriter, r *http.Request) {
 		security.ValidateSSHUser(req.SSHUser),
 		security.ValidateDN42ASN(req.DN42ASN.Int64()),
 		security.ValidateIPv4("routerId", req.RouterID, true),
-		security.ValidateIPv4("publicIpv4", req.PublicIPv4, false),
-		security.ValidateIPv6("publicIpv6", req.PublicIPv6, false),
+		security.ValidatePublicAddress("publicIpv4", req.PublicIPv4),
+		security.ValidatePublicAddress("publicIpv6", req.PublicIPv6),
+		security.ValidatePublicAddress("defaultPublicAddress", req.DefaultPublicAddress),
 		security.ValidateDN42IPv4("localDn42Ipv4", req.LocalDN42IPv4),
 		security.ValidateDN42IPv6("localDn42Ipv6", req.LocalDN42IPv6),
 		security.ValidateLinkLocalIPv6("localLinkLocal", req.LocalLinkLocal),
@@ -354,8 +359,9 @@ func (s *Server) handleNodesAdd(w http.ResponseWriter, r *http.Request) {
 		SSHPublicKey:   sshPubKey,
 		RouterID:       req.RouterID,
 		DN42ASN:        req.DN42ASN.Int64(),
-		PublicIPv4:     req.PublicIPv4,
-		PublicIPv6:     req.PublicIPv6,
+		PublicIPv4:           req.PublicIPv4,
+		PublicIPv6:           req.PublicIPv6,
+		DefaultPublicAddress: req.DefaultPublicAddress,
 		LocalDN42IPv4:  req.LocalDN42IPv4,
 		LocalDN42IPv6:  req.LocalDN42IPv6,
 		LocalLinkLocal: req.LocalLinkLocal,
@@ -463,8 +469,9 @@ func (s *Server) handleNodesEdit(w http.ResponseWriter, r *http.Request) {
 		SSHPrivateKey  string        `json:"sshPrivateKey"`
 		RouterID       *string       `json:"routerId"`
 		DN42ASN        *auth.FlexASN `json:"dn42Asn"`
-		PublicIPv4     *string       `json:"publicIpv4"`
-		PublicIPv6     *string       `json:"publicIpv6"`
+		PublicIPv4           *string       `json:"publicIpv4"`
+		PublicIPv6           *string       `json:"publicIpv6"`
+		DefaultPublicAddress *string       `json:"defaultPublicAddress"`
 		LocalDN42IPv4  *string       `json:"localDn42Ipv4"`
 		LocalDN42IPv6  *string       `json:"localDn42Ipv6"`
 		LocalLinkLocal *string       `json:"localLinkLocal"`
@@ -573,7 +580,7 @@ func (s *Server) handleNodesEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.PublicIPv4 != nil {
 		v := strings.TrimSpace(*req.PublicIPv4)
-		if err := security.ValidateIPv4("publicIpv4", v, false); err != nil {
+		if err := security.ValidatePublicAddress("publicIpv4", v); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -581,11 +588,19 @@ func (s *Server) handleNodesEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.PublicIPv6 != nil {
 		v := strings.TrimSpace(*req.PublicIPv6)
-		if err := security.ValidateIPv6("publicIpv6", v, false); err != nil {
+		if err := security.ValidatePublicAddress("publicIpv6", v); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		updated.PublicIPv6 = v
+	}
+	if req.DefaultPublicAddress != nil {
+		v := strings.TrimSpace(*req.DefaultPublicAddress)
+		if err := security.ValidatePublicAddress("defaultPublicAddress", v); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		updated.DefaultPublicAddress = v
 	}
 	if req.LocalDN42IPv4 != nil {
 		v := strings.TrimSpace(*req.LocalDN42IPv4)

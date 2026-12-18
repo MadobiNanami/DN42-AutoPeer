@@ -190,7 +190,11 @@
             <dd class="mono">AS{{ selectedNode.dn42Asn }} / {{ selectedNode.routerId }}</dd>
           </div>
           <div class="kv-row">
-            <dt>Public endpoints</dt>
+            <dt>Default public address</dt>
+            <dd class="mono">{{ selectedNode.defaultPublicAddress || '—' }}</dd>
+          </div>
+          <div class="kv-row">
+            <dt>Public IPv4 / IPv6 addresses</dt>
             <dd class="mono">
               {{ [selectedNode.publicIpv4, selectedNode.publicIpv6].filter(Boolean).join(', ') || '—' }}
             </dd>

@@ -228,9 +228,12 @@ func GenerateClientConfig(node *database.Node, peer *database.Peer, routerType s
 		return nil, err
 	}
 
-	endpointHost := node.PublicIPv4
+	endpointHost := strings.TrimSpace(node.DefaultPublicAddress)
 	if endpointHost == "" {
-		endpointHost = node.PublicIPv6
+		endpointHost = strings.TrimSpace(node.PublicIPv4)
+	}
+	if endpointHost == "" {
+		endpointHost = strings.TrimSpace(node.PublicIPv6)
 	}
 	endpointLine := fmt.Sprintf("%s:%d", endpointHost, peer.LocalWGPort)
 	if strings.Contains(endpointHost, ":") {

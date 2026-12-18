@@ -116,8 +116,9 @@ func (d *Driver) InitSchema() error {
 			ssh_public_key TEXT NOT NULL,
 			router_id VARCHAR(45) NOT NULL,
 			dn42_asn BIGINT NOT NULL,
-			public_ipv4 VARCHAR(45) NOT NULL DEFAULT '',
-			public_ipv6 VARCHAR(64) NOT NULL DEFAULT '',
+			public_ipv4 VARCHAR(128) NOT NULL DEFAULT '',
+			public_ipv6 VARCHAR(128) NOT NULL DEFAULT '',
+			default_public_address VARCHAR(128) NOT NULL DEFAULT '',
 			local_dn42_ipv4 VARCHAR(45) NOT NULL,
 			local_dn42_ipv6 VARCHAR(64) NOT NULL,
 			local_link_local VARCHAR(64) NOT NULL,
@@ -241,6 +242,20 @@ func (d *Driver) ensureColumnMigrations() error {
 		}
 		if _, err := d.DB.Exec(`UPDATE nodes SET system_info = '{}' WHERE system_info IS NULL`); err != nil {
 			return fmt.Errorf("failed to initialize nodes.system_info values in mysql: %w", err)
+		}
+	}
+
+	var defaultPubAddrCount int
+	err = d.DB.QueryRow(
+		`SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'nodes' AND COLUMN_NAME = 'default_public_address'`,
+	).Scan(&defaultPubAddrCount)
+	if err != nil {
+		return fmt.Errorf("failed to inspect mysql nodes default_public_address column: %w", err)
+	}
+	if defaultPubAddrCount == 0 {
+		if _, err := d.DB.Exec(`ALTER TABLE nodes MODIFY COLUMN public_ipv4 VARCHAR(128) NOT NULL DEFAULT '', MODIFY COLUMN public_ipv6 VARCHAR(128) NOT NULL DEFAULT '', ADD COLUMN default_public_address VARCHAR(128) NOT NULL DEFAULT '' AFTER public_ipv6`); err != nil {
+			return fmt.Errorf("failed to migrate nodes.default_public_address column in mysql: %w", err)
 		}
 	}
 

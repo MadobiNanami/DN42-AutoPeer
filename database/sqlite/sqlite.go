@@ -119,8 +119,9 @@ func (d *Driver) InitSchema() error {
 			ssh_public_key TEXT NOT NULL,
 			router_id VARCHAR(45) NOT NULL,
 			dn42_asn BIGINT NOT NULL,
-			public_ipv4 VARCHAR(45) NOT NULL DEFAULT '',
-			public_ipv6 VARCHAR(64) NOT NULL DEFAULT '',
+			public_ipv4 VARCHAR(128) NOT NULL DEFAULT '',
+			public_ipv6 VARCHAR(128) NOT NULL DEFAULT '',
+			default_public_address VARCHAR(128) NOT NULL DEFAULT '',
 			local_dn42_ipv4 VARCHAR(45) NOT NULL,
 			local_dn42_ipv6 VARCHAR(64) NOT NULL,
 			local_link_local VARCHAR(64) NOT NULL,
@@ -247,6 +248,7 @@ func (d *Driver) ensureColumnMigrations() error {
 		return fmt.Errorf("failed to inspect sqlite nodes columns: %w", err)
 	}
 	hasSystemInfo := false
+	hasDefaultPublicAddr := false
 	for nodeRows.Next() {
 		var (
 			cid       int
@@ -260,6 +262,9 @@ func (d *Driver) ensureColumnMigrations() error {
 			if strings.EqualFold(name, "system_info") {
 				hasSystemInfo = true
 			}
+			if strings.EqualFold(name, "default_public_address") {
+				hasDefaultPublicAddr = true
+			}
 		}
 	}
 	_ = nodeRows.Close()
@@ -267,6 +272,11 @@ func (d *Driver) ensureColumnMigrations() error {
 	if !hasSystemInfo {
 		if _, err := d.DB.Exec(`ALTER TABLE nodes ADD COLUMN system_info TEXT NOT NULL DEFAULT '{}'`); err != nil {
 			return fmt.Errorf("failed to migrate nodes.system_info column in sqlite: %w", err)
+		}
+	}
+	if !hasDefaultPublicAddr {
+		if _, err := d.DB.Exec(`ALTER TABLE nodes ADD COLUMN default_public_address VARCHAR(128) NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("failed to migrate nodes.default_public_address column in sqlite: %w", err)
 		}
 	}
 

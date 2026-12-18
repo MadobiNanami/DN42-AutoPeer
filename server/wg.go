@@ -152,7 +152,7 @@ func (s *Server) handleWGCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	selfIPs := []string{node.PublicIPv4, node.PublicIPv6, node.SSHHost}
+	selfIPs := []string{node.DefaultPublicAddress, node.PublicIPv4, node.PublicIPv6, node.SSHHost}
 	if err := security.ValidateWGEndpoint(req.PeerEndpoint, selfIPs); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -218,7 +218,7 @@ func (s *Server) handleWGEdit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	selfIPs := []string{node.PublicIPv4, node.PublicIPv6, node.SSHHost}
+	selfIPs := []string{node.DefaultPublicAddress, node.PublicIPv4, node.PublicIPv6, node.SSHHost}
 	if err := security.ValidateWGEndpoint(req.PeerEndpoint, selfIPs); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
