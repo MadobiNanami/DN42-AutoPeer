@@ -52,6 +52,7 @@
   },
   "dn42": {
     "zombieDays": 30,
+    "whoisServer": "whois.dn42.dev:43",
     "defaultRpkiServers": [
       "rpki1.dn42.us:8082",
       "rpki2.dn42.us:8082"

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"autopeer/security"
@@ -46,6 +47,7 @@ type RegistryResolver interface {
 
 // DN42RegistryResolver 优先读取本地 userdataDir/registry 镜像, 未命中时自动回退至 DN42 WHOIS 查询.
 type DN42RegistryResolver struct {
+	mu          sync.RWMutex
 	UserdataDir string
 	WhoisServer string
 	HTTPClient  *http.Client
@@ -58,6 +60,34 @@ func NewDN42RegistryResolver(userdataDir string) *DN42RegistryResolver {
 		WhoisServer: "whois.dn42.dev:43",
 		HTTPClient:  &http.Client{Timeout: 10 * time.Second},
 	}
+}
+
+// SetWhoisServer 线程安全地动态更新 DN42 WHOIS 服务器地址 (空值回退至默认 whois.dn42.dev:43).
+func (r *DN42RegistryResolver) SetWhoisServer(server string) {
+	if r == nil {
+		return
+	}
+	v := strings.TrimSpace(server)
+	if v == "" {
+		v = "whois.dn42.dev:43"
+	}
+	r.mu.Lock()
+	r.WhoisServer = v
+	r.mu.Unlock()
+}
+
+// GetWhoisServer 线程安全地返回当前生效的 DN42 WHOIS 服务器地址.
+func (r *DN42RegistryResolver) GetWhoisServer() string {
+	if r == nil {
+		return "whois.dn42.dev:43"
+	}
+	r.mu.RLock()
+	v := strings.TrimSpace(r.WhoisServer)
+	r.mu.RUnlock()
+	if v == "" {
+		return "whois.dn42.dev:43"
+	}
+	return v
 }
 
 var (
@@ -187,10 +217,7 @@ func lookupASNFromLocalDir(baseDir string, asn int64) (*ASNRegistryInfo, error) 
 
 // lookupASNFromWhois 在本地未同步 Registry 镜像时回退查询 DN42 WHOIS 服务.
 func (r *DN42RegistryResolver) lookupASNFromWhois(ctx context.Context, asn int64) (*ASNRegistryInfo, error) {
-	server := strings.TrimSpace(r.WhoisServer)
-	if server == "" {
-		server = "whois.dn42.dev:43"
-	}
+	server := r.GetWhoisServer()
 
 	raw, err := queryWhois(ctx, server, fmt.Sprintf("AS%d", asn))
 	if err != nil {

@@ -80,6 +80,10 @@ func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager,
 		}
 		return cfg.WireGuard
 	})
+	registryResolver := auth.NewDN42RegistryResolver(userdataDir)
+	if cfg != nil {
+		registryResolver.SetWhoisServer(cfg.GetEffectiveWhoisServer())
+	}
 	s := &Server{
 		cfg:           cfg,
 		db:            db,
@@ -87,7 +91,7 @@ func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager,
 		oauthRegistry: oauthRegistry,
 		mailer:        email.NewSender(cfg),
 		challenges:    auth.NewChallengeStore(),
-		registry:      auth.NewDN42RegistryResolver(userdataDir),
+		registry:      registryResolver,
 		deployer:      d,
 		monitor:       monitor.New(cfg, db, d),
 		authLimiter:   newAuthRateLimiter(30, time.Minute),

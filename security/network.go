@@ -95,6 +95,50 @@ func ValidateNodeStatus(status string) error {
 	}
 }
 
+// ValidateWhoisServer 校验 DN42 WHOIS 服务器地址 (支持 host 或 host:port, 未指定端口时自动补全 :43).
+func ValidateWhoisServer(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	if len(v) > 253 {
+		return "", fmt.Errorf("whoisServer must be at most 253 characters")
+	}
+	if err := CheckSafeInput("whoisServer", v); err != nil {
+		return "", err
+	}
+	if strings.ContainsAny(v, " \t\r\n/") {
+		return "", fmt.Errorf("invalid whoisServer format (expected host or host:port)")
+	}
+
+	host := v
+	portStr := "43"
+	if h, p, err := net.SplitHostPort(v); err == nil {
+		host = strings.TrimSpace(h)
+		portStr = strings.TrimSpace(p)
+	} else {
+		// 若为不带端口的裸 IPv6 地址, 直接按 IPv6 解析并补全默认 43 端口.
+		if addr, ipErr := netip.ParseAddr(strings.Trim(v, "[]")); ipErr == nil {
+			return net.JoinHostPort(addr.String(), "43"), nil
+		}
+		if strings.Contains(v, ":") {
+			return "", fmt.Errorf("invalid whoisServer format (expected host or host:port)")
+		}
+	}
+
+	if host == "" {
+		return "", fmt.Errorf("whoisServer host must not be empty")
+	}
+	if _, err := netip.ParseAddr(host); err != nil && !hostnamePattern.MatchString(host) {
+		return "", fmt.Errorf("invalid whoisServer host: %s", host)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", fmt.Errorf("whoisServer port must be between 1 and 65535")
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
 // ValidatePublicAddress 校验节点公网接入地址 (允许为空, 支持 IPv4、IPv6 或域名, 拦截空白与注入字符).
 func ValidatePublicAddress(field, value string) error {
 	value = strings.TrimSpace(value)

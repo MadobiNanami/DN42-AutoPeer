@@ -92,6 +92,7 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 		SiteName            *string   `json:"siteName"`
 		Domain              *string   `json:"domain"`
 		ZombieDays          *int      `json:"zombieDays"`
+		WhoisServer         *string   `json:"whoisServer"`
 		KioubitClientID     *string   `json:"kioubitClientId"`
 		KioubitClientSecret *string   `json:"kioubitClientSecret"`
 		KioubitAuthURL      *string   `json:"kioubitAuthUrl"`
@@ -163,6 +164,20 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.cfg.DN42.ZombieDays = *req.ZombieDays
+	}
+	if req.WhoisServer != nil {
+		normalized, err := security.ValidateWhoisServer(*req.WhoisServer)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if normalized == "" {
+			normalized = config.DefaultWhoisServer
+		}
+		s.cfg.DN42.WhoisServer = normalized
+		if resolver, ok := s.registry.(*auth.DN42RegistryResolver); ok {
+			resolver.SetWhoisServer(normalized)
+		}
 	}
 	if req.DefaultRPKIServers != nil {
 		validated, err := security.ValidateRPKIServers(*req.DefaultRPKIServers)
@@ -316,6 +331,7 @@ func (s *Server) buildSettingsView() map[string]any {
 		"domain":                        s.cfg.Domain,
 		"oauthCallbackUrl":              s.cfg.GetOAuthCallbackURL(),
 		"zombieDays":                    s.cfg.DN42.ZombieDays,
+		"whoisServer":                   s.cfg.GetEffectiveWhoisServer(),
 		"defaultRpkiServers":            s.cfg.DN42.DefaultRPKIServers,
 		"kioubitClientId":               s.cfg.OAuth.Kioubit.ClientID,
 		"kioubitClientSecretConfigured": s.cfg.OAuth.Kioubit.ClientSecret != "",

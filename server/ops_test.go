@@ -469,6 +469,7 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		"siteName":           "Nanami DN42 AutoPeer",
 		"domain":             "https://peer.dn42.example",
 		"zombieDays":         45,
+		"whoisServer":        "whois.dn42",
 		"defaultRpkiServers": []string{"rpki1.dn42.us:8082", "rpki2.dn42.us:8082"},
 		"smtp": map[string]any{
 			"enabled":     true,
@@ -491,8 +492,11 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	settingsData := sysPut.Data.(map[string]any)["settings"].(map[string]any)
 	smtpView := settingsData["smtp"].(map[string]any)
 	wgView := settingsData["wireguard"].(map[string]any)
-	if settingsData["siteName"] != "Nanami DN42 AutoPeer" || int(settingsData["zombieDays"].(float64)) != 45 || settingsData["oauthCallbackUrl"] != "https://peer.dn42.example/oauth/callback" || smtpView["enabled"] != true || smtpView["passwordConfigured"] != true || wgView["allowedIps"] != "172.20.0.0/14, fd00::/8, fe80::/64" {
+	if settingsData["siteName"] != "Nanami DN42 AutoPeer" || int(settingsData["zombieDays"].(float64)) != 45 || settingsData["whoisServer"] != "whois.dn42:43" || settingsData["oauthCallbackUrl"] != "https://peer.dn42.example/oauth/callback" || smtpView["enabled"] != true || smtpView["passwordConfigured"] != true || wgView["allowedIps"] != "172.20.0.0/14, fd00::/8, fe80::/64" {
 		t.Fatalf("unexpected updated settings: %+v", settingsData)
+	}
+	if resolver, ok := srv.registry.(*auth.DN42RegistryResolver); ok && resolver.GetWhoisServer() != "whois.dn42:43" {
+		t.Fatalf("expected live registry resolver whoisServer to hot-update to whois.dn42:43, got %s", resolver.GetWhoisServer())
 	}
 
 	// 同步 Peer 验证全局 WireGuard AllowedIPs 与 PostUp/PostDown 已自动写入远端 WG 配置文件.

@@ -56,9 +56,13 @@ type OAuthConfig struct {
 	Kioubit KioubitOAuthConfig `json:"kioubit"`
 }
 
+// DefaultWhoisServer 默认 DN42 WHOIS 服务器地址 (host:port).
+const DefaultWhoisServer = "whois.dn42.dev:43"
+
 // DN42Config DN42 业务默认参数配置.
 type DN42Config struct {
 	ZombieDays         int      `json:"zombieDays"`
+	WhoisServer        string   `json:"whoisServer"`
 	DefaultRPKIServers []string `json:"defaultRpkiServers"`
 }
 
@@ -198,6 +202,10 @@ func Load(path string) (*Config, error) {
 	if cfg.DN42.ZombieDays <= 0 {
 		cfg.DN42.ZombieDays = 30
 	}
+	cfg.DN42.WhoisServer = strings.TrimSpace(cfg.DN42.WhoisServer)
+	if cfg.DN42.WhoisServer == "" {
+		cfg.DN42.WhoisServer = DefaultWhoisServer
+	}
 
 	cfg.WireGuard.AllowedIPs = strings.TrimSpace(cfg.WireGuard.AllowedIPs)
 	if cfg.WireGuard.AllowedIPs == "" {
@@ -294,6 +302,16 @@ func EnsureUserdataDir(cfg *Config) error {
 	}
 
 	return nil
+}
+
+// GetEffectiveWhoisServer 返回生效的 DN42 WHOIS 服务器地址 (空值回退 whois.dn42.dev:43).
+func (c *Config) GetEffectiveWhoisServer() string {
+	if c != nil {
+		if s := strings.TrimSpace(c.DN42.WhoisServer); s != "" {
+			return s
+		}
+	}
+	return DefaultWhoisServer
 }
 
 // GetListenAddr 返回 HTTP 服务的监听地址字符串.

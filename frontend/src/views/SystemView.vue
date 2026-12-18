@@ -68,6 +68,19 @@
         </div>
 
         <div class="field">
+          <label class="field-label" for="sys-whois">DN42 WHOIS server (host or host:port)</label>
+          <input
+            id="sys-whois"
+            v-model.trim="settingsForm.whoisServer"
+            class="input mono"
+            placeholder="whois.dn42.dev:43"
+          />
+          <span class="field-hint">
+            Used for Registry E-Mail and PGP ASN ownership lookups when no local DN42 registry cache is present (defaults to port 43 if omitted).
+          </span>
+        </div>
+
+        <div class="field">
           <label class="field-label" for="sys-rpki">Default RPKI servers (one host:port per line or comma-separated)</label>
           <textarea
             id="sys-rpki"
@@ -545,6 +558,7 @@ const settingsForm = reactive({
   siteName: 'DN42-AutoPeer',
   domain: '',
   zombieDays: 30,
+  whoisServer: 'whois.dn42.dev:43',
   rpkiText: '',
   kioubitClientId: '',
   kioubitClientSecret: '',
@@ -595,6 +609,7 @@ async function loadSettings() {
     settingsForm.siteName = s.siteName || 'DN42-AutoPeer'
     settingsForm.domain = s.domain || ''
     settingsForm.zombieDays = s.zombieDays || 30
+    settingsForm.whoisServer = s.whoisServer || 'whois.dn42.dev:43'
     settingsForm.rpkiText = (s.defaultRpkiServers || []).join('\n')
     settingsForm.kioubitClientId = s.kioubitClientId || ''
     settingsForm.kioubitClientSecret = ''
@@ -638,6 +653,7 @@ async function saveSettings() {
       siteName: settingsForm.siteName,
       domain: settingsForm.domain,
       zombieDays: Number(settingsForm.zombieDays),
+      whoisServer: settingsForm.whoisServer,
       defaultRpkiServers: rpkiServers,
       kioubitClientId: settingsForm.kioubitClientId,
       kioubitAuthUrl: settingsForm.kioubitAuthUrl,
@@ -652,6 +668,9 @@ async function saveSettings() {
     const s = res.data?.settings || {}
     if (s.siteName) {
       setSiteName(s.siteName)
+    }
+    if (s.whoisServer) {
+      settingsForm.whoisServer = s.whoisServer
     }
     secretConfigured.value = Boolean(s.kioubitClientSecretConfigured)
     settingsForm.kioubitClientSecret = ''
