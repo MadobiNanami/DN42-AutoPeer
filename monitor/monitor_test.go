@@ -56,7 +56,7 @@ func TestProbeAndZombieCleanup(t *testing.T) {
 	}, "")
 	p, _ := db.CreatePeer(&database.Peer{
 		UserID: u.ID, NodeID: n.ID, ASN: 4242421234, PeerWGPubKey: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=",
-		PeerIPv4: "172.22.100.2", MPBGP: true, ExtendedNextHop: true,
+		PeerIPv4: "172.22.100.2", MPBGP: true, ExtendedNextHop: true, IsPassed: true,
 	})
 
 	d := deployer.New("", nil, func(_ context.Context, _ sshclient.ConnectConfig) (sshclient.Executor, error) {

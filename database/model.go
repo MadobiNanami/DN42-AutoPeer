@@ -80,6 +80,7 @@ type Peer struct {
 	PersistentKeepalive int
 	MPBGP               bool
 	ExtendedNextHop     bool
+	IsPassed            bool
 	Status              string
 	LastActiveAt        time.Time
 	CreatedAt           time.Time

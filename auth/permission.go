@@ -60,6 +60,7 @@ var permissionManifest = map[string]Role{
 	"peers/delete":         RoleUser,
 	"peers/sync":           RoleUser,
 	"peers/generateConfig": RoleUser,
+	"peers/pass":           RoleAdmin,
 	"peers/toggle":         RoleAdmin,
 
 	// WireGuard 接口管理 (wg)

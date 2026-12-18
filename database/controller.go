@@ -527,6 +527,14 @@ func (c *Controller) UpdatePeerStatus(id int64, status string) (int, error) {
 	return c.db.UpdatePeerStatus(id, status)
 }
 
+// SetPeerPassed 更新 Peer 的管理员审核状态 (is_passed); 通过时激活并确保已分配 WG 端口.
+func (c *Controller) SetPeerPassed(id int64, passed bool) (int, error) {
+	if id <= 0 {
+		return 0, ErrNotFound
+	}
+	return c.db.SetPeerPassed(id, passed)
+}
+
 // TouchPeerLastActive 更新 Peer 最近活跃时间戳.
 func (c *Controller) TouchPeerLastActive(id int64, at time.Time) error {
 	if id <= 0 {

@@ -18,7 +18,7 @@ import (
 )
 
 // peerView 返回给前端的标准化 Peer 详情视图.
-func peerView(p database.Peer, node *database.Node) map[string]any {
+func peerView(p database.Peer, node *database.Node, username string) map[string]any {
 	view := map[string]any{
 		"id":                  p.ID,
 		"userId":              p.UserID,
@@ -34,10 +34,14 @@ func peerView(p database.Peer, node *database.Node) map[string]any {
 		"persistentKeepalive": p.PersistentKeepalive,
 		"mpBgp":               p.MPBGP,
 		"extendedNextHop":     p.ExtendedNextHop,
+		"isPassed":            p.IsPassed,
 		"status":              p.Status,
 		"lastActiveAt":        p.LastActiveAt.UTC().Format(time.RFC3339),
 		"createdAt":           p.CreatedAt.UTC().Format(time.RFC3339),
 		"updatedAt":           p.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+	if username != "" {
+		view["username"] = username
 	}
 	if node != nil {
 		view["nodeName"] = node.Name
@@ -70,9 +74,12 @@ func (s *Server) loadAuthorizedPeer(r *http.Request, peerID int64) (*database.Pe
 	return peer, http.StatusOK, ""
 }
 
-// cleanupUserPeers 作为账号注销默认钩子, 逐个清理被注销用户名下 Peer 在远端节点上的 WG 与 BIRD 配置.
+// cleanupUserPeers 作为账号注销默认钩子, 逐个清理被注销用户名下已通过审核的 Peer 在远端节点上的 WG 与 BIRD 配置.
 func (s *Server) cleanupUserPeers(ctx context.Context, peers []database.Peer) error {
 	for _, p := range peers {
+		if !p.IsPassed {
+			continue
+		}
 		node, err := s.db.GetNodeByID(p.NodeID)
 		if err != nil {
 			continue
@@ -88,7 +95,7 @@ func (s *Server) cleanupUserPeers(ctx context.Context, peers []database.Peer) er
 	return nil
 }
 
-// handlePeersList 处理 GET /api/v1/peers/list 请求, 普通用户仅可见名下 Peer, 管理员可按节点/ASN 筛选全局 Peer.
+// handlePeersList 处理 GET /api/v1/peers/list 请求, 普通用户仅可见名下 Peer, 管理员可按节点/ASN/审核状态筛选全局 Peer.
 func (s *Server) handlePeersList(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	isAdmin := auth.Role(user.Role) == auth.RoleAdmin
@@ -112,6 +119,16 @@ func (s *Server) handlePeersList(w http.ResponseWriter, r *http.Request) {
 		asn = v
 	}
 
+	var filterPassed *bool
+	if raw := strings.TrimSpace(r.URL.Query().Get("isPassed")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid isPassed query parameter (expected true or false)")
+			return
+		}
+		filterPassed = &parsed
+	}
+
 	peers, err := s.db.ListPeers(user.ID, isAdmin, nodeID, asn)
 	if err != nil {
 		postLog.Error(fmt.Sprintf("failed to list peers: %v", err))
@@ -125,9 +142,21 @@ func (s *Server) handlePeersList(w http.ResponseWriter, r *http.Request) {
 		nodeMap[nodes[i].ID] = &nodes[i]
 	}
 
+	userMap := map[int64]string{user.ID: user.Username}
+	if isAdmin {
+		if users, uErr := s.db.ListUsers(); uErr == nil {
+			for _, u := range users {
+				userMap[u.ID] = u.Username
+			}
+		}
+	}
+
 	items := make([]map[string]any, 0, len(peers))
 	for _, p := range peers {
-		items = append(items, peerView(p, nodeMap[p.NodeID]))
+		if filterPassed != nil && p.IsPassed != *filterPassed {
+			continue
+		}
+		items = append(items, peerView(p, nodeMap[p.NodeID], userMap[p.UserID]))
 	}
 	writeSuccess(w, "", map[string]any{"peers": items})
 }
@@ -145,7 +174,11 @@ func (s *Server) handlePeersGetInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	node, _ := s.db.GetNodeByID(peer.NodeID)
-	writeSuccess(w, "", map[string]any{"peerInfo": peerView(*peer, node)})
+	username := ""
+	if owner, uErr := s.db.GetUserByID(peer.UserID); uErr == nil && owner != nil {
+		username = owner.Username
+	}
+	writeSuccess(w, "", map[string]any{"peerInfo": peerView(*peer, node, username)})
 }
 
 // handlePeersAdd 处理 POST /api/v1/peers/add 请求, 执行 ASN 归属/Registry/SSRF/冲突校验, 分配端口并原子下发至节点.
@@ -252,6 +285,7 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 		extNextHop = *req.ExtendedNextHop
 	}
 
+	isAdmin := auth.Role(user.Role) == auth.RoleAdmin
 	created, err := s.db.CreatePeer(&database.Peer{
 		UserID:              user.ID,
 		NodeID:              node.ID,
@@ -264,6 +298,7 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 		PersistentKeepalive: persistentKeepalive,
 		MPBGP:               mpBGP,
 		ExtendedNextHop:     extNextHop,
+		IsPassed:            isAdmin,
 	})
 	if err != nil {
 		switch {
@@ -277,6 +312,29 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 			postLog.Error(fmt.Sprintf("failed to create peer record: %v", err))
 			writeError(w, http.StatusInternalServerError, "failed to create peer")
 		}
+		return
+	}
+
+	// 普通用户的外部 Peer 申请仅写入数据库等待管理员审核, 禁止立即下发至节点配置文件.
+	if !created.IsPassed {
+		s.recordAudit(user.ID, "peer.create", "peer", created.ID, true,
+			fmt.Sprintf("node=%s asn=%d port=%d deployStatus=awaiting_pass", node.Name, created.ASN, created.LocalWGPort))
+		postLog.Info(fmt.Sprintf("peer request submitted (awaiting pass): id=%d node=%s asn=%d port=%d", created.ID, node.Name, created.ASN, created.LocalWGPort))
+
+		writeSuccess(w, "peer request submitted, awaiting administrator approval", map[string]any{
+			"peerId":        created.ID,
+			"ifName":        created.IfName,
+			"allocatedPort": created.LocalWGPort,
+			"isPassed":      false,
+			"status":        created.Status,
+			"localTunnelIp": map[string]string{
+				"ipv4":      node.LocalDN42IPv4,
+				"ipv6":      node.LocalDN42IPv6,
+				"linkLocal": node.LocalLinkLocal,
+			},
+			"deployStatus":    "awaiting_pass",
+			"birdCheckOutput": "",
+		})
 		return
 	}
 
@@ -310,6 +368,8 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 		"peerId":        created.ID,
 		"ifName":        created.IfName,
 		"allocatedPort": created.LocalWGPort,
+		"isPassed":      true,
+		"status":        created.Status,
 		"localTunnelIp": map[string]string{
 			"ipv4":      node.LocalDN42IPv4,
 			"ipv6":      node.LocalDN42IPv6,
@@ -425,29 +485,32 @@ func (s *Server) handlePeersEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	deployStatus := "skipped_suspended"
-	if updated.Status != "suspended" {
-		sshCfg, cfgErr := s.buildNodeSSHConfig(node)
-		if cfgErr != nil {
-			deployStatus = "error"
-		} else {
-			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-			depRes, depErr := s.deployer.DeployPeer(ctx, sshCfg, node, &updated)
-			cancel()
-			if depErr != nil {
+	deployStatus := "awaiting_pass"
+	if updated.IsPassed {
+		deployStatus = "skipped_suspended"
+		if updated.Status != "suspended" {
+			sshCfg, cfgErr := s.buildNodeSSHConfig(node)
+			if cfgErr != nil {
 				deployStatus = "error"
-				_, _ = s.db.UpdatePeerStatus(updated.ID, "error")
-			} else if depRes != nil {
-				deployStatus = depRes.DeployStatus
-				if updated.Status == "error" {
-					_, _ = s.db.UpdatePeerStatus(updated.ID, "active")
+			} else {
+				ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+				depRes, depErr := s.deployer.DeployPeer(ctx, sshCfg, node, &updated)
+				cancel()
+				if depErr != nil {
+					deployStatus = "error"
+					_, _ = s.db.UpdatePeerStatus(updated.ID, "error")
+				} else if depRes != nil {
+					deployStatus = depRes.DeployStatus
+					if updated.Status == "error" {
+						_, _ = s.db.UpdatePeerStatus(updated.ID, "active")
+					}
 				}
 			}
 		}
 	}
 
 	s.recordAudit(user.ID, "peer.edit", "peer", updated.ID, deployStatus != "error", fmt.Sprintf("deployStatus=%s", deployStatus))
-	writeSuccess(w, "peer updated", map[string]any{"deployStatus": deployStatus})
+	writeSuccess(w, "peer updated", map[string]any{"deployStatus": deployStatus, "isPassed": updated.IsPassed})
 }
 
 // handlePeersDelete 处理 DELETE /api/v1/peers/delete 请求, 清理远程 WG/BIRD 配置并删除数据库记录.
@@ -478,13 +541,15 @@ func (s *Server) handlePeersDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if node, err := s.db.GetNodeByID(peer.NodeID); err == nil {
-		if sshCfg, cErr := s.buildNodeSSHConfig(node); cErr == nil {
-			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-			if rmErr := s.deployer.RemovePeer(ctx, sshCfg, peer.IfName, node.SystemInfo.InitSystem); rmErr != nil {
-				postLog.Warning(fmt.Sprintf("failed to remove remote peer config (peerId=%d if=%s): %v", peer.ID, peer.IfName, rmErr))
+	if peer.IsPassed {
+		if node, err := s.db.GetNodeByID(peer.NodeID); err == nil {
+			if sshCfg, cErr := s.buildNodeSSHConfig(node); cErr == nil {
+				ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+				if rmErr := s.deployer.RemovePeer(ctx, sshCfg, peer.IfName, node.SystemInfo.InitSystem); rmErr != nil {
+					postLog.Warning(fmt.Sprintf("failed to remove remote peer config (peerId=%d if=%s): %v", peer.ID, peer.IfName, rmErr))
+				}
+				cancel()
 			}
-			cancel()
 		}
 	}
 
@@ -512,6 +577,10 @@ func (s *Server) handlePeersSync(w http.ResponseWriter, r *http.Request) {
 	peer, statusCode, msg := s.loadAuthorizedPeer(r, req.PeerID)
 	if statusCode != http.StatusOK {
 		writeError(w, statusCode, msg)
+		return
+	}
+	if !peer.IsPassed {
+		writeError(w, http.StatusConflict, "peer is awaiting administrator approval and cannot be synced until passed")
 		return
 	}
 	if peer.Status == "suspended" {
@@ -546,7 +615,101 @@ func (s *Server) handlePeersSync(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, "peer synced", depRes)
 }
 
-// handlePeersToggle 处理 POST /api/v1/peers/toggle 管理员请求, 启用 (active) 或挂起 (suspended) 指定 Peer.
+// handlePeersPass 处理 POST /api/v1/peers/pass 管理员请求, 手动审核通过待审 Peer 并将其写入远端节点配置.
+func (s *Server) handlePeersPass(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	var req struct {
+		PeerID int64 `json:"peerId"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.PeerID <= 0 {
+		writeError(w, http.StatusBadRequest, "valid peerId is required")
+		return
+	}
+
+	peer, err := s.db.GetPeerByID(req.PeerID)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "peer not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load peer")
+		return
+	}
+	if peer.IsPassed {
+		writeError(w, http.StatusConflict, "peer has already been passed")
+		return
+	}
+
+	node, err := s.db.GetNodeByID(peer.NodeID)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "node not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load node")
+		return
+	}
+
+	newPort, err := s.db.SetPeerPassed(peer.ID, true)
+	if err != nil {
+		if errors.Is(err, database.ErrPortExhausted) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to approve peer")
+		return
+	}
+	peer.IsPassed = true
+	peer.Status = "active"
+	peer.LocalWGPort = newPort
+
+	deployStatus := "deployed"
+	birdOutput := ""
+	sshCfg, cfgErr := s.buildNodeSSHConfig(node)
+	if cfgErr != nil {
+		deployStatus = "error"
+		birdOutput = cfgErr.Error()
+		peer.Status = "error"
+		_, _ = s.db.UpdatePeerStatus(peer.ID, "error")
+	} else {
+		deployCtx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		depRes, depErr := s.deployer.DeployPeer(deployCtx, sshCfg, node, peer)
+		cancel()
+		if depRes != nil {
+			deployStatus = depRes.DeployStatus
+			birdOutput = depRes.BirdCheckOutput
+		}
+		if depErr != nil {
+			deployStatus = "error"
+			if birdOutput == "" {
+				birdOutput = depErr.Error()
+			}
+			peer.Status = "error"
+			_, _ = s.db.UpdatePeerStatus(peer.ID, "error")
+			postLog.Warning(fmt.Sprintf("peer passed (id=%d asn=%d) but remote deploy failed: %v", peer.ID, peer.ASN, depErr))
+		}
+	}
+
+	s.recordAudit(user.ID, "peer.pass", "peer", peer.ID, deployStatus == "deployed",
+		fmt.Sprintf("node=%s asn=%d port=%d deployStatus=%s", node.Name, peer.ASN, peer.LocalWGPort, deployStatus))
+	postLog.Info(fmt.Sprintf("peer passed by admin: operator=%d peerId=%d node=%s asn=%d port=%d deployStatus=%s",
+		user.ID, peer.ID, node.Name, peer.ASN, peer.LocalWGPort, deployStatus))
+
+	writeSuccess(w, "peer approved and deployed", map[string]any{
+		"peerId":          peer.ID,
+		"isPassed":        true,
+		"status":          peer.Status,
+		"allocatedPort":   peer.LocalWGPort,
+		"deployStatus":    deployStatus,
+		"birdCheckOutput": birdOutput,
+	})
+}
+
+// handlePeersToggle 处理 POST /api/v1/peers/toggle 管理员请求, 启用 (active) 或挂起 (suspended) 指定已审核通过的 Peer.
 func (s *Server) handlePeersToggle(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	var req struct {
@@ -580,6 +743,10 @@ func (s *Server) handlePeersToggle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to load peer")
+		return
+	}
+	if !peer.IsPassed {
+		writeError(w, http.StatusConflict, "peer is awaiting administrator approval and must be passed before toggling")
 		return
 	}
 	node, err := s.db.GetNodeByID(peer.NodeID)

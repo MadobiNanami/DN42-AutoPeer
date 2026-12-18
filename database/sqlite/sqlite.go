@@ -154,7 +154,8 @@ func (d *Driver) InitSchema() error {
 			persistent_keepalive INT NOT NULL DEFAULT 25,
 			mp_bgp BOOLEAN NOT NULL DEFAULT TRUE,
 			extended_next_hop BOOLEAN NOT NULL DEFAULT TRUE,
-			status VARCHAR(16) NOT NULL DEFAULT 'active',
+			is_passed BOOLEAN NOT NULL DEFAULT FALSE,
+			status VARCHAR(16) NOT NULL DEFAULT 'pending',
 			last_active_at DATETIME NOT NULL,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL
@@ -274,6 +275,7 @@ func (d *Driver) ensureColumnMigrations() error {
 		return fmt.Errorf("failed to inspect sqlite peers columns: %w", err)
 	}
 	hasKeepalive := false
+	hasIsPassed := false
 	for peerRows.Next() {
 		var (
 			cid       int
@@ -287,6 +289,9 @@ func (d *Driver) ensureColumnMigrations() error {
 			if strings.EqualFold(name, "persistent_keepalive") {
 				hasKeepalive = true
 			}
+			if strings.EqualFold(name, "is_passed") {
+				hasIsPassed = true
+			}
 		}
 	}
 	_ = peerRows.Close()
@@ -294,6 +299,11 @@ func (d *Driver) ensureColumnMigrations() error {
 	if !hasKeepalive {
 		if _, err := d.DB.Exec(`ALTER TABLE peers ADD COLUMN persistent_keepalive INT NOT NULL DEFAULT 25`); err != nil {
 			return fmt.Errorf("failed to migrate peers.persistent_keepalive column in sqlite: %w", err)
+		}
+	}
+	if !hasIsPassed {
+		if _, err := d.DB.Exec(`ALTER TABLE peers ADD COLUMN is_passed BOOLEAN NOT NULL DEFAULT TRUE`); err != nil {
+			return fmt.Errorf("failed to migrate peers.is_passed column in sqlite: %w", err)
 		}
 	}
 	return nil

@@ -375,8 +375,26 @@ func TestPeerPortAllocProbeAndAudit(t *testing.T) {
 		UserID: u.ID, NodeID: n.ID, ASN: 4242421234, PeerWGPubKey: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=",
 		PeerIPv4: "172.22.100.2", PeerIPv6: "fd42:4242:1000::2", PeerLinkLocal: "fe80::2", MPBGP: true, ExtendedNextHop: true,
 	})
-	if err != nil || p1.LocalWGPort != 20000 || p1.IfName != "dn42_1234" {
+	if err != nil || p1.LocalWGPort != 20000 || p1.IfName != "dn42_1234" || p1.IsPassed || p1.Status != "pending" {
 		t.Fatalf("CreatePeer p1 unexpected: p1=%+v err=%v", p1, err)
+	}
+
+	// 未通过审核的 Peer 不应被僵尸清理扫描命中.
+	oldTime := time.Now().UTC().Add(-40 * 24 * time.Hour)
+	_ = ctrl.TouchPeerLastActive(p1.ID, oldTime)
+	staleBeforePass, err := ctrl.ListStaleActivePeers(time.Now().UTC().Add(-30 * 24 * time.Hour))
+	if err != nil || len(staleBeforePass) != 0 {
+		t.Fatalf("expected 0 stale peers before pass, got %+v err=%v", staleBeforePass, err)
+	}
+
+	// 管理员审核通过后 is_passed=true 且状态变为 active.
+	passedPort, err := ctrl.SetPeerPassed(p1.ID, true)
+	if err != nil || passedPort != 20000 {
+		t.Fatalf("SetPeerPassed failed: port=%d err=%v", passedPort, err)
+	}
+	p1Reloaded, err := ctrl.GetPeerByID(p1.ID)
+	if err != nil || !p1Reloaded.IsPassed || p1Reloaded.Status != "active" {
+		t.Fatalf("expected passed active peer, got %+v err=%v", p1Reloaded, err)
 	}
 
 	// 同节点 IP 冲突应返回 ErrPeerConflict.
@@ -397,8 +415,7 @@ func TestPeerPortAllocProbeAndAudit(t *testing.T) {
 		t.Fatalf("reactivate peer failed: port=%d err=%v", port, err)
 	}
 
-	// 僵尸 Peer 查询.
-	oldTime := time.Now().UTC().Add(-40 * 24 * time.Hour)
+	// 僵尸 Peer 查询 (仅已通过审核且 active 的 Peer).
 	_ = ctrl.TouchPeerLastActive(p1.ID, oldTime)
 	stale, err := ctrl.ListStaleActivePeers(time.Now().UTC().Add(-30 * 24 * time.Hour))
 	if err != nil || len(stale) != 1 {

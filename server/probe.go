@@ -107,6 +107,9 @@ func (s *Server) handleProbePeers(w http.ResponseWriter, r *http.Request) {
 
 	sessions := make([]map[string]any, 0, len(peers))
 	for _, p := range peers {
+		if !p.IsPassed {
+			continue
+		}
 		item := map[string]any{
 			"peerId":    p.ID,
 			"nodeId":    p.NodeID,
@@ -161,6 +164,9 @@ func (s *Server) handleProbeWireGuard(w http.ResponseWriter, r *http.Request) {
 
 	tunnels := make([]map[string]any, 0, len(peers))
 	for _, p := range peers {
+		if !p.IsPassed {
+			continue
+		}
 		item := map[string]any{
 			"peerId":          p.ID,
 			"nodeId":          p.NodeID,

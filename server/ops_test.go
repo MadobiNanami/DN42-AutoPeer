@@ -204,7 +204,8 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		t.Fatalf("expected 400 for loopback wgEndpoint, got %d", code)
 	}
 
-	// 1c. 正常申请 Peer (自定义 persistentKeepalive=30).
+	// 1c. 普通用户申请 Peer (自定义 persistentKeepalive=30): 应进入待审核状态 (isPassed=false), 不得写入节点配置文件.
+	filesBeforePeerAdd := len(mockSSH.writtenFiles)
 	code, addPeerResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{
 		"nodeId":              nodeID,
 		"asn":                 "AS4242422001",
@@ -222,8 +223,13 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	}
 	addPeerData := addPeerResp.Data.(map[string]any)
 	peerID := int64(addPeerData["peerId"].(float64))
-	if int(addPeerData["allocatedPort"].(float64)) != 20000 || addPeerData["deployStatus"] != "deployed" {
+	if int(addPeerData["allocatedPort"].(float64)) != 20000 ||
+		addPeerData["deployStatus"] != "awaiting_pass" ||
+		addPeerData["isPassed"] != false {
 		t.Fatalf("unexpected peer add data: %+v", addPeerData)
+	}
+	if len(mockSSH.writtenFiles) != filesBeforePeerAdd {
+		t.Fatalf("unpassed peer must not write any files to edge node, before=%d after=%d", filesBeforePeerAdd, len(mockSSH.writtenFiles))
 	}
 
 	// 1d. 越权访问他人 Peer 详情应返回 403.
@@ -232,13 +238,63 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		t.Fatalf("expected 403 for other user reading peer, got %d", code)
 	}
 
-	// 1e. 列表与详情查询.
+	// 1e. 列表与 isPassed 筛选查询: 未通过前仅在 isPassed=false 中出现.
 	code, listPeersResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/peers/list", userToken, nil)
 	if code != http.StatusOK || len(listPeersResp.Data.(map[string]any)["peers"].([]any)) != 1 {
 		t.Fatalf("peers/list failed: code=%d resp=%+v", code, listPeersResp)
 	}
+	code, awaitingListResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/peers/list?isPassed=false", userToken, nil)
+	if code != http.StatusOK || len(awaitingListResp.Data.(map[string]any)["peers"].([]any)) != 1 {
+		t.Fatalf("peers/list?isPassed=false failed: code=%d resp=%+v", code, awaitingListResp)
+	}
+	code, passedListResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/peers/list?isPassed=true", userToken, nil)
+	if code != http.StatusOK || len(passedListResp.Data.(map[string]any)["peers"].([]any)) != 0 {
+		t.Fatalf("peers/list?isPassed=true expected 0 before pass, got code=%d resp=%+v", code, passedListResp)
+	}
 
-	// 1f. 编辑 Peer (更新 wgEndpoint 与 persistentKeepalive=45) 与强制同步.
+	// 1e-2. 未通过审核前: 编辑仅保存数据库不下发, sync/toggle 被 409 拒绝, 普通用户调 pass 返回 403.
+	code, editPendingResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/peers/edit", userToken, map[string]any{
+		"peerId":              peerID,
+		"wgEndpoint":          "198.51.100.22:51820",
+		"persistentKeepalive": 35,
+	})
+	if code != http.StatusOK || editPendingResp.Data.(map[string]any)["deployStatus"] != "awaiting_pass" || len(mockSSH.writtenFiles) != filesBeforePeerAdd {
+		t.Fatalf("editing unpassed peer should not deploy to node: code=%d resp=%+v before=%d after=%d", code, editPendingResp, filesBeforePeerAdd, len(mockSSH.writtenFiles))
+	}
+
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/sync", userToken, map[string]any{"peerId": peerID})
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 syncing unpassed peer, got %d", code)
+	}
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/toggle", adminToken, map[string]any{"peerId": peerID, "action": "suspended"})
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 toggling unpassed peer, got %d", code)
+	}
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/pass", userToken, map[string]any{"peerId": peerID})
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin calling peers/pass, got %d", code)
+	}
+
+	// 1e-3. 管理员手动 Pass 后, Peer 变为 isPassed=true 并写入节点配置文件; 重复 Pass 返回 409.
+	code, passResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/pass", adminToken, map[string]any{"peerId": peerID})
+	if code != http.StatusOK || !passResp.Success ||
+		passResp.Data.(map[string]any)["isPassed"] != true ||
+		passResp.Data.(map[string]any)["deployStatus"] != "deployed" {
+		t.Fatalf("admin peers/pass failed: code=%d resp=%+v", code, passResp)
+	}
+	if len(mockSSH.writtenFiles) <= filesBeforePeerAdd {
+		t.Fatalf("expected edge node config files to be written after admin pass")
+	}
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/pass", adminToken, map[string]any{"peerId": peerID})
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 for passing already-passed peer, got %d", code)
+	}
+	code, passedListAfter := doJSONRequest(t, srv, http.MethodGet, "/api/v1/peers/list?isPassed=true", userToken, nil)
+	if code != http.StatusOK || len(passedListAfter.Data.(map[string]any)["peers"].([]any)) != 1 {
+		t.Fatalf("peers/list?isPassed=true expected 1 after pass, got code=%d resp=%+v", code, passedListAfter)
+	}
+
+	// 1f. 编辑已通过审核的 Peer (更新 wgEndpoint 与 persistentKeepalive=45) 与强制同步.
 	code, editPeerResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/peers/edit", userToken, map[string]any{
 		"peerId":              peerID,
 		"wgEndpoint":          "198.51.100.25:51821",

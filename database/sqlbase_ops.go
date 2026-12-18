@@ -15,7 +15,7 @@ func scanPeer(scanner nodeScanner) (*Peer, error) {
 	err := scanner.Scan(
 		&p.ID, &p.UserID, &p.NodeID, &p.ASN, &p.IfName, &p.LocalWGPort,
 		&p.PeerWGEndpoint, &p.PeerWGPubKey, &p.PeerIPv4, &p.PeerIPv6,
-		&p.PeerLinkLocal, &p.PersistentKeepalive, &p.MPBGP, &p.ExtendedNextHop, &p.Status,
+		&p.PeerLinkLocal, &p.PersistentKeepalive, &p.MPBGP, &p.ExtendedNextHop, &p.IsPassed, &p.Status,
 		&p.LastActiveAt, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
@@ -29,7 +29,7 @@ func scanPeer(scanner nodeScanner) (*Peer, error) {
 
 const peerSelectColumns = `
 	id, user_id, node_id, asn, if_name, local_wg_port, peer_wg_endpoint, peer_wg_pubkey,
-	peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, status,
+	peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, is_passed, status,
 	last_active_at, created_at, updated_at`
 
 // allocateFreePort 在指定事务与节点端口区间内查找最小未占用端口.
@@ -168,15 +168,20 @@ func (b *BaseSQL) CreatePeer(peer *Peer) (*Peer, error) {
 		ifName = fmt.Sprintf("dn42_p%d", port)
 	}
 
+	initialStatus := "pending"
+	if peer.IsPassed {
+		initialStatus = "active"
+	}
+
 	now := time.Now().UTC()
 	res, err := tx.Exec(
 		`INSERT INTO peers (
 			user_id, node_id, asn, if_name, local_wg_port, peer_wg_endpoint, peer_wg_pubkey,
-			peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, status,
+			peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, is_passed, status,
 			last_active_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		peer.UserID, peer.NodeID, peer.ASN, ifName, port, peer.PeerWGEndpoint, peer.PeerWGPubKey,
-		peer.PeerIPv4, peer.PeerIPv6, peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MPBGP, peer.ExtendedNextHop, "active",
+		peer.PeerIPv4, peer.PeerIPv6, peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MPBGP, peer.ExtendedNextHop, peer.IsPassed, initialStatus,
 		now, now, now,
 	)
 	if err != nil {
@@ -194,7 +199,7 @@ func (b *BaseSQL) CreatePeer(peer *Peer) (*Peer, error) {
 	created.ID = id
 	created.IfName = ifName
 	created.LocalWGPort = port
-	created.Status = "active"
+	created.Status = initialStatus
 	created.LastActiveAt = now
 	created.CreatedAt = now
 	created.UpdatedAt = now
@@ -270,11 +275,11 @@ func (b *BaseSQL) ImportPeer(peer *Peer) (*Peer, error) {
 	res, err := tx.Exec(
 		`INSERT INTO peers (
 			user_id, node_id, asn, if_name, local_wg_port, peer_wg_endpoint, peer_wg_pubkey,
-			peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, status,
+			peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, is_passed, status,
 			last_active_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		peer.UserID, peer.NodeID, peer.ASN, ifName, port, peer.PeerWGEndpoint, peer.PeerWGPubKey,
-		peer.PeerIPv4, peer.PeerIPv6, peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MPBGP, peer.ExtendedNextHop, "active",
+		peer.PeerIPv4, peer.PeerIPv6, peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MPBGP, peer.ExtendedNextHop, true, "active",
 		now, now, now,
 	)
 	if err != nil {
@@ -292,6 +297,7 @@ func (b *BaseSQL) ImportPeer(peer *Peer) (*Peer, error) {
 	imported.ID = id
 	imported.IfName = ifName
 	imported.LocalWGPort = port
+	imported.IsPassed = true
 	imported.Status = "active"
 	imported.LastActiveAt = now
 	imported.CreatedAt = now
@@ -437,6 +443,58 @@ func (b *BaseSQL) UpdatePeerStatus(id int64, status string) (int, error) {
 	return nextPort, nil
 }
 
+// SetPeerPassed 在事务中更新 Peer 的 is_passed 审核状态; 审核通过时同步激活并确保已分配空闲 WG 端口.
+func (b *BaseSQL) SetPeerPassed(id int64, passed bool) (int, error) {
+	tx, err := b.DB.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var nodeID int64
+	var curPort int
+	if err := tx.QueryRow(`SELECT node_id, local_wg_port FROM peers WHERE id = ?`, id).Scan(&nodeID, &curPort); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrNotFound
+		}
+		return 0, fmt.Errorf("failed to load peer for pass update: %w", err)
+	}
+
+	nextPort := curPort
+	nextStatus := "pending"
+	now := time.Now().UTC()
+	if passed {
+		nextStatus = "active"
+		if curPort == 0 {
+			var portStart, portEnd int
+			if err := tx.QueryRow(`SELECT port_range_start, port_range_end FROM nodes WHERE id = ?`, nodeID).Scan(&portStart, &portEnd); err != nil {
+				return 0, fmt.Errorf("failed to load node port range: %w", err)
+			}
+			allocated, allocErr := allocateFreePort(tx, nodeID, portStart, portEnd)
+			if allocErr != nil {
+				return 0, allocErr
+			}
+			nextPort = allocated
+		}
+		_, err = tx.Exec(
+			`UPDATE peers SET is_passed = ?, status = ?, local_wg_port = ?, last_active_at = ?, updated_at = ? WHERE id = ?`,
+			true, nextStatus, nextPort, now, now, id,
+		)
+	} else {
+		_, err = tx.Exec(
+			`UPDATE peers SET is_passed = ?, status = ?, updated_at = ? WHERE id = ?`,
+			false, nextStatus, now, id,
+		)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("failed to update peer is_passed: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("failed to commit peer pass update: %w", err)
+	}
+	return nextPort, nil
+}
+
 // TouchPeerLastActive 更新 Peer 最近一次活跃握手或 BGP Established 的时间戳.
 func (b *BaseSQL) TouchPeerLastActive(id int64, at time.Time) error {
 	_, err := b.DB.Exec(`UPDATE peers SET last_active_at = ? WHERE id = ?`, at.UTC(), id)
@@ -472,10 +530,10 @@ func (b *BaseSQL) DeletePeer(id int64) (*Peer, error) {
 	return peer, nil
 }
 
-// ListStaleActivePeers 查询超过指定截止时间仍无活跃记录的 active 状态僵尸 Peer 列表.
+// ListStaleActivePeers 查询超过指定截止时间仍无活跃记录的已审核通过 active 状态僵尸 Peer 列表.
 func (b *BaseSQL) ListStaleActivePeers(cutoff time.Time) ([]Peer, error) {
 	rows, err := b.DB.Query(
-		`SELECT `+peerSelectColumns+` FROM peers WHERE status = 'active' AND last_active_at < ? ORDER BY id ASC`,
+		`SELECT `+peerSelectColumns+` FROM peers WHERE is_passed = TRUE AND status = 'active' AND last_active_at < ? ORDER BY id ASC`,
 		cutoff.UTC(),
 	)
 	if err != nil {

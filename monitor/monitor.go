@@ -169,7 +169,7 @@ func (m *Manager) RunProbeOnce(ctx context.Context) {
 			continue
 		}
 		for _, p := range peers {
-			if p.Status == "suspended" {
+			if !p.IsPassed || p.Status == "suspended" {
 				continue
 			}
 			wgSt, hasWG := wgMap[p.IfName]

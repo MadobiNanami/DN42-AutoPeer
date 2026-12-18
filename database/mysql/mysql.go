@@ -152,7 +152,8 @@ func (d *Driver) InitSchema() error {
 			persistent_keepalive INT NOT NULL DEFAULT 25,
 			mp_bgp BOOLEAN NOT NULL DEFAULT TRUE,
 			extended_next_hop BOOLEAN NOT NULL DEFAULT TRUE,
-			status VARCHAR(16) NOT NULL DEFAULT 'active',
+			is_passed BOOLEAN NOT NULL DEFAULT FALSE,
+			status VARCHAR(16) NOT NULL DEFAULT 'pending',
 			last_active_at DATETIME NOT NULL,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
@@ -254,6 +255,20 @@ func (d *Driver) ensureColumnMigrations() error {
 	if keepaliveCount == 0 {
 		if _, err := d.DB.Exec(`ALTER TABLE peers ADD COLUMN persistent_keepalive INT NOT NULL DEFAULT 25 AFTER peer_link_local`); err != nil {
 			return fmt.Errorf("failed to migrate peers.persistent_keepalive column in mysql: %w", err)
+		}
+	}
+
+	var isPassedCount int
+	err = d.DB.QueryRow(
+		`SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'peers' AND COLUMN_NAME = 'is_passed'`,
+	).Scan(&isPassedCount)
+	if err != nil {
+		return fmt.Errorf("failed to inspect mysql peers is_passed column: %w", err)
+	}
+	if isPassedCount == 0 {
+		if _, err := d.DB.Exec(`ALTER TABLE peers ADD COLUMN is_passed BOOLEAN NOT NULL DEFAULT TRUE AFTER extended_next_hop`); err != nil {
+			return fmt.Errorf("failed to migrate peers.is_passed column in mysql: %w", err)
 		}
 	}
 	return nil

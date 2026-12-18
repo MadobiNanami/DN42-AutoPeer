@@ -198,6 +198,7 @@ func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodPut, "/peers/edit", "peers/edit", false, s.handlePeersEdit)
 	s.registerRoute(http.MethodDelete, "/peers/delete", "peers/delete", false, s.handlePeersDelete)
 	s.registerRoute(http.MethodPost, "/peers/sync", "peers/sync", false, s.handlePeersSync)
+	s.registerRoute(http.MethodPost, "/peers/pass", "peers/pass", false, s.handlePeersPass)
 	s.registerRoute(http.MethodPost, "/peers/toggle", "peers/toggle", false, s.handlePeersToggle)
 	s.registerRoute(http.MethodGet, "/peers/generateConfig", "peers/generateConfig", false, s.handlePeersGenerateConfig)
 

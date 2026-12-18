@@ -8,6 +8,7 @@ export const peersApi = {
   edit: (payload) => api.put('/peers/edit', payload, { timeout: 35000 }),
   remove: (peerId) => api.delete('/peers/delete', { data: { peerId }, timeout: 25000 }),
   sync: (peerId) => api.post('/peers/sync', { peerId }, { timeout: 35000 }),
+  pass: (peerId) => api.post('/peers/pass', { peerId }, { timeout: 35000 }),
   toggle: (peerId, action) => api.post('/peers/toggle', { peerId, action }, { timeout: 35000 }),
   generateConfig: (peerId, routerType = 'bird2') =>
     api.get('/peers/generateConfig', { params: { peerId, routerType } })

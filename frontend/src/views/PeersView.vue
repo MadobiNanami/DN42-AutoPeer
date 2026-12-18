@@ -1,4 +1,4 @@
-<!-- 本页面实现 DN42 Peer 全生命周期管理: 列表筛选、自助申请/编辑、强制同步、管理员启停、删除以及多路由器配置生成. -->
+<!-- 本页面实现 DN42 Peer 审核与全生命周期管理: 通过视图选择框切换「Added Peers」与「Awaiting Pass」两页, 支持外部申请待审、管理员手动 Pass 写入节点配置、编辑、强制同步、启停、删除与对端配置生成. -->
 <template>
   <div class="page-stack">
     <section class="section-block">
@@ -6,7 +6,7 @@
         <div>
           <h1>Peers</h1>
           <p class="muted">
-            Manage your WireGuard and BGP peering sessions across edge nodes, sync configurations, and export router templates.
+            Manage approved WireGuard and BGP peering sessions and track applications awaiting administrator approval.
           </p>
         </div>
         <div class="head-actions">
@@ -23,9 +23,40 @@
             class="btn btn-primary"
             @click="openCreateForm"
           >
-            Add peer
+            {{ isAdmin ? 'Add peer' : 'Request peer' }}
           </button>
         </div>
+      </div>
+
+      <!-- 页面切换选择框: Added Peers / Awaiting Pass -->
+      <div class="peer-view-switcher" role="tablist" aria-label="Peer view selector">
+        <button
+          type="button"
+          role="tab"
+          class="view-tab"
+          :class="{ active: activePeerView === 'passed' }"
+          :aria-selected="activePeerView === 'passed'"
+          @click="activePeerView = 'passed'"
+        >
+          <span>Added Peers</span>
+          <span class="tab-count mono">{{ passedPeers.length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="view-tab"
+          :class="{ active: activePeerView === 'awaiting' }"
+          :aria-selected="activePeerView === 'awaiting'"
+          @click="activePeerView = 'awaiting'"
+        >
+          <span>Awaiting Pass</span>
+          <span
+            class="tab-count mono"
+            :class="{ 'tab-count-warn': awaitingPeers.length > 0 }"
+          >
+            {{ awaitingPeers.length }}
+          </span>
+        </button>
       </div>
 
       <!-- 筛选栏 -->
@@ -68,123 +99,251 @@
         {{ tableError }}
       </div>
 
-      <div v-if="deployNotice" class="notice block-gap" :class="deployNotice.type === 'error' ? 'notice-error' : 'notice-ok'">
+      <div v-if="deployNotice" class="notice block-gap" :class="deployNotice.type === 'error' ? 'notice-error' : deployNotice.type === 'warn' ? 'notice-warn' : 'notice-ok'">
         <div>{{ deployNotice.title }}</div>
         <pre v-if="deployNotice.output" class="inline-pre mono">{{ deployNotice.output }}</pre>
       </div>
 
-      <!-- Peer 数据表 -->
-      <div v-if="!loading && peers.length === 0" class="empty-state">
-        <p class="empty-title">No peers configured yet</p>
-        <p class="muted">
-          Create your first WireGuard and BGP peer to receive an allocated UDP port and ready-to-use router configuration.
-        </p>
-      </div>
+      <!-- 视图 1: 已通过并写入节点配置的 Peers -->
+      <template v-if="activePeerView === 'passed'">
+        <div v-if="!loading && passedPeers.length === 0" class="empty-state">
+          <p class="empty-title">No approved peers yet</p>
+          <p class="muted">
+            <template v-if="awaitingPeers.length > 0">
+              You have {{ awaitingPeers.length }} peer application(s) waiting in Awaiting Pass.
+            </template>
+            <template v-else>
+              Create or request your first WireGuard and BGP peer to receive an allocated UDP port and ready-to-use router configuration.
+            </template>
+          </p>
+        </div>
 
-      <div v-else-if="peers.length > 0" class="data-table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>ASN / Interface</th>
-              <th>Node</th>
-              <th>Port / Endpoint</th>
-              <th>Tunnel IPs</th>
-              <th>BGP</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="peer in peers" :key="peer.id">
-              <td>
-                <div class="mono strong-cell">AS{{ peer.asn }}</div>
-                <div class="mono muted sub-cell">{{ peer.ifName }}</div>
-              </td>
-              <td>
-                <div>{{ peer.nodeName || `Node #${peer.nodeId}` }}</div>
-                <div class="muted sub-cell">{{ peer.nodeRegion || '' }}</div>
-              </td>
-              <td>
-                <div class="mono">
-                  {{ peer.localWgPort ? `UDP ${peer.localWgPort}` : 'Port released' }}
-                  <span v-if="peer.persistentKeepalive > 0" class="muted"> ({{ peer.persistentKeepalive }}s)</span>
-                </div>
-                <div class="mono muted sub-cell">{{ peer.wgEndpoint || 'Dynamic endpoint' }}</div>
-              </td>
-              <td class="mono sub-lines">
-                <div v-if="peer.ipv4">{{ peer.ipv4 }}</div>
-                <div v-if="peer.ipv6">{{ peer.ipv6 }}</div>
-                <div v-if="peer.linkLocalIpv6">{{ peer.linkLocalIpv6 }}</div>
-              </td>
-              <td>
-                <div class="tag-stack">
-                  <span v-if="peer.mpBgp" class="badge badge-signal">MP-BGP</span>
-                  <span v-if="peer.extendedNextHop" class="badge">ExtNH</span>
-                </div>
-              </td>
-              <td>
-                <span class="badge" :class="statusBadgeClass(peer.status)">
-                  {{ peer.status }}
-                </span>
-              </td>
-              <td>
-                <div class="row-actions">
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-compact"
-                    @click="openConfigPanel(peer)"
-                  >
-                    Config
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-compact"
-                    @click="openEditForm(peer)"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    v-if="peer.status !== 'suspended'"
-                    type="button"
-                    class="btn btn-secondary btn-compact"
-                    @click="openPeerActionConfirm('sync', peer)"
-                  >
-                    Sync
-                  </button>
-                  <button
-                    v-if="isAdmin"
-                    type="button"
-                    class="btn btn-secondary btn-compact"
-                    @click="openPeerActionConfirm(peer.status === 'suspended' ? 'resume' : 'suspend', peer)"
-                  >
-                    {{ peer.status === 'suspended' ? 'Resume' : 'Suspend' }}
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn-ghost-danger"
-                    @click="openPeerActionConfirm('delete', peer)"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+        <div v-else-if="passedPeers.length > 0" class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ASN / Interface</th>
+                <th v-if="isAdmin">Owner</th>
+                <th>Node</th>
+                <th>Port / Endpoint</th>
+                <th>Tunnel IPs</th>
+                <th>BGP</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="peer in passedPeers" :key="peer.id">
+                <td>
+                  <div class="mono strong-cell">AS{{ peer.asn }}</div>
+                  <div class="mono muted sub-cell">{{ peer.ifName }}</div>
+                </td>
+                <td v-if="isAdmin" class="mono">
+                  {{ peer.username || `#${peer.userId}` }}
+                </td>
+                <td>
+                  <div>{{ peer.nodeName || `Node #${peer.nodeId}` }}</div>
+                  <div class="muted sub-cell">{{ peer.nodeRegion || '' }}</div>
+                </td>
+                <td>
+                  <div class="mono">
+                    {{ peer.localWgPort ? `UDP ${peer.localWgPort}` : 'Port released' }}
+                    <span v-if="peer.persistentKeepalive > 0" class="muted"> ({{ peer.persistentKeepalive }}s)</span>
+                  </div>
+                  <div class="mono muted sub-cell">{{ peer.wgEndpoint || 'Dynamic endpoint' }}</div>
+                </td>
+                <td class="mono sub-lines">
+                  <div v-if="peer.ipv4">{{ peer.ipv4 }}</div>
+                  <div v-if="peer.ipv6">{{ peer.ipv6 }}</div>
+                  <div v-if="peer.linkLocalIpv6">{{ peer.linkLocalIpv6 }}</div>
+                </td>
+                <td>
+                  <div class="tag-stack">
+                    <span v-if="peer.mpBgp" class="badge badge-signal">MP-BGP</span>
+                    <span v-if="peer.extendedNextHop" class="badge">ExtNH</span>
+                  </div>
+                </td>
+                <td>
+                  <div class="tag-stack">
+                    <span class="badge badge-ok">Passed</span>
+                    <span class="badge" :class="statusBadgeClass(peer.status)">
+                      {{ peer.status }}
+                    </span>
+                  </div>
+                </td>
+                <td>
+                  <div class="row-actions">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-compact"
+                      @click="openConfigPanel(peer)"
+                    >
+                      Config
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-compact"
+                      @click="openEditForm(peer)"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      v-if="peer.status !== 'suspended'"
+                      type="button"
+                      class="btn btn-secondary btn-compact"
+                      @click="openPeerActionConfirm('sync', peer)"
+                    >
+                      Sync
+                    </button>
+                    <button
+                      v-if="isAdmin"
+                      type="button"
+                      class="btn btn-secondary btn-compact"
+                      @click="openPeerActionConfirm(peer.status === 'suspended' ? 'resume' : 'suspend', peer)"
+                    >
+                      {{ peer.status === 'suspended' ? 'Resume' : 'Suspend' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost-danger"
+                      @click="openPeerActionConfirm('delete', peer)"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+
+      <!-- 视图 2: 等待管理员手动审核通过的 Awaiting Pass Peers -->
+      <template v-else>
+        <div class="notice block-gap">
+          <template v-if="isAdmin">
+            Pending peer applications are stored in the database only and are not written to edge node configurations until you manually click <strong>Pass</strong>.
+          </template>
+          <template v-else>
+            These peer applications are awaiting administrator approval and have not been deployed to the edge node yet. Once passed, they will automatically move to <strong>Added Peers</strong>.
+          </template>
+        </div>
+
+        <div v-if="!loading && awaitingPeers.length === 0" class="empty-state">
+          <p class="empty-title">No peers awaiting pass</p>
+          <p class="muted">
+            <template v-if="isAdmin">
+              All external peer applications have been reviewed.
+            </template>
+            <template v-else>
+              You have no pending peer applications waiting for approval.
+            </template>
+          </p>
+        </div>
+
+        <div v-else-if="awaitingPeers.length > 0" class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ASN / Interface</th>
+                <th v-if="isAdmin">Applicant</th>
+                <th>Node</th>
+                <th>Port / Endpoint</th>
+                <th>Tunnel IPs</th>
+                <th>BGP</th>
+                <th>Approval</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="peer in awaitingPeers" :key="peer.id">
+                <td>
+                  <div class="mono strong-cell">AS{{ peer.asn }}</div>
+                  <div class="mono muted sub-cell">{{ peer.ifName }}</div>
+                </td>
+                <td v-if="isAdmin" class="mono">
+                  {{ peer.username || `#${peer.userId}` }}
+                </td>
+                <td>
+                  <div>{{ peer.nodeName || `Node #${peer.nodeId}` }}</div>
+                  <div class="muted sub-cell">{{ peer.nodeRegion || '' }}</div>
+                </td>
+                <td>
+                  <div class="mono">
+                    {{ peer.localWgPort ? `UDP ${peer.localWgPort}` : 'Unallocated' }}
+                    <span v-if="peer.persistentKeepalive > 0" class="muted"> ({{ peer.persistentKeepalive }}s)</span>
+                  </div>
+                  <div class="mono muted sub-cell">{{ peer.wgEndpoint || 'Dynamic endpoint' }}</div>
+                </td>
+                <td class="mono sub-lines">
+                  <div v-if="peer.ipv4">{{ peer.ipv4 }}</div>
+                  <div v-if="peer.ipv6">{{ peer.ipv6 }}</div>
+                  <div v-if="peer.linkLocalIpv6">{{ peer.linkLocalIpv6 }}</div>
+                </td>
+                <td>
+                  <div class="tag-stack">
+                    <span v-if="peer.mpBgp" class="badge badge-signal">MP-BGP</span>
+                    <span v-if="peer.extendedNextHop" class="badge">ExtNH</span>
+                  </div>
+                </td>
+                <td>
+                  <span class="badge badge-warn">Awaiting Pass</span>
+                </td>
+                <td>
+                  <div class="row-actions">
+                    <button
+                      v-if="isAdmin"
+                      type="button"
+                      class="btn btn-primary btn-compact"
+                      @click="openPeerActionConfirm('pass', peer)"
+                    >
+                      Pass
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-compact"
+                      @click="openConfigPanel(peer)"
+                    >
+                      Config
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-compact"
+                      @click="openEditForm(peer)"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost-danger"
+                      @click="openPeerActionConfirm('delete', peer)"
+                    >
+                      {{ isAdmin ? 'Reject' : 'Cancel' }}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
     </section>
 
     <!-- 创建 / 编辑 Peer 弹出对话框 -->
     <BaseDialog
       v-model="showForm"
-      :title="formMode === 'create' ? 'Add peer' : `Edit peer AS${editingPeer?.asn}`"
-      :subtitle="formMode === 'create' ? 'Configure WireGuard and BGP parameters to deploy a new peering session.' : 'Update WireGuard or BGP settings and re-sync the session to the edge node.'"
+      :title="formMode === 'create' ? (isAdmin ? 'Add peer' : 'Request peer') : `Edit peer AS${editingPeer?.asn}`"
+      :subtitle="formSubtitle"
       max-width="820px"
       @close="closeForm"
     >
       <form class="dialog-form" @submit.prevent="submitPeerForm">
         <div v-if="formError" class="notice notice-error" role="alert">
           {{ formError }}
+        </div>
+
+        <div v-if="formMode === 'create' && !isAdmin" class="notice">
+          Submitted peer applications will appear under <strong>Awaiting Pass</strong> and will only be written to the edge node after an administrator manually passes them.
         </div>
 
         <div v-if="formMode === 'create' && userAsns.length === 0 && !isAdmin" class="notice notice-warn">
@@ -377,7 +536,13 @@
 
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" :disabled="submitting">
-            {{ submitting ? 'Deploying...' : formMode === 'create' ? 'Create peer' : 'Save changes' }}
+            {{
+              submitting
+                ? (formMode === 'create' && !isAdmin ? 'Submitting...' : 'Saving...')
+                : formMode === 'create'
+                  ? (isAdmin ? 'Create peer' : 'Submit request')
+                  : 'Save changes'
+            }}
           </button>
           <button type="button" class="btn btn-secondary" :disabled="submitting" @click="closeForm">
             Cancel
@@ -394,6 +559,10 @@
       max-width="960px"
       @update:model-value="handleConfigDialogChange"
     >
+      <div v-if="configPeer && !configPeer.isPassed" class="notice notice-warn block-gap">
+        This peer application is still awaiting administrator approval. The edge node will only accept this WireGuard and BGP session after an administrator passes it.
+      </div>
+
       <nav class="sub-tabs" aria-label="Router daemon type">
         <button
           v-for="rt in routerTypes"
@@ -480,6 +649,7 @@ const routerTypes = [
 
 const nodes = ref([])
 const peers = ref([])
+const activePeerView = ref('passed')
 const loading = ref(false)
 const tableError = ref('')
 const deployNotice = ref(null)
@@ -529,6 +699,19 @@ const configError = ref('')
 const generatedConfig = ref(null)
 
 const userAsns = computed(() => authState.user?.asns || [])
+const passedPeers = computed(() => peers.value.filter((p) => Boolean(p.isPassed)))
+const awaitingPeers = computed(() => peers.value.filter((p) => !p.isPassed))
+
+const formSubtitle = computed(() => {
+  if (formMode.value === 'create') {
+    return isAdmin.value
+      ? 'Configure WireGuard and BGP parameters to deploy a new peering session.'
+      : 'Submit WireGuard and BGP parameters for administrator review.'
+  }
+  return editingPeer.value && !editingPeer.value.isPassed
+    ? 'Update parameters for this pending peer application before administrator approval.'
+    : 'Update WireGuard or BGP settings and re-sync the session to the edge node.'
+})
 
 function statusBadgeClass(status) {
   if (status === 'active') return 'badge-ok'
@@ -679,12 +862,23 @@ async function submitPeerForm() {
         extendedNextHop: form.extendedNextHop
       })
       const data = res.data || {}
-      deployNotice.value = {
-        type: data.deployStatus === 'error' ? 'error' : 'ok',
-        title: `Peer created on interface ${data.ifName} (UDP port ${data.allocatedPort}, deploy status: ${data.deployStatus}).`,
-        output: data.birdCheckOutput || ''
+      if (data.isPassed === false || data.deployStatus === 'awaiting_pass') {
+        activePeerView.value = 'awaiting'
+        deployNotice.value = {
+          type: 'warn',
+          title: `Peer application submitted for interface ${data.ifName} (UDP port ${data.allocatedPort}). Awaiting administrator approval before writing to node configuration.`,
+          output: ''
+        }
+        pushToast('Peer application submitted (Awaiting Pass)', 'info')
+      } else {
+        activePeerView.value = 'passed'
+        deployNotice.value = {
+          type: data.deployStatus === 'error' ? 'error' : 'ok',
+          title: `Peer created on interface ${data.ifName} (UDP port ${data.allocatedPort}, deploy status: ${data.deployStatus}).`,
+          output: data.birdCheckOutput || ''
+        }
+        pushToast('Peer created', 'ok')
       }
-      pushToast('Peer created', 'ok')
     } else {
       const res = await peersApi.edit({
         peerId: editingPeer.value.id,
@@ -699,8 +893,11 @@ async function submitPeerForm() {
       })
       const status = res.data?.deployStatus || 'deployed'
       deployNotice.value = {
-        type: status === 'error' ? 'error' : 'ok',
-        title: `Changes saved (deploy status: ${status}).`,
+        type: status === 'error' ? 'error' : status === 'awaiting_pass' ? 'warn' : 'ok',
+        title:
+          status === 'awaiting_pass'
+            ? 'Pending application updated (still awaiting administrator approval).'
+            : `Changes saved (deploy status: ${status}).`,
         output: ''
       }
       pushToast('Changes saved', 'ok')
@@ -721,7 +918,13 @@ function openPeerActionConfirm(action, peer) {
   confirmDialog.loading = false
 
   const nodeLabel = peer.nodeName || `Node #${peer.nodeId}`
-  if (action === 'sync') {
+  if (action === 'pass') {
+    confirmDialog.title = `Pass peer AS${peer.asn}`
+    confirmDialog.message = `Approve peer request for AS${peer.asn} (${peer.ifName}) on ${nodeLabel} and write its WireGuard and BIRD 2 configuration to the edge node now?`
+    confirmDialog.confirmText = 'Pass & deploy'
+    confirmDialog.loadingText = 'Passing...'
+    confirmDialog.variant = 'primary'
+  } else if (action === 'sync') {
     confirmDialog.title = `Sync peer AS${peer.asn}`
     confirmDialog.message = `Re-push the WireGuard and BIRD 2 configuration for ${peer.ifName} to ${nodeLabel} and reload the remote services?`
     confirmDialog.confirmText = 'Sync peer'
@@ -740,10 +943,16 @@ function openPeerActionConfirm(action, peer) {
     confirmDialog.loadingText = 'Resuming...'
     confirmDialog.variant = 'primary'
   } else {
-    confirmDialog.title = `Delete peer AS${peer.asn}`
-    confirmDialog.message = `Permanently delete ${peer.ifName} on ${nodeLabel} and remove its remote WireGuard and BIRD 2 configuration? This action cannot be undone.`
-    confirmDialog.confirmText = 'Delete peer'
-    confirmDialog.loadingText = 'Deleting...'
+    confirmDialog.title = peer.isPassed
+      ? `Delete peer AS${peer.asn}`
+      : isAdmin.value
+        ? `Reject peer AS${peer.asn}`
+        : `Cancel peer request AS${peer.asn}`
+    confirmDialog.message = peer.isPassed
+      ? `Permanently delete ${peer.ifName} on ${nodeLabel} and remove its remote WireGuard and BIRD 2 configuration? This action cannot be undone.`
+      : `Remove pending peer request for AS${peer.asn} (${peer.ifName}) on ${nodeLabel}? No edge node configuration has been written yet.`
+    confirmDialog.confirmText = peer.isPassed ? 'Delete peer' : isAdmin.value ? 'Reject request' : 'Cancel request'
+    confirmDialog.loadingText = peer.isPassed ? 'Deleting...' : 'Removing...'
     confirmDialog.variant = 'danger'
   }
   confirmDialog.open = true
@@ -766,7 +975,23 @@ async function executePeerAction() {
   confirmDialog.error = ''
   tableError.value = ''
   try {
-    if (action === 'sync') {
+    if (action === 'pass') {
+      deployNotice.value = null
+      const res = await peersApi.pass(peer.id)
+      const data = res.data || {}
+      deployNotice.value = {
+        type: data.deployStatus === 'error' ? 'error' : 'ok',
+        title: `Passed AS${peer.asn} on ${peer.ifName} (UDP port ${data.allocatedPort}, deploy status: ${data.deployStatus}).`,
+        output: data.birdCheckOutput || ''
+      }
+      pushToast(
+        data.deployStatus === 'error'
+          ? 'Peer passed, but remote deployment reported an error'
+          : 'Peer passed and deployed',
+        data.deployStatus === 'error' ? 'error' : 'ok'
+      )
+      await loadAll()
+    } else if (action === 'sync') {
       deployNotice.value = null
       const res = await peersApi.sync(peer.id)
       deployNotice.value = {
@@ -855,6 +1080,71 @@ onMounted(loadAll)
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.peer-view-switcher {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 18px;
+  background-color: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.view-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 14px;
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius) - 1px);
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.view-tab:hover {
+  color: var(--ink);
+}
+
+.view-tab.active {
+  background-color: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--signal);
+}
+
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background-color: var(--paper);
+  border: 1px solid var(--line);
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.view-tab.active .tab-count {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
+.tab-count-warn {
+  background-color: var(--warn-soft);
+  border-color: #ebd0a0;
+  color: var(--warn);
+}
+
+.view-tab.active .tab-count-warn {
+  border-color: #ebd0a0;
+  color: var(--warn);
 }
 
 .filter-bar {

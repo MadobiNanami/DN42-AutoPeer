@@ -108,13 +108,13 @@ func ValidateWGInterfaceName(ifName string) error {
 	return nil
 }
 
-// ValidatePeerStatus 校验 Peer 管理状态枚举值 (active / suspended / error).
+// ValidatePeerStatus 校验 Peer 管理状态枚举值 (pending / active / suspended / error).
 func ValidatePeerStatus(status string) error {
 	switch status {
-	case "active", "suspended", "error":
+	case "pending", "active", "suspended", "error":
 		return nil
 	default:
-		return fmt.Errorf("peer status must be one of active, suspended, or error")
+		return fmt.Errorf("peer status must be one of pending, active, suspended, or error")
 	}
 }
 
