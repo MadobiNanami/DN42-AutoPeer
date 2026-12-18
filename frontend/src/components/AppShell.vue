@@ -110,7 +110,7 @@ async function handleSignOut() {
 .shell-layout {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 236px 1fr;
+  grid-template-columns: 236px minmax(0, 1fr);
 }
 
 .shell-rail {
@@ -207,13 +207,13 @@ async function handleSignOut() {
 }
 
 .shell-content {
+  min-width: 0;
   background-color: var(--surface);
-  padding: 40px 48px;
+  padding: 36px 40px;
 }
 
 .shell-inner {
   width: 100%;
-  max-width: 1040px;
 }
 
 @media (max-width: 820px) {
