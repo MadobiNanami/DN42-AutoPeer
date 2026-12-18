@@ -371,7 +371,7 @@ func (b *BaseSQL) ListPeers(userID int64, isAdmin bool, nodeID, asn int64) ([]Pe
 	return result, nil
 }
 
-// UpdatePeer 在事务中检查地址冲突并更新 Peer 的连接参数.
+// UpdatePeer 在事务中检查地址与端口冲突并更新 Peer 的连接参数.
 func (b *BaseSQL) UpdatePeer(peer *Peer) error {
 	tx, err := b.DB.Begin()
 	if err != nil {
@@ -383,13 +383,26 @@ func (b *BaseSQL) UpdatePeer(peer *Peer) error {
 		return err
 	}
 
+	if peer.LocalWGPort > 0 {
+		var portUsed int
+		if err := tx.QueryRow(
+			`SELECT COUNT(*) FROM peers WHERE node_id = ? AND local_wg_port = ? AND id != ? AND status != 'suspended'`,
+			peer.NodeID, peer.LocalWGPort, peer.ID,
+		).Scan(&portUsed); err != nil {
+			return fmt.Errorf("failed to check WireGuard port conflict: %w", err)
+		}
+		if portUsed > 0 {
+			return ErrPortInUse
+		}
+	}
+
 	now := time.Now().UTC()
 	res, err := tx.Exec(
 		`UPDATE peers SET
-			peer_wg_endpoint = ?, peer_wg_pubkey = ?, peer_ipv4 = ?, peer_ipv6 = ?,
+			local_wg_port = ?, peer_wg_endpoint = ?, peer_wg_pubkey = ?, peer_ipv4 = ?, peer_ipv6 = ?,
 			peer_link_local = ?, persistent_keepalive = ?, mp_bgp = ?, extended_next_hop = ?, updated_at = ?
 		 WHERE id = ?`,
-		peer.PeerWGEndpoint, peer.PeerWGPubKey, peer.PeerIPv4, peer.PeerIPv6,
+		peer.LocalWGPort, peer.PeerWGEndpoint, peer.PeerWGPubKey, peer.PeerIPv4, peer.PeerIPv6,
 		peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MPBGP, peer.ExtendedNextHop, now, peer.ID,
 	)
 	if err != nil {

@@ -349,7 +349,29 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		t.Fatalf("peers/list?isPassed=true expected 1 after pass, got code=%d resp=%+v", code, passedListAfter)
 	}
 
-	// 1f. 编辑已通过审核的 Peer (更新 wgEndpoint 与 persistentKeepalive=45) 与强制同步.
+	// 1f. 编辑已通过审核的 Peer (更新 wgEndpoint 与 persistentKeepalive=45) 与强制同步; 普通用户修改 localWgPort 返回 403, 管理员可修改端口并下发.
+	code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/peers/edit", userToken, map[string]any{
+		"peerId":      peerID,
+		"localWgPort": 20008,
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin editing peer localWgPort, got %d", code)
+	}
+
+	code, adminEditPortResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/peers/edit", adminToken, map[string]any{
+		"peerId":      peerID,
+		"localWgPort": 20008,
+	})
+	if code != http.StatusOK || !adminEditPortResp.Success {
+		t.Fatalf("admin peers/edit localWgPort failed: code=%d resp=%+v", code, adminEditPortResp)
+	}
+	mockSSH.mu.Lock()
+	editedPortConf := mockSSH.writtenFiles["/etc/wireguard/dn42_2001.conf"]
+	mockSSH.mu.Unlock()
+	if !strings.Contains(editedPortConf, "ListenPort = 20008") {
+		t.Fatalf("expected ListenPort = 20008 after admin peers/edit, got:\n%s", editedPortConf)
+	}
+
 	code, editPeerResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/peers/edit", userToken, map[string]any{
 		"peerId":              peerID,
 		"wgEndpoint":          "198.51.100.25:51821",

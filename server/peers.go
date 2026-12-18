@@ -400,6 +400,7 @@ func (s *Server) handlePeersEdit(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	var req struct {
 		PeerID              int64   `json:"peerId"`
+		LocalWGPort         *int    `json:"localWgPort"`
 		WGEndpoint          *string `json:"wgEndpoint"`
 		WGPubKey            *string `json:"wgPubKey"`
 		IPv4                *string `json:"ipv4"`
@@ -426,6 +427,17 @@ func (s *Server) handlePeersEdit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	updated := *existing
+	if req.LocalWGPort != nil && *req.LocalWGPort != existing.LocalWGPort {
+		if auth.Role(user.Role) != auth.RoleAdmin {
+			writeError(w, http.StatusForbidden, "only administrators can change WireGuard listen port")
+			return
+		}
+		if *req.LocalWGPort < 1 || *req.LocalWGPort > 65535 {
+			writeError(w, http.StatusBadRequest, "localWgPort must be between 1 and 65535")
+			return
+		}
+		updated.LocalWGPort = *req.LocalWGPort
+	}
 	selfIPs := []string{node.DefaultPublicAddress, node.PublicIPv4, node.PublicIPv6, node.SSHHost, node.LocalDN42IPv4, node.LocalDN42IPv6}
 	if req.WGEndpoint != nil {
 		v := strings.TrimSpace(*req.WGEndpoint)
@@ -492,7 +504,7 @@ func (s *Server) handlePeersEdit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.db.UpdatePeer(&updated); err != nil {
-		if errors.Is(err, database.ErrPeerConflict) {
+		if errors.Is(err, database.ErrPeerConflict) || errors.Is(err, database.ErrPortInUse) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}

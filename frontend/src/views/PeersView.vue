@@ -485,8 +485,10 @@
           </div>
         </div>
 
-        <div v-if="isAdmin && formMode === 'create'" class="field">
-          <label class="field-label" for="pf-wg-port">Local WireGuard ListenPort (optional)</label>
+        <div v-if="isAdmin" class="field">
+          <label class="field-label" for="pf-wg-port">
+            Local WireGuard ListenPort {{ formMode === 'create' ? '(optional)' : '' }}
+          </label>
           <input
             id="pf-wg-port"
             v-model="form.localWgPort"
@@ -494,10 +496,14 @@
             min="1"
             max="65535"
             class="input mono"
-            placeholder="Auto-allocate from node port pool"
+            :placeholder="formMode === 'create' ? 'Auto-allocate from node port pool' : 'Leave blank to keep current port'"
           />
           <span class="field-hint">
-            Leave blank to auto-allocate an available UDP port from the node port range, or specify a custom ListenPort (1–65535).
+            {{
+              formMode === 'create'
+                ? 'Leave blank to auto-allocate an available UDP port from the node port range, or specify a custom ListenPort (1–65535).'
+                : 'Change the edge node WireGuard UDP ListenPort (1–65535). Leave unchanged or blank to keep the current port.'
+            }}
           </span>
         </div>
 
@@ -839,6 +845,7 @@ function openEditForm(peer) {
   formError.value = ''
   form.nodeId = peer.nodeId
   form.asn = String(peer.asn)
+  form.localWgPort = peer.localWgPort ? String(peer.localWgPort) : ''
   form.wgPubKey = peer.wgPubKey || ''
   form.wgEndpoint = peer.wgEndpoint || ''
   form.persistentKeepalive = peer.persistentKeepalive ?? 25
@@ -909,7 +916,7 @@ async function submitPeerForm() {
         pushToast('Peer created', 'ok')
       }
     } else {
-      const res = await peersApi.edit({
+      const editPayload = {
         peerId: editingPeer.value.id,
         wgPubKey: form.wgPubKey,
         wgEndpoint: form.wgEndpoint,
@@ -919,7 +926,17 @@ async function submitPeerForm() {
         linkLocalIpv6: form.linkLocalIpv6,
         mpBgp: form.mpBgp,
         extendedNextHop: form.extendedNextHop
-      })
+      }
+      if (isAdmin.value && String(form.localWgPort ?? '').trim() !== '') {
+        const parsedPort = Number(form.localWgPort)
+        if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+          formError.value = 'Local WireGuard ListenPort must be an integer between 1 and 65535.'
+          submitting.value = false
+          return
+        }
+        editPayload.localWgPort = parsedPort
+      }
+      const res = await peersApi.edit(editPayload)
       const status = res.data?.deployStatus || 'deployed'
       deployNotice.value = {
         type: status === 'error' ? 'error' : status === 'awaiting_pass' ? 'warn' : 'ok',
