@@ -54,7 +54,8 @@ export async function fetchCurrentUser() {
       userId: data.userId,
       username: data.username,
       email: data.email || '',
-      role: data.role || 'user'
+      role: data.role || 'user',
+      oauthProvider: data.oauthProvider || ''
     }
     state.asns = Array.isArray(data.asns) ? data.asns : []
     state.initialized = true

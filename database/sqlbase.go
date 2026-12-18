@@ -616,11 +616,11 @@ func (b *BaseSQL) UpsertUserASN(item *UserASN) error {
 	return nil
 }
 
-// HasUserASN 检查指定用户是否已绑定目标 DN42 ASN.
+// HasUserASN 检查指定用户是否已绑定并验证目标 DN42 ASN (要求 verified_by 非空).
 func (b *BaseSQL) HasUserASN(userID, asn int64) (bool, error) {
 	var count int64
 	if err := b.DB.QueryRow(
-		`SELECT COUNT(*) FROM user_asns WHERE user_id = ? AND asn = ?`,
+		`SELECT COUNT(*) FROM user_asns WHERE user_id = ? AND asn = ? AND verified_by != ''`,
 		userID, asn,
 	).Scan(&count); err != nil {
 		return false, fmt.Errorf("failed to check user ASN ownership: %w", err)

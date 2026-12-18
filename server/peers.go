@@ -209,7 +209,7 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 	asn := req.ASN.Int64()
 	if err := s.VerifyUserASN(r, asn); err != nil {
 		if errors.Is(err, auth.ErrASNNotOwned) {
-			writeError(w, http.StatusForbidden, err.Error())
+			writeError(w, http.StatusForbidden, "selected ASN is not verified and bound to your account; please verify an ASN first")
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())

@@ -424,13 +424,16 @@
           <div class="field">
             <label class="field-label" for="pf-asn">Your DN42 ASN</label>
             <select
-              v-if="formMode === 'create' && userAsns.length > 0 && !isAdmin"
+              v-if="formMode === 'create' && !isAdmin"
               id="pf-asn"
               v-model="form.asn"
               class="input mono"
+              :disabled="userAsns.length === 0"
               required
             >
-              <option value="" disabled>Select bound ASN</option>
+              <option value="" disabled>
+                {{ userAsns.length > 0 ? 'Select verified ASN' : 'No verified ASN bound' }}
+              </option>
               <option v-for="item in userAsns" :key="item.asn" :value="String(item.asn)">
                 AS{{ item.asn }}{{ item.mntner ? ` (${item.mntner})` : '' }}
               </option>
@@ -444,6 +447,9 @@
               :disabled="formMode === 'edit'"
               required
             />
+            <span v-if="formMode === 'create' && !isAdmin" class="field-hint">
+              Only verified ASNs bound to your account can be selected.
+            </span>
           </div>
         </div>
 
@@ -557,7 +563,11 @@
         </div>
 
         <div class="form-actions">
-          <button type="submit" class="btn btn-primary" :disabled="submitting">
+          <button
+            type="submit"
+            class="btn btn-primary"
+            :disabled="submitting || (formMode === 'create' && !isAdmin && (userAsns.length === 0 || !form.asn))"
+          >
             {{
               submitting
                 ? (formMode === 'create' && !isAdmin ? 'Submitting...' : 'Saving...')
@@ -659,7 +669,7 @@ import BaseDialog from '../components/BaseDialog.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { nodesApi } from '../api/nodes.js'
 import { peersApi } from '../api/peers.js'
-import { authState, isAdmin } from '../utils/auth.js'
+import { authState, fetchCurrentUser, isAdmin } from '../utils/auth.js'
 import { pushToast } from '../utils/toast.js'
 import { parseWireGuardPeerConfig } from '../utils/wgParser.js'
 
@@ -721,7 +731,7 @@ const configLoading = ref(false)
 const configError = ref('')
 const generatedConfig = ref(null)
 
-const userAsns = computed(() => authState.user?.asns || [])
+const userAsns = computed(() => authState.asns || [])
 const passedPeers = computed(() => peers.value.filter((p) => Boolean(p.isPassed)))
 const awaitingPeers = computed(() => peers.value.filter((p) => !p.isPassed))
 
@@ -746,14 +756,15 @@ function routerLabel(type) {
   return routerTypes.find((r) => r.value === type)?.label || type
 }
 
-// 同时加载节点目录与 Peer 列表.
+// 同时加载节点目录、Peer 列表及当前用户最新绑定 ASN 列表.
 async function loadAll() {
   loading.value = true
   tableError.value = ''
   try {
     const [nodesRes, peersRes] = await Promise.all([
       nodesApi.list(),
-      peersApi.list(buildFilterParams())
+      peersApi.list(buildFilterParams()),
+      fetchCurrentUser().catch(() => null)
     ])
     nodes.value = nodesRes.data?.nodes || []
     peers.value = peersRes.data?.peers || []
@@ -867,6 +878,13 @@ function closeForm() {
 async function submitPeerForm() {
   formError.value = ''
   deployNotice.value = null
+  if (formMode.value === 'create' && !isAdmin.value) {
+    const allowed = userAsns.value.some((item) => String(item.asn) === String(form.asn))
+    if (!allowed) {
+      formError.value = 'Please select one of your verified DN42 ASNs.'
+      return
+    }
+  }
   if (!form.ipv4 && !form.ipv6 && !form.linkLocalIpv6) {
     formError.value = 'Provide at least one of DN42 IPv4, DN42 IPv6, or link-local IPv6.'
     return

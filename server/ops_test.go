@@ -181,7 +181,7 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	nodeID := int64(addNodeResp.Data.(map[string]any)["nodeId"].(float64))
 
 	// === 1. Peers API ===
-	// 1a. 未绑定 ASN 应被 403 拒绝.
+	// 1a. 未绑定 ASN 或未验证 (verified_by 为空) 的 ASN 应被 403 拒绝.
 	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{
 		"nodeId":     nodeID,
 		"asn":        4242429999,
@@ -191,6 +191,25 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	})
 	if code != http.StatusForbidden {
 		t.Fatalf("expected 403 for unbound ASN, got %d", code)
+	}
+	if peerUserRow, uErr := srv.db.GetUserByUsername("peeruser"); uErr == nil {
+		_ = srv.db.UpsertUserASN(&database.UserASN{
+			UserID:     peerUserRow.ID,
+			ASN:        4242429998,
+			Mntner:     "UNVERIFIED-MNT",
+			VerifiedBy: "",
+		})
+		code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{
+			"nodeId":     nodeID,
+			"asn":        4242429998,
+			"wgEndpoint": "198.51.100.20:51820",
+			"wgPubKey":   peerPub,
+			"ipv4":       "172.22.200.1",
+		})
+		if code != http.StatusForbidden {
+			t.Fatalf("expected 403 for unverified ASN (empty verified_by), got %d", code)
+		}
+		_ = srv.db.DeleteUserASN(peerUserRow.ID, 4242429998)
 	}
 
 	// 1b. SSRF 内网 Endpoint 应被 400 拒绝.
