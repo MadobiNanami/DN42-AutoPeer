@@ -143,15 +143,21 @@ async function handleSignOut() {
 
 <style scoped>
 .shell-layout {
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
 }
 
 .shell-rail {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  gap: 20px;
   padding: 24px 16px;
   background-color: var(--paper);
   border-right: 1px solid var(--line);
@@ -213,6 +219,7 @@ async function handleSignOut() {
 }
 
 .rail-footer {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -275,6 +282,9 @@ async function handleSignOut() {
 
 .shell-content {
   min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
   background-color: var(--surface);
   padding: 36px 40px;
 }
@@ -285,10 +295,15 @@ async function handleSignOut() {
 
 @media (max-width: 820px) {
   .shell-layout {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
     grid-template-columns: 1fr;
   }
 
   .shell-rail {
+    height: auto;
+    overflow: visible;
     gap: 16px;
     padding: 16px 20px;
     border-right: none;
@@ -340,6 +355,8 @@ async function handleSignOut() {
   }
 
   .shell-content {
+    height: auto;
+    overflow: visible;
     padding: 28px 20px;
   }
 }

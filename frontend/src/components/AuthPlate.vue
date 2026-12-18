@@ -76,6 +76,9 @@ const currentYear = new Date().getFullYear()
 
 <style scoped>
 .auth-plate {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -189,6 +192,8 @@ const currentYear = new Date().getFullYear()
 
 @media (max-width: 860px) {
   .auth-plate {
+    height: auto;
+    overflow: visible;
     padding: 28px 20px;
     gap: 20px;
     border-right: none;

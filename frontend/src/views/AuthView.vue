@@ -573,14 +573,20 @@ async function submitOAuth() {
 
 <style scoped>
 .auth-layout {
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   display: grid;
   grid-template-columns: minmax(320px, 42%) 1fr;
 }
 
 .auth-main {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   padding: 40px 32px;
   background-color: var(--surface);
@@ -589,6 +595,7 @@ async function submitOAuth() {
 .auth-panel {
   width: 100%;
   max-width: 440px;
+  margin: auto 0;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -716,10 +723,15 @@ async function submitOAuth() {
 
 @media (max-width: 820px) {
   .auth-layout {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
     grid-template-columns: 1fr;
   }
 
   .auth-main {
+    height: auto;
+    overflow: visible;
     padding: 32px 20px;
   }
 }
