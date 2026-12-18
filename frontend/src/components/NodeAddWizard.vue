@@ -145,9 +145,11 @@
       <div class="import-box">
         <div class="import-box-head">
           <div>
-            <span class="field-label">Import from existing BIRD configuration</span>
+            <span class="field-label">Import from existing BIRD &amp; WireGuard configuration</span>
             <span class="field-hint">
-              Probe <span class="mono">/etc/bird</span> against the server template structure and detect existing DN42 peers automatically.
+              Probe <span class="mono">/etc/bird</span> and <span class="mono">/etc/wireguard</span> to auto-fill template keys, WireGuard keypair, and detect existing DN42 peers automatically.
+              <br>
+              <strong>Note: Only if this node was previously managed by THIS AUTOPEER CONTROLLER will the peers be imported successfully. Otherwise, the import may fail due to mismatched DN42 ASN or WireGuard keys.</strong>
             </span>
           </div>
           <button
@@ -672,6 +674,14 @@ async function handleImportBirdConfig() {
     if (Array.isArray(data.rpkiServers) && data.rpkiServers.length > 0) {
       form.rpkiServersText = data.rpkiServers.join(', ')
       filled.push('RPKI servers')
+    }
+    if (data.wgPubKey) {
+      form.wgPubKey = data.wgPubKey
+      filled.push('WG public key')
+    }
+    if (data.wgPrivKey) {
+      form.wgPrivKey = data.wgPrivKey
+      filled.push('WG private key')
     }
 
     const peers = Array.isArray(data.detectedPeers) ? data.detectedPeers : []

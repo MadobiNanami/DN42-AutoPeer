@@ -342,7 +342,7 @@ func (m *wizardMockSSH) Run(_ context.Context, cmd string) (string, string, erro
 	case strings.Contains(cmd, "/etc/bird/dn42/peers/dn42_2002.conf"):
 		return "protocol bgp dn42_2002 from dnpeers {\n    neighbor fe80::2002 % 'dn42_2002' as 4242422002;\n    ipv4 {\n        extended next hop on;\n    };\n    ipv6 {\n        extended next hop on;\n    };\n}\n", "", nil
 	case strings.Contains(cmd, "/etc/wireguard/dn42_2002.conf"):
-		return "[Interface]\nListenPort = 20002\nPostUp = ip -6 addr replace fe80::9/64 dev %i\n\n[Peer]\nPublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\nEndpoint = peer2002.dn42.example:51820\nPersistentKeepalive = 25\n", "", nil
+		return "[Interface]\nPrivateKey = CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=\nListenPort = 20002\nPostUp = ip -6 addr replace fe80::9/64 dev %i\n\n[Peer]\nPublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\nEndpoint = peer2002.dn42.example:51820\nPersistentKeepalive = 25\n", "", nil
 	default:
 		return "ok", "", nil
 	}
@@ -414,6 +414,9 @@ func TestAddNodeWizardFlow(t *testing.T) {
 	birdData := probeBirdResp.Data.(map[string]any)
 	if birdData["templateMatched"] != true || int64(birdData["dn42Asn"].(float64)) != 4242421234 || len(birdData["detectedPeers"].([]any)) != 1 {
 		t.Fatalf("unexpected probeBird data: %+v", birdData)
+	}
+	if birdData["wgPrivKey"] != "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=" || birdData["wgPubKey"] == "" {
+		t.Fatalf("expected WireGuard keypair in probeBird response: %+v", birdData)
 	}
 
 	// Step 3a: 探测 /etc/bird 与 /etc/wireguard 配置目录.

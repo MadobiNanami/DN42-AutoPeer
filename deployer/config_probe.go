@@ -1,8 +1,10 @@
-// 本文件实现新节点添加向导所需的远端 BIRD 2 模板配置探测、既有 DN42 Peer 解析以及 /etc/bird 与 /etc/wireguard 配置目录非空探测.
+// 本文件实现新节点添加向导所需的远端配置探测、既有 DN42 Peer 解析以及 /etc/bird 与 /etc/wireguard 配置目录非空探测.
 package deployer
 
 import (
 	"context"
+	"crypto/ecdh"
+	"encoding/base64"
 	"fmt"
 	"path"
 	"regexp"
@@ -46,6 +48,8 @@ type BirdProbeResult struct {
 	IntraNetsV4     []string           `json:"intraNetsV4"`
 	IntraNetsV6     []string           `json:"intraNetsV6"`
 	RPKIServers     []string           `json:"rpkiServers"`
+	WGPublicKey     string             `json:"wgPubKey"`
+	WGPrivateKey    string             `json:"wgPrivKey"`
 	DetectedPeers   []DetectedBirdPeer `json:"detectedPeers"`
 }
 
@@ -225,19 +229,50 @@ func ProbeNodeBirdConfig(ctx context.Context, exec sshclient.Executor) (*BirdPro
 			if _, dup := seenPeerASN[p.ASN]; dup {
 				continue
 			}
-			// 尝试读取对应 WireGuard 配置文件补充 ListenPort / PublicKey / Endpoint / Keepalive / 本地 Link-Local.
+			// 尝试读取对应 WireGuard 配置文件补充 ListenPort / PublicKey / Endpoint / Keepalive、本地 Link-Local 及节点 WG 私钥.
 			if security.ValidateWGInterfaceName(p.IfName) == nil {
 				wgPath := path.Join("/etc/wireguard", p.IfName+".conf")
 				if rawWG, _, wgErr := exec.Run(ctx, fmt.Sprintf("if [ -f %s ]; then cat %s; fi", wgPath, wgPath)); wgErr == nil && strings.TrimSpace(rawWG) != "" {
 					p.HasWGConfig = true
-					localLL := enrichPeerFromWGConfig(&p, rawWG)
+					localLL, ifacePrivKey := enrichPeerFromWGConfig(&p, rawWG)
 					if result.LocalLinkLocal == "" && localLL != "" {
 						result.LocalLinkLocal = localLL
+					}
+					if result.WGPrivateKey == "" && ifacePrivKey != "" {
+						applyDetectedWGKeys(result, ifacePrivKey)
 					}
 				}
 			}
 			seenPeerASN[p.ASN] = struct{}{}
 			result.DetectedPeers = append(result.DetectedPeers, p)
+		}
+	}
+
+	// 若尚未从 Peer 关联配置中提取到本节点 WireGuard 私钥 (或 Link-Local), 继续扫描 /etc/wireguard/*.conf 兜底提取.
+	if result.WGPrivateKey == "" || result.LocalLinkLocal == "" {
+		wgListOut, _, _ := exec.Run(ctx, `sh -c 'if [ -d /etc/wireguard ]; then ls -1 /etc/wireguard/*.conf 2>/dev/null || true; fi'`)
+		wgPaths := parseNonEmptyLines(wgListOut)
+		sort.Strings(wgPaths)
+		for _, wgPath := range wgPaths {
+			baseName := path.Base(wgPath)
+			if !strings.HasSuffix(baseName, ".conf") || strings.Contains(baseName, "..") {
+				continue
+			}
+			rawWG, _, err := exec.Run(ctx, fmt.Sprintf("cat %s 2>/dev/null", wgPath))
+			if err != nil || strings.TrimSpace(rawWG) == "" {
+				continue
+			}
+			var dummy DetectedBirdPeer
+			localLL, ifacePrivKey := enrichPeerFromWGConfig(&dummy, rawWG)
+			if result.LocalLinkLocal == "" && localLL != "" {
+				result.LocalLinkLocal = localLL
+			}
+			if result.WGPrivateKey == "" && ifacePrivKey != "" {
+				applyDetectedWGKeys(result, ifacePrivKey)
+			}
+			if result.WGPrivateKey != "" && result.LocalLinkLocal != "" {
+				break
+			}
 		}
 	}
 
@@ -458,10 +493,41 @@ func parseBirdPeerFile(fileName, raw string) []DetectedBirdPeer {
 	return out
 }
 
-// enrichPeerFromWGConfig 从匹配的 /etc/wireguard/<ifName>.conf 提取端口、公钥、Endpoint、Keepalive 及对端 IPv4, 返回本端 Link-Local IPv6.
-func enrichPeerFromWGConfig(peer *DetectedBirdPeer, rawWG string) string {
+// deriveWGPublicKey 根据 32 字节 Base64 WireGuard 私钥推导对应的 Curve25519 公钥 (与 wg pubkey 等价).
+func deriveWGPublicKey(privKeyBase64 string) (string, error) {
+	cleaned := strings.TrimSpace(privKeyBase64)
+	if err := security.ValidateWGKey("wgPrivKey", cleaned); err != nil {
+		return "", err
+	}
+	raw, err := base64.StdEncoding.DecodeString(cleaned)
+	if err != nil || len(raw) != 32 {
+		return "", fmt.Errorf("invalid wireguard private key bytes")
+	}
+	priv, err := ecdh.X25519().NewPrivateKey(raw)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()), nil
+}
+
+func applyDetectedWGKeys(result *BirdProbeResult, privKey string) {
+	cleaned := strings.TrimSpace(privKey)
+	if cleaned == "" {
+		return
+	}
+	pubKey, err := deriveWGPublicKey(cleaned)
+	if err != nil {
+		return
+	}
+	result.WGPrivateKey = cleaned
+	result.WGPublicKey = pubKey
+}
+
+// enrichPeerFromWGConfig 从匹配的 /etc/wireguard/<ifName>.conf 提取端口、公钥、Endpoint、Keepalive 及对端 IPv4, 返回本端 Link-Local IPv6 与本端接口私钥.
+func enrichPeerFromWGConfig(peer *DetectedBirdPeer, rawWG string) (string, string) {
 	section := ""
 	localLinkLocal := ""
+	ifacePrivKey := ""
 
 	for _, rawLine := range strings.Split(strings.ReplaceAll(rawWG, "\r\n", "\n"), "\n") {
 		line := strings.TrimSpace(rawLine)
@@ -485,6 +551,10 @@ func enrichPeerFromWGConfig(peer *DetectedBirdPeer, rawWG string) string {
 		switch section {
 		case "interface":
 			switch key {
+			case "privatekey":
+				if ifacePrivKey == "" && security.ValidateWGKey("wgPrivKey", val) == nil {
+					ifacePrivKey = val
+				}
 			case "listenport":
 				if port, err := strconv.Atoi(val); err == nil && port > 0 && port <= 65535 {
 					peer.LocalWGPort = port
@@ -524,5 +594,5 @@ func enrichPeerFromWGConfig(peer *DetectedBirdPeer, rawWG string) string {
 			}
 		}
 	}
-	return localLinkLocal
+	return localLinkLocal, ifacePrivKey
 }

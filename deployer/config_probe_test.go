@@ -1,4 +1,4 @@
-// 本文件测试添加节点向导的远端 BIRD 2 模板配置探测、既有 DN42 Peer 解析、配置目录非空探测以及 /etc/{name}.bak 备份逻辑.
+// 本文件测试添加节点向导的远端配置探测、既有 DN42 Peer 解析、配置目录非空探测以及 /etc/{name}.bak 备份逻辑.
 package deployer
 
 import (
@@ -145,6 +145,9 @@ PersistentKeepalive = 25
 	}
 	if len(res.DN42OwnNetsV4) != 1 || res.DN42OwnNetsV4[0] != "172.22.100.0/24" || len(res.IntraNetsV4) != 2 || len(res.RPKIServers) != 2 {
 		t.Fatalf("unexpected parsed slices: %+v", res)
+	}
+	if res.WGPrivateKey != "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" || res.WGPublicKey == "" || res.WGPublicKey == res.WGPrivateKey {
+		t.Fatalf("expected node WireGuard keypair to be extracted and derived: priv=%q pub=%q", res.WGPrivateKey, res.WGPublicKey)
 	}
 	if len(res.DetectedPeers) != 1 {
 		t.Fatalf("expected 1 detected peer, got %d", len(res.DetectedPeers))
