@@ -63,23 +63,38 @@
       </div>
 
       <div class="rail-footer">
-        <div v-if="authState.user" class="rail-user">
-          <div class="rail-user-name">{{ authState.user.username }}</div>
-          <span
-            class="badge"
-            :class="authState.user.role === 'admin' ? 'badge-signal' : ''"
+        <div class="rail-account-block">
+          <div v-if="authState.user" class="rail-user">
+            <div class="rail-user-name">{{ authState.user.username }}</div>
+            <span
+              class="badge"
+              :class="authState.user.role === 'admin' ? 'badge-signal' : ''"
+            >
+              {{ authState.user.role }}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary rail-signout"
+            :disabled="signingOut"
+            @click="handleSignOut"
           >
-            {{ authState.user.role }}
-          </span>
+            {{ signingOut ? 'Signing out...' : 'Sign out' }}
+          </button>
         </div>
-        <button
-          type="button"
-          class="btn btn-secondary rail-signout"
-          :disabled="signingOut"
-          @click="handleSignOut"
-        >
-          {{ signingOut ? 'Signing out...' : 'Sign out' }}
-        </button>
+
+        <footer v-if="siteState.softwareInfo.name" class="rail-meta" :title="softwareTooltip">
+          <div class="rail-meta-name">{{ siteState.softwareInfo.name }}</div>
+          <div class="rail-meta-ver mono">
+            v{{ siteState.softwareInfo.version }}<span v-if="siteState.softwareInfo.buildVer > 0"> · build {{ siteState.softwareInfo.buildVer }}</span>
+          </div>
+          <div v-if="siteState.server.hoster" class="rail-meta-line">
+            Hosted by {{ siteState.server.hoster }}
+          </div>
+          <div class="rail-meta-copy">
+            &copy; {{ currentYear }} {{ siteState.softwareInfo.developer || siteState.softwareInfo.name }}
+          </div>
+        </footer>
       </div>
     </aside>
 
@@ -92,7 +107,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { authState, isAdmin, logoutSession } from '../utils/auth.js'
 import { siteState } from '../utils/site.js'
@@ -100,6 +115,18 @@ import { pushToast } from '../utils/toast.js'
 
 const router = useRouter()
 const signingOut = ref(false)
+const currentYear = new Date().getFullYear()
+
+const softwareTooltip = computed(() => {
+  const parts = []
+  if (siteState.softwareInfo.notes) {
+    parts.push(siteState.softwareInfo.notes)
+  }
+  if (siteState.server.notes && siteState.server.notes !== siteState.softwareInfo.notes) {
+    parts.push(siteState.server.notes)
+  }
+  return parts.join(' — ')
+})
 
 // 注销当前会话令牌并返回登录页.
 async function handleSignOut() {
@@ -188,9 +215,15 @@ async function handleSignOut() {
 .rail-footer {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   padding-top: 18px;
   border-top: 1px solid var(--line);
+}
+
+.rail-account-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .rail-user {
@@ -212,6 +245,32 @@ async function handleSignOut() {
 .rail-signout {
   width: 100%;
   min-height: 36px;
+}
+
+.rail-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 4px 0;
+  border-top: 1px solid var(--line);
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.rail-meta-name {
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.rail-meta-ver {
+  font-size: 0.72rem;
+}
+
+.rail-meta-line,
+.rail-meta-copy {
+  word-break: break-word;
 }
 
 .shell-content {
@@ -258,14 +317,26 @@ async function handleSignOut() {
   }
 
   .rail-footer {
+    gap: 10px;
+    padding-top: 12px;
+  }
+
+  .rail-account-block {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    padding-top: 12px;
   }
 
   .rail-signout {
     width: auto;
+  }
+
+  .rail-meta {
+    flex-direction: row;
+    flex-wrap: wrap;
+    column-gap: 12px;
+    row-gap: 4px;
+    padding-top: 10px;
   }
 
   .shell-content {

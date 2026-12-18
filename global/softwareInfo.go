@@ -23,7 +23,7 @@ var softwareInfoMu sync.RWMutex
 
 // SoftwareInfo 当前应用程序的全局构建与运行信息.
 var SoftwareInfo = SoftwareInfoStr{
-	Name:         "DN42-AutoPeer",
+	Name:         "Nanami AutoPeer System",
 	Version:      "0.0.1",
 	Developer:    "MadobiNanami",
 	BuildVer:     1,
@@ -50,9 +50,6 @@ func SetBuildInfo(commitHash, buildTime string) {
 func ApplyServerMetadata(name, hoster, notes string) {
 	softwareInfoMu.Lock()
 	defer softwareInfoMu.Unlock()
-	if v := strings.TrimSpace(name); v != "" {
-		SoftwareInfo.Name = v
-	}
 	if v := strings.TrimSpace(hoster); v != "" {
 		SoftwareInfo.ServerHoster = v
 	}

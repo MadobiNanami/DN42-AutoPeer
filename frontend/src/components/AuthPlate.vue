@@ -49,11 +49,29 @@
         <dd>Sync and manage all maintainer ASNs in one account</dd>
       </div>
     </dl>
+
+    <footer v-if="siteState.softwareInfo.name" class="plate-meta">
+      <div class="plate-meta-title">
+        <span>{{ siteState.softwareInfo.name }}</span>
+        <span class="mono plate-meta-ver">
+          v{{ siteState.softwareInfo.version }}<span v-if="siteState.softwareInfo.buildVer > 0"> (build {{ siteState.softwareInfo.buildVer }})</span>
+        </span>
+      </div>
+      <div v-if="siteState.softwareInfo.notes" class="plate-meta-notes">
+        {{ siteState.softwareInfo.notes }}
+      </div>
+      <div class="plate-meta-copy">
+        <span>&copy; {{ currentYear }} {{ siteState.softwareInfo.developer || siteState.softwareInfo.name }}</span>
+        <span v-if="siteState.server.hoster"> &middot; Hosted by {{ siteState.server.hoster }}</span>
+      </div>
+    </footer>
   </aside>
 </template>
 
 <script setup>
 import { siteState } from '../utils/site.js'
+
+const currentYear = new Date().getFullYear()
 </script>
 
 <style scoped>
@@ -134,6 +152,39 @@ import { siteState } from '../utils/site.js'
   margin: 0;
   font-size: 0.88rem;
   color: var(--plate-text);
+}
+
+.plate-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--plate-line);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--plate-muted);
+}
+
+.plate-meta-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--plate-text);
+  font-weight: 500;
+}
+
+.plate-meta-ver {
+  font-size: 0.74rem;
+  color: var(--plate-muted);
+}
+
+.plate-meta-notes {
+  font-size: 0.76rem;
+}
+
+.plate-meta-copy {
+  font-size: 0.75rem;
 }
 
 @media (max-width: 860px) {

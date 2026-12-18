@@ -15,6 +15,7 @@ import (
 
 	"autopeer/auth"
 	"autopeer/deployer"
+	"autopeer/global"
 	"autopeer/sshclient"
 )
 
@@ -506,5 +507,36 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	})
 	if code != http.StatusOK || !delPeerResp.Success {
 		t.Fatalf("peers/delete failed: code=%d resp=%+v", code, delPeerResp)
+	}
+}
+
+// TestHealthEndpointPublic 验证 GET /api/v1/health 无需鉴权且完整返回 server 与 softwareInfo 字段.
+func TestHealthEndpointPublic(t *testing.T) {
+	srv := newTestServer(t, nil)
+	srv.cfg.Server.Name = "NanamiNet DN42"
+	srv.cfg.Server.Hoster = "NanamiNet"
+	srv.cfg.Server.Notes = "Tokyo & Hong Kong DN42 peering"
+
+	code, resp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/health", "", nil)
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("GET /api/v1/health failed: code=%d resp=%+v", code, resp)
+	}
+
+	data := resp.Data.(map[string]any)
+	serverMap := data["server"].(map[string]any)
+	swMap := data["softwareInfo"].(map[string]any)
+	expectedSW := global.GetSoftwareInfo()
+
+	if serverMap["name"] != "NanamiNet DN42" ||
+		serverMap["hoster"] != "NanamiNet" ||
+		serverMap["notes"] != "Tokyo & Hong Kong DN42 peering" {
+		t.Fatalf("unexpected server section in /health: %+v", serverMap)
+	}
+	if swMap["name"] != expectedSW.Name ||
+		swMap["version"] != expectedSW.Version ||
+		swMap["developer"] != expectedSW.Developer ||
+		int16(swMap["buildVer"].(float64)) != expectedSW.BuildVer ||
+		swMap["notes"] != expectedSW.Notes {
+		t.Fatalf("unexpected softwareInfo section in /health: %+v (expected %+v)", swMap, expectedSW)
 	}
 }

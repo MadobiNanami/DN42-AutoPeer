@@ -2,6 +2,7 @@
 import api from './index.js'
 
 export const systemApi = {
+  health: () => api.get('/health'),
   info: () => api.get('/system/info'),
   getSettings: () => api.get('/system/settings'),
   updateSettings: (payload) => api.put('/system/settings', payload),

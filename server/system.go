@@ -22,6 +22,40 @@ import (
 	"autopeer/security"
 )
 
+// handleHealth 处理公开请求 GET /api/v1/health, 返回服务端托管元数据与当前软件版本构建信息.
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	sw := global.GetSoftwareInfo()
+	serverName := s.siteName()
+	serverHoster := ""
+	serverNotes := ""
+	if s.cfg != nil {
+		if v := strings.TrimSpace(s.cfg.Server.Name); v != "" {
+			serverName = v
+		}
+		serverHoster = strings.TrimSpace(s.cfg.Server.Hoster)
+		serverNotes = strings.TrimSpace(s.cfg.Server.Notes)
+	}
+	if serverHoster == "" {
+		serverHoster = sw.ServerHoster
+	}
+
+	writeSuccess(w, "", map[string]any{
+		"status": "ok",
+		"server": map[string]any{
+			"name":   serverName,
+			"hoster": serverHoster,
+			"notes":  serverNotes,
+		},
+		"softwareInfo": map[string]any{
+			"name":      sw.Name,
+			"version":   sw.Version,
+			"developer": sw.Developer,
+			"buildVer":  sw.BuildVer,
+			"notes":     sw.Notes,
+		},
+	})
+}
+
 // handleSystemInfo 处理公开请求 GET /api/v1/system/info, 返回站点名称、公开域名及非敏感 OAuth 跳转配置供前端展示.
 func (s *Server) handleSystemInfo(w http.ResponseWriter, _ *http.Request) {
 	clientID := strings.TrimSpace(s.cfg.OAuth.Kioubit.ClientID)

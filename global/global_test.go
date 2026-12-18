@@ -20,7 +20,7 @@ func TestSoftwareInfoAndRuntime(t *testing.T) {
 	ApplyServerMetadata("DN42-AutoPeer-Node", "NanamiNet", "Production DN42 AutoPeer")
 
 	info := GetSoftwareInfo()
-	if info.Name != "DN42-AutoPeer-Node" || info.ServerHoster != "NanamiNet" {
+	if info.Name != origInfo.Name || info.ServerHoster != "NanamiNet" || info.Notes != "Production DN42 AutoPeer" {
 		t.Fatalf("unexpected software metadata: %+v", info)
 	}
 	if info.CommitHash != "abc1234" || info.BuildTime != "2026-12-17T00:00:00Z" {
