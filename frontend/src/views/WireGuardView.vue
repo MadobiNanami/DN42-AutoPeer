@@ -24,7 +24,7 @@
             :disabled="!selectedNodeId"
             @click="openCreateForm"
           >
-            {{ showForm && formMode === 'create' ? 'Close form' : 'Create interface' }}
+            Create interface
           </button>
         </div>
       </div>
@@ -49,107 +49,6 @@
       <div v-if="tableError" class="notice notice-error block-gap" role="alert">
         {{ tableError }}
       </div>
-
-      <!-- 创建或编辑 WireGuard 接口表单 -->
-      <form v-if="showForm" class="form-panel" @submit.prevent="submitForm">
-        <div class="panel-head">
-          <h2>{{ formMode === 'create' ? 'Create WireGuard interface' : `Edit ${form.ifName}` }}</h2>
-          <button type="button" class="btn btn-secondary btn-compact" @click="closeForm">
-            Cancel
-          </button>
-        </div>
-
-        <div v-if="formError" class="notice notice-error block-gap" role="alert">
-          {{ formError }}
-        </div>
-
-        <div class="grid-2">
-          <div class="field">
-            <label class="field-label" for="wg-ifname">Interface name</label>
-            <input
-              id="wg-ifname"
-              v-model.trim="form.ifName"
-              class="input mono"
-              placeholder="wg_custom1"
-              :disabled="formMode === 'edit'"
-              required
-            />
-          </div>
-          <div class="field">
-            <label class="field-label" for="wg-port">Listen port (UDP)</label>
-            <input
-              id="wg-port"
-              v-model.number="form.listenPort"
-              type="number"
-              min="1"
-              max="65535"
-              class="input mono"
-              placeholder="25000"
-              :required="formMode === 'create'"
-            />
-          </div>
-        </div>
-
-        <div v-if="formMode === 'create'" class="grid-2">
-          <div class="field">
-            <label class="field-label" for="wg-priv">Interface private key</label>
-            <input
-              id="wg-priv"
-              v-model.trim="form.privateKey"
-              class="input mono"
-              placeholder="44-character base64 private key"
-              required
-            />
-          </div>
-          <div class="field">
-            <label class="field-label" for="wg-addr">Local interface address (optional)</label>
-            <input
-              id="wg-addr"
-              v-model.trim="form.address"
-              class="input mono"
-              placeholder="172.22.100.1/32, fe80::1/64"
-            />
-          </div>
-        </div>
-
-        <div class="grid-2">
-          <div v-if="formMode === 'create'" class="field">
-            <label class="field-label" for="wg-peer-pub">Peer public key</label>
-            <input
-              id="wg-peer-pub"
-              v-model.trim="form.peerPubKey"
-              class="input mono"
-              placeholder="44-character base64 public key"
-              required
-            />
-          </div>
-          <div class="field">
-            <label class="field-label" for="wg-peer-ep">Peer endpoint</label>
-            <input
-              id="wg-peer-ep"
-              v-model.trim="form.peerEndpoint"
-              class="input mono"
-              placeholder="198.51.100.30:51820"
-            />
-          </div>
-        </div>
-
-        <div class="field">
-          <label class="field-label" for="wg-allowed">Allowed IPs</label>
-          <input
-            id="wg-allowed"
-            v-model.trim="form.allowedIps"
-            class="input mono"
-            placeholder="10.0.0.0/8, 172.20.0.0/14, fd00::/8, fe80::/64"
-          />
-        </div>
-
-        <div class="form-actions">
-          <button type="submit" class="btn btn-primary" :disabled="submitting">
-            {{ submitting ? 'Applying...' : formMode === 'create' ? 'Create interface' : 'Save and reload' }}
-          </button>
-        </div>
-      </form>
 
       <!-- 接口列表 -->
       <div v-if="!selectedNodeId && !loading" class="empty-state">
@@ -245,21 +144,139 @@
       </div>
     </section>
 
-    <!-- 接口配置与运行态检视面板 -->
-    <section v-if="inspectIfName" class="section-block">
-      <div class="section-head">
-        <div>
-          <h2>Inspect <span class="mono">{{ inspectIfName }}</span></h2>
-          <p class="muted">
-            Current configuration file and live wg show output from the edge router.
-          </p>
+    <!-- 创建 / 编辑 WireGuard 接口弹出对话框 -->
+    <BaseDialog
+      v-model="showForm"
+      :title="formMode === 'create' ? 'Create WireGuard interface' : `Edit ${form.ifName}`"
+      :subtitle="selectedNodeLabel ? `Target edge node: ${selectedNodeLabel}` : ''"
+      max-width="720px"
+      @close="closeForm"
+    >
+      <form class="dialog-form" @submit.prevent="submitForm">
+        <div v-if="formError" class="notice notice-error" role="alert">
+          {{ formError }}
         </div>
-        <button type="button" class="btn btn-secondary btn-compact" @click="inspectIfName = ''">
-          Close
+
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label" for="wg-ifname">Interface name</label>
+            <input
+              id="wg-ifname"
+              v-model.trim="form.ifName"
+              class="input mono"
+              placeholder="wg_custom1"
+              :disabled="formMode === 'edit'"
+              required
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="wg-port">Listen port (UDP)</label>
+            <input
+              id="wg-port"
+              v-model.number="form.listenPort"
+              type="number"
+              min="1"
+              max="65535"
+              class="input mono"
+              placeholder="25000"
+              :required="formMode === 'create'"
+            />
+          </div>
+        </div>
+
+        <div v-if="formMode === 'create'" class="grid-2">
+          <div class="field">
+            <label class="field-label" for="wg-priv">Interface private key</label>
+            <input
+              id="wg-priv"
+              v-model.trim="form.privateKey"
+              class="input mono"
+              placeholder="44-character base64 private key"
+              required
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="wg-addr">Local interface address (optional)</label>
+            <input
+              id="wg-addr"
+              v-model.trim="form.address"
+              class="input mono"
+              placeholder="172.22.100.1/32, fe80::1/64"
+            />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div v-if="formMode === 'create'" class="field">
+            <label class="field-label" for="wg-peer-pub">Peer public key</label>
+            <input
+              id="wg-peer-pub"
+              v-model.trim="form.peerPubKey"
+              class="input mono"
+              placeholder="44-character base64 public key"
+              required
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="wg-peer-ep">Peer endpoint</label>
+            <input
+              id="wg-peer-ep"
+              v-model.trim="form.peerEndpoint"
+              class="input mono"
+              placeholder="198.51.100.30:51820"
+            />
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="wg-allowed">Allowed IPs</label>
+          <input
+            id="wg-allowed"
+            v-model.trim="form.allowedIps"
+            class="input mono"
+            placeholder="10.0.0.0/8, 172.20.0.0/14, fd00::/8, fe80::/64"
+          />
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" :disabled="submitting">
+            {{ submitting ? 'Applying...' : formMode === 'create' ? 'Create interface' : 'Save and reload' }}
+          </button>
+          <button type="button" class="btn btn-secondary" :disabled="submitting" @click="closeForm">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </BaseDialog>
+
+    <!-- 接口配置与运行态检视弹出对话框 -->
+    <BaseDialog
+      :model-value="Boolean(inspectIfName)"
+      :title="inspectIfName ? `Inspect ${inspectIfName}` : ''"
+      subtitle="Current configuration file and live wg show output from the edge router."
+      max-width="960px"
+      @update:model-value="handleInspectDialogChange"
+    >
+      <div v-if="inspectIfName" class="dialog-ops-bar">
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          :disabled="inspectLoading"
+          @click="inspectInterface(inspectIfName)"
+        >
+          {{ inspectLoading ? 'Refreshing...' : 'Refresh' }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          :disabled="busyIf === inspectIfName"
+          @click="reloadInterface(inspectIfName)"
+        >
+          {{ busyIf === inspectIfName && busyAction === 'reload' ? 'Reloading...' : 'Reload interface' }}
         </button>
       </div>
 
-      <div v-if="inspectError" class="notice notice-error block-gap" role="alert">
+      <div v-if="inspectError" class="notice notice-error" role="alert">
         {{ inspectError }}
       </div>
       <div v-else-if="inspectLoading" class="muted">Loading interface details...</div>
@@ -273,12 +290,13 @@
           <pre class="code-plate mono">{{ inspectDetail.runtimeDump || 'Interface is down or has no runtime output.' }}</pre>
         </div>
       </div>
-    </section>
+    </BaseDialog>
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import BaseDialog from '../components/BaseDialog.vue'
 import { nodesApi } from '../api/nodes.js'
 import { wgApi } from '../api/wg.js'
 import { pushToast } from '../utils/toast.js'
@@ -311,6 +329,11 @@ const inspectIfName = ref('')
 const inspectLoading = ref(false)
 const inspectError = ref('')
 const inspectDetail = ref(null)
+
+const selectedNodeLabel = computed(() => {
+  const n = nodes.value.find((item) => item.id === selectedNodeId.value)
+  return n ? `${n.name} (${n.region})` : ''
+})
 
 async function initNodes() {
   try {
@@ -347,10 +370,6 @@ async function loadInterfaces() {
 }
 
 function openCreateForm() {
-  if (showForm.value && formMode.value === 'create') {
-    closeForm()
-    return
-  }
   formMode.value = 'create'
   formError.value = ''
   form.ifName = ''
@@ -428,6 +447,14 @@ async function inspectInterface(ifName) {
   }
 }
 
+function handleInspectDialogChange(open) {
+  if (!open) {
+    inspectIfName.value = ''
+    inspectError.value = ''
+    inspectDetail.value = null
+  }
+}
+
 async function reloadInterface(ifName) {
   busyIf.value = ifName
   busyAction.value = 'reload'
@@ -487,22 +514,17 @@ onMounted(initNodes)
   max-width: 340px;
 }
 
-.form-panel {
-  margin-bottom: 24px;
-  padding: 20px;
-  background-color: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+.dialog-form {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.panel-head {
+.dialog-ops-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
 }
 
 .grid-2 {

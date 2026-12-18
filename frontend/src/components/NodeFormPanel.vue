@@ -1,7 +1,7 @@
 <!-- 本组件实现管理员新增与编辑边缘节点的表单面板, 直接从 SSH Key Configuration 中选择已有托管 SSH 密钥. -->
 <template>
-  <form class="node-form" @submit.prevent="handleSubmit">
-    <div class="form-top">
+  <form class="node-form" :class="{ 'in-dialog': inDialog }" @submit.prevent="handleSubmit">
+    <div v-if="!inDialog" class="form-top">
       <div>
         <h2>{{ isEdit ? `Edit node: ${initialNode.name}` : 'Add edge node' }}</h2>
         <p class="muted">
@@ -83,7 +83,7 @@
         </select>
         <span class="field-hint">
           Need a new key? Create or import one in
-          <router-link to="/ssh-keys">SSH Key Configuration</router-link>.
+          <router-link to="/ssh-keys" @click="$emit('cancel')">SSH Key Configuration</router-link>.
         </span>
       </div>
 
@@ -214,6 +214,9 @@
       <button type="submit" class="btn btn-primary" :disabled="submitting">
         {{ submitting ? 'Saving...' : isEdit ? 'Save node changes' : 'Add node' }}
       </button>
+      <button type="button" class="btn btn-secondary" :disabled="submitting" @click="$emit('cancel')">
+        Cancel
+      </button>
     </div>
   </form>
 </template>
@@ -228,6 +231,10 @@ const props = defineProps({
   initialNode: {
     type: Object,
     default: null
+  },
+  inDialog: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -392,6 +399,18 @@ async function handleSubmit() {
   border-bottom: 1px solid var(--line-strong);
 }
 
+.node-form.in-dialog {
+  padding: 0;
+  border-top: none;
+  border-bottom: none;
+  gap: 20px;
+}
+
+.node-form.in-dialog .group-block:first-of-type {
+  padding-top: 0;
+  border-top: none;
+}
+
 .form-top {
   display: flex;
   flex-wrap: wrap;
@@ -457,6 +476,10 @@ async function handleSubmit() {
 }
 
 .form-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
   padding-top: 4px;
 }
 

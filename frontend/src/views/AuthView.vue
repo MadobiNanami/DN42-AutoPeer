@@ -1,4 +1,4 @@
-<!-- 本页面提供本地账号登录、本地注册与邮箱验证码激活以及 Kioubit DN42 OAuth2 回调登录入口. -->
+<!-- 本页面提供本地账号登录 (Account / Kioubit OAuth 子切换)、本地注册以及弹窗式邮箱验证码激活流程. -->
 <template>
   <div class="auth-layout">
     <AuthPlate />
@@ -27,22 +27,6 @@
           >
             Create account
           </button>
-          <button
-            type="button"
-            class="mode-tab"
-            :class="{ active: activeTab === 'verify' }"
-            @click="switchTab('verify')"
-          >
-            Verify email
-          </button>
-          <button
-            type="button"
-            class="mode-tab"
-            :class="{ active: activeTab === 'oauth' }"
-            @click="switchTab('oauth')"
-          >
-            Kioubit OAuth
-          </button>
         </nav>
 
         <div v-if="errorMessage" class="notice notice-error" role="alert">
@@ -51,7 +35,7 @@
             <button
               type="button"
               class="btn btn-secondary btn-compact"
-              @click="goToVerifyFromLogin"
+              @click="reopenVerifyDialog"
             >
               Verify email now
             </button>
@@ -62,40 +46,121 @@
           {{ infoMessage }}
         </div>
 
-        <!-- 本地登录表单 -->
-        <form v-if="activeTab === 'login'" class="auth-form" @submit.prevent="submitLogin">
-          <div class="field">
-            <label class="field-label" for="login-username">Username</label>
-            <input
-              id="login-username"
-              v-model.trim="loginForm.username"
-              type="text"
-              class="input"
-              autocomplete="username"
-              placeholder="alice_dn42"
-              required
-            />
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="login-password">Password</label>
-            <input
-              id="login-password"
-              v-model="loginForm.password"
-              type="password"
-              class="input"
-              autocomplete="current-password"
-              placeholder="Enter your password"
-              required
-            />
-          </div>
-
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary" :disabled="submitting">
-              {{ submitting ? 'Signing in...' : 'Sign in' }}
+        <!-- 登录子页面: 支持 Account 与 Kioubit OAuth 两种方式切换 -->
+        <div v-if="activeTab === 'login'" class="login-section">
+          <div class="login-subtabs" role="tablist" aria-label="Sign in method">
+            <button
+              type="button"
+              role="tab"
+              class="sub-tab"
+              :class="{ active: loginMethod === 'account' }"
+              :aria-selected="loginMethod === 'account'"
+              @click="switchLoginMethod('account')"
+            >
+              Account
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="sub-tab"
+              :class="{ active: loginMethod === 'oauth' }"
+              :aria-selected="loginMethod === 'oauth'"
+              @click="switchLoginMethod('oauth')"
+            >
+              Kioubit OAuth
             </button>
           </div>
-        </form>
+
+          <!-- Account: 用户名密码登录 -->
+          <form v-if="loginMethod === 'account'" class="auth-form" @submit.prevent="submitLogin">
+            <div class="field">
+              <label class="field-label" for="login-username">Username</label>
+              <input
+                id="login-username"
+                v-model.trim="loginForm.username"
+                type="text"
+                class="input"
+                autocomplete="username"
+                placeholder="alice_dn42"
+                required
+              />
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="login-password">Password</label>
+              <input
+                id="login-password"
+                v-model="loginForm.password"
+                type="password"
+                class="input"
+                autocomplete="current-password"
+                placeholder="Enter your password"
+                required
+              />
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" :disabled="submitting">
+                {{ submitting ? 'Signing in...' : 'Sign in' }}
+              </button>
+            </div>
+          </form>
+
+          <!-- Kioubit OAuth: 授权码与状态参数提交 -->
+          <form v-else class="auth-form" @submit.prevent="submitOAuth">
+            <div class="notice">
+              Users without an existing account will be created automatically.
+            </div>
+
+            <div v-if="kioubitAuthorizeUrl" class="oauth-redirect-box">
+              <a :href="kioubitAuthorizeUrl" class="btn btn-primary">
+                Continue with Kioubit OAuth
+              </a>
+              <span class="field-hint">
+                Redirects to auth.kioubit.dn42 and returns to <span class="mono">/oauth/callback</span>.
+              </span>
+            </div>
+
+            <div v-if="kioubitAuthorizeUrl" class="oauth-divider">
+              <span>Or submit an authorization callback directly</span>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="oauth-code">Authorization code</label>
+              <input
+                id="oauth-code"
+                v-model.trim="oauthForm.code"
+                type="text"
+                class="input mono"
+                placeholder="Paste callback code"
+                required
+              />
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="oauth-state">State parameter</label>
+              <input
+                id="oauth-state"
+                v-model.trim="oauthForm.state"
+                type="text"
+                class="input mono"
+                placeholder="Paste callback state"
+                required
+              />
+            </div>
+
+            <div class="form-actions">
+              <button
+                type="submit"
+                class="btn"
+                :class="kioubitAuthorizeUrl ? 'btn-secondary' : 'btn-primary'"
+                :disabled="submitting"
+              >
+                {{ submitting ? 'Verifying callback...' : 'Complete OAuth sign in' }}
+              </button>
+            </div>
+          </form>
+        </div>
 
         <!-- 本地注册表单 -->
         <form v-if="activeTab === 'register'" class="auth-form" @submit.prevent="submitRegister">
@@ -149,101 +214,65 @@
             </button>
           </div>
         </form>
-
-        <!-- 注册邮箱验证码激活表单 -->
-        <form v-if="activeTab === 'verify'" class="auth-form" @submit.prevent="submitVerifyEmail">
-          <div class="field">
-            <label class="field-label" for="verify-account">Username or email</label>
-            <input
-              id="verify-account"
-              v-model.trim="verifyForm.identifier"
-              type="text"
-              class="input"
-              placeholder="alice_dn42 or noc@example.dn42"
-              required
-            />
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="verify-code">Verification code</label>
-            <input
-              id="verify-code"
-              v-model.trim="verifyForm.code"
-              type="text"
-              inputmode="numeric"
-              maxlength="12"
-              class="input mono"
-              placeholder="6-digit code from your email"
-              required
-            />
-          </div>
-
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary" :disabled="submitting">
-              {{ submitting ? 'Verifying...' : 'Verify email' }}
-            </button>
-            <button
-              type="button"
-              class="btn btn-secondary"
-              :disabled="resending || !verifyForm.identifier"
-              @click="resendCode"
-            >
-              {{ resending ? 'Sending...' : 'Resend code' }}
-            </button>
-          </div>
-        </form>
-
-        <!-- Kioubit OAuth2 登录与手动回调提交 -->
-        <form v-if="activeTab === 'oauth'" class="auth-form" @submit.prevent="submitOAuth">
-          <p class="muted">
-            Sign in with Kioubit DN42 OAuth2 to verify your maintainer and automatically sync all owned ASNs.
-          </p>
-
-          <div v-if="kioubitAuthorizeUrl" class="oauth-redirect-box">
-            <a :href="kioubitAuthorizeUrl" class="btn btn-primary">
-              Continue with Kioubit OAuth
-            </a>
-            <span class="field-hint">
-              Redirects to auth.kioubit.dn42 and returns to <span class="mono">/oauth/callback</span>.
-            </span>
-          </div>
-
-          <div class="oauth-divider">
-            <span>Or submit an authorization callback directly</span>
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="oauth-code">Authorization code</label>
-            <input
-              id="oauth-code"
-              v-model.trim="oauthForm.code"
-              type="text"
-              class="input mono"
-              placeholder="Paste callback code"
-              required
-            />
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="oauth-state">State parameter</label>
-            <input
-              id="oauth-state"
-              v-model.trim="oauthForm.state"
-              type="text"
-              class="input mono"
-              placeholder="Paste callback state"
-              required
-            />
-          </div>
-
-          <div class="form-actions">
-            <button type="submit" class="btn btn-secondary" :disabled="submitting">
-              {{ submitting ? 'Verifying callback...' : 'Complete OAuth sign in' }}
-            </button>
-          </div>
-        </form>
       </div>
     </main>
+
+    <!-- 邮箱验证码确认对话框 (复用 BaseDialog 框体) -->
+    <BaseDialog
+      v-model="verifyDialogOpen"
+      title="Verify your email"
+      subtitle="Enter the 6-digit verification code sent to your registered email address to unlock sign-in."
+    >
+      <form class="auth-form" @submit.prevent="submitVerifyEmail">
+        <div v-if="verifyError" class="notice notice-error" role="alert">
+          {{ verifyError }}
+        </div>
+
+        <div v-if="verifyInfo" class="notice" :class="verifyInfoType === 'ok' ? 'notice-ok' : ''">
+          {{ verifyInfo }}
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="verify-account">Username or email</label>
+          <input
+            id="verify-account"
+            v-model.trim="verifyForm.identifier"
+            type="text"
+            class="input"
+            placeholder="alice_dn42 or noc@example.dn42"
+            required
+          />
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="verify-code">Verification code</label>
+          <input
+            id="verify-code"
+            v-model.trim="verifyForm.code"
+            type="text"
+            inputmode="numeric"
+            maxlength="12"
+            class="input mono"
+            placeholder="6-digit code from your email"
+            required
+          />
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" :disabled="verifying">
+            {{ verifying ? 'Verifying...' : 'Verify email' }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="resending || !verifyForm.identifier"
+            @click="resendCode"
+          >
+            {{ resending ? 'Sending...' : 'Resend code' }}
+          </button>
+        </div>
+      </form>
+    </BaseDialog>
   </div>
 </template>
 
@@ -251,6 +280,7 @@
 import { ref, reactive, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AuthPlate from '../components/AuthPlate.vue'
+import BaseDialog from '../components/BaseDialog.vue'
 import { userApi } from '../api/user.js'
 import { setSession, fetchCurrentUser } from '../utils/auth.js'
 import { siteState } from '../utils/site.js'
@@ -260,11 +290,18 @@ const route = useRoute()
 const router = useRouter()
 
 const activeTab = ref(route.name === 'register' ? 'register' : 'login')
+const loginMethod = ref('account')
 const submitting = ref(false)
+const verifying = ref(false)
 const resending = ref(false)
 const errorMessage = ref('')
 const infoMessage = ref('')
 const pendingVerifyPrompt = ref(false)
+
+const verifyDialogOpen = ref(false)
+const verifyError = ref('')
+const verifyInfo = ref('')
+const verifyInfoType = ref('info')
 
 const loginForm = reactive({
   username: '',
@@ -322,8 +359,6 @@ watch(
 
 const headingText = computed(() => {
   if (activeTab.value === 'register') return 'Create local account'
-  if (activeTab.value === 'verify') return 'Verify your email'
-  if (activeTab.value === 'oauth') return 'Kioubit DN42 OAuth2'
   return `Sign in to ${siteState.siteName}`
 })
 
@@ -331,16 +366,13 @@ const subtitleText = computed(() => {
   if (activeTab.value === 'register') {
     return 'Register a local account and confirm your email address with a verification code.'
   }
-  if (activeTab.value === 'verify') {
-    return 'Enter the 6-digit verification code sent to your registered email address to unlock sign-in.'
-  }
-  if (activeTab.value === 'oauth') {
+  if (loginMethod.value === 'oauth') {
     return 'Verify maintainer ownership and import your DN42 ASNs automatically.'
   }
   return 'Use your verified AutoPeer credentials to manage peers, edge nodes, and bound ASNs.'
 })
 
-// 切换认证标签页并清理瞬时错误提示.
+// 切换顶层标签页 (Sign in / Create account) 并清理瞬时提示.
 function switchTab(tab, keepInfo = false) {
   activeTab.value = tab
   errorMessage.value = ''
@@ -355,10 +387,32 @@ function switchTab(tab, keepInfo = false) {
   }
 }
 
-function goToVerifyFromLogin() {
-  verifyForm.identifier = loginForm.username
+// 切换登录子方式 (Account / Kioubit OAuth).
+function switchLoginMethod(method) {
+  if (loginMethod.value === method) {
+    return
+  }
+  loginMethod.value = method
+  errorMessage.value = ''
+  infoMessage.value = ''
+  pendingVerifyPrompt.value = false
+}
+
+// 打开邮箱验证对话框并预填账号标识与提示文案.
+function openVerifyDialog({ identifier = '', info = '', infoType = 'info', error = '' } = {}) {
+  verifyForm.identifier = identifier || verifyForm.identifier
   verifyForm.code = ''
-  switchTab('verify')
+  verifyError.value = error
+  verifyInfo.value = info
+  verifyInfoType.value = infoType
+  verifyDialogOpen.value = true
+}
+
+function reopenVerifyDialog() {
+  openVerifyDialog({
+    identifier: verifyForm.identifier || loginForm.username,
+    info: 'Enter the 6-digit verification code sent to your email, or click Resend code to request a new one.'
+  })
 }
 
 function buildIdentifierPayload(identifier) {
@@ -377,7 +431,7 @@ function nextRoute() {
   return '/peers'
 }
 
-// 提交本地账号密码登录请求, 若邮箱未验证则引导至验证流程.
+// 提交本地账号密码登录请求, 若邮箱未验证则直接弹出邮箱验证对话框.
 async function submitLogin() {
   errorMessage.value = ''
   infoMessage.value = ''
@@ -396,39 +450,48 @@ async function submitLogin() {
     errorMessage.value = err.message || 'Sign in failed'
     if (err.data?.requiresEmailVerification) {
       pendingVerifyPrompt.value = true
-      verifyForm.identifier = err.data.username || loginForm.username
+      openVerifyDialog({
+        identifier: err.data.username || loginForm.username,
+        error: err.message || 'Email verification is required before signing in.'
+      })
     }
   } finally {
     submitting.value = false
   }
 }
 
-// 提交本地注册请求, 成功后自动进入邮箱验证码确认界面.
+// 提交本地注册请求, 成功后弹出邮箱验证码确认对话框.
 async function submitRegister() {
   errorMessage.value = ''
   infoMessage.value = ''
   submitting.value = true
   try {
+    const createdUsername = registerForm.username
+    const createdEmail = registerForm.email
     const res = await userApi.register({
-      username: registerForm.username,
-      email: registerForm.email,
+      username: createdUsername,
+      email: createdEmail,
       password: registerForm.password
     })
     const role = res.data?.role || 'user'
-    verifyForm.identifier = registerForm.username
-    verifyForm.code = ''
-    loginForm.username = registerForm.username
+    loginForm.username = createdUsername
     loginForm.password = ''
     registerForm.password = ''
 
     if (res.data?.emailSent) {
-      infoMessage.value = `Account created (${role}). A 6-digit verification code was sent to ${registerForm.email}.`
       pushToast('Verification code sent', 'ok')
+      openVerifyDialog({
+        identifier: createdUsername,
+        info: `Account created (${role}). A 6-digit verification code was sent to ${createdEmail}.`,
+        infoType: 'ok'
+      })
     } else {
-      infoMessage.value = `Account created (${role}), but the verification email could not be delivered yet: ${res.data?.emailError || 'SMTP is not configured'}.`
       pushToast('Account created; verify email to sign in', 'info')
+      openVerifyDialog({
+        identifier: createdUsername,
+        error: `Account created (${role}), but the verification email could not be delivered yet: ${res.data?.emailError || 'SMTP is not configured'}.`
+      })
     }
-    switchTab('verify', true)
   } catch (err) {
     errorMessage.value = err.message || 'Account creation failed'
   } finally {
@@ -436,11 +499,11 @@ async function submitRegister() {
   }
 }
 
-// 提交 6 位邮箱验证码并激活账号.
+// 提交 6 位邮箱验证码并激活账号, 成功后关闭对话框并切回账号登录页.
 async function submitVerifyEmail() {
-  errorMessage.value = ''
-  infoMessage.value = ''
-  submitting.value = true
+  verifyError.value = ''
+  verifyInfo.value = ''
+  verifying.value = true
   try {
     await userApi.verifyEmail({
       ...buildIdentifierPayload(verifyForm.identifier),
@@ -450,27 +513,30 @@ async function submitVerifyEmail() {
       loginForm.username = verifyForm.identifier
     }
     verifyForm.code = ''
+    verifyDialogOpen.value = false
+    loginMethod.value = 'account'
     infoMessage.value = 'Email verified. You can now sign in with your password.'
     pushToast('Email verified', 'ok')
     switchTab('login', true)
   } catch (err) {
-    errorMessage.value = err.message || 'Email verification failed'
+    verifyError.value = err.message || 'Email verification failed'
   } finally {
-    submitting.value = false
+    verifying.value = false
   }
 }
 
 // 重新发送注册邮箱验证码.
 async function resendCode() {
-  errorMessage.value = ''
-  infoMessage.value = ''
+  verifyError.value = ''
+  verifyInfo.value = ''
   resending.value = true
   try {
     const res = await userApi.resendVerifyEmail(buildIdentifierPayload(verifyForm.identifier))
-    infoMessage.value = `A new verification code has been sent to ${res.data?.email || 'your registered email'}.`
+    verifyInfo.value = `A new verification code has been sent to ${res.data?.email || 'your registered email'}.`
+    verifyInfoType.value = 'ok'
     pushToast('Verification code sent', 'ok')
   } catch (err) {
-    errorMessage.value = err.message || 'Failed to resend verification code'
+    verifyError.value = err.message || 'Failed to resend verification code'
   } finally {
     resending.value = false
   }
@@ -553,6 +619,44 @@ async function submitOAuth() {
 .mode-tab.active {
   color: var(--signal);
   border-bottom-color: var(--signal);
+}
+
+.login-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.login-subtabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+  padding: 4px;
+  background-color: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.sub-tab {
+  min-height: 34px;
+  padding: 6px 12px;
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius) - 1px);
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sub-tab:hover {
+  color: var(--ink);
+}
+
+.sub-tab.active {
+  background-color: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--signal);
 }
 
 .auth-form {

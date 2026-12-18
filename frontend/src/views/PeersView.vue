@@ -23,7 +23,7 @@
             class="btn btn-primary"
             @click="openCreateForm"
           >
-            {{ showForm && formMode === 'create' ? 'Close form' : 'Add peer' }}
+            Add peer
           </button>
         </div>
       </div>
@@ -73,22 +73,144 @@
         <pre v-if="deployNotice.output" class="inline-pre mono">{{ deployNotice.output }}</pre>
       </div>
 
-      <!-- 创建或编辑 Peer 表单面板 -->
-      <form v-if="showForm" class="form-panel" @submit.prevent="submitPeerForm">
-        <div class="panel-head">
-          <h2>{{ formMode === 'create' ? 'Add peer' : `Edit peer AS${editingPeer?.asn}` }}</h2>
-          <button type="button" class="btn btn-secondary btn-compact" @click="closeForm">
-            Cancel
-          </button>
-        </div>
+      <!-- Peer 数据表 -->
+      <div v-if="!loading && peers.length === 0" class="empty-state">
+        <p class="empty-title">No peers configured yet</p>
+        <p class="muted">
+          Create your first WireGuard and BGP peer to receive an allocated UDP port and ready-to-use router configuration.
+        </p>
+      </div>
 
-        <div v-if="formError" class="notice notice-error block-gap" role="alert">
+      <div v-else-if="peers.length > 0" class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>ASN / Interface</th>
+              <th>Node</th>
+              <th>Port / Endpoint</th>
+              <th>Tunnel IPs</th>
+              <th>BGP</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="peer in peers" :key="peer.id">
+              <td>
+                <div class="mono strong-cell">AS{{ peer.asn }}</div>
+                <div class="mono muted sub-cell">{{ peer.ifName }}</div>
+              </td>
+              <td>
+                <div>{{ peer.nodeName || `Node #${peer.nodeId}` }}</div>
+                <div class="muted sub-cell">{{ peer.nodeRegion || '' }}</div>
+              </td>
+              <td>
+                <div class="mono">
+                  {{ peer.localWgPort ? `UDP ${peer.localWgPort}` : 'Port released' }}
+                  <span v-if="peer.persistentKeepalive > 0" class="muted"> ({{ peer.persistentKeepalive }}s)</span>
+                </div>
+                <div class="mono muted sub-cell">{{ peer.wgEndpoint || 'Dynamic endpoint' }}</div>
+              </td>
+              <td class="mono sub-lines">
+                <div v-if="peer.ipv4">{{ peer.ipv4 }}</div>
+                <div v-if="peer.ipv6">{{ peer.ipv6 }}</div>
+                <div v-if="peer.linkLocalIpv6">{{ peer.linkLocalIpv6 }}</div>
+              </td>
+              <td>
+                <div class="tag-stack">
+                  <span v-if="peer.mpBgp" class="badge badge-signal">MP-BGP</span>
+                  <span v-if="peer.extendedNextHop" class="badge">ExtNH</span>
+                </div>
+              </td>
+              <td>
+                <span class="badge" :class="statusBadgeClass(peer.status)">
+                  {{ peer.status }}
+                </span>
+              </td>
+              <td>
+                <div class="row-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-compact"
+                    @click="openConfigPanel(peer)"
+                  >
+                    Config
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-compact"
+                    @click="openEditForm(peer)"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    v-if="peer.status !== 'suspended'"
+                    type="button"
+                    class="btn btn-secondary btn-compact"
+                    :disabled="busyPeerId === peer.id"
+                    @click="syncPeer(peer)"
+                  >
+                    {{ busyPeerId === peer.id && busyAction === 'sync' ? 'Syncing...' : 'Sync' }}
+                  </button>
+                  <button
+                    v-if="isAdmin"
+                    type="button"
+                    class="btn btn-secondary btn-compact"
+                    :disabled="busyPeerId === peer.id"
+                    @click="togglePeer(peer)"
+                  >
+                    {{ peer.status === 'suspended' ? 'Resume' : 'Suspend' }}
+                  </button>
+                  <template v-if="pendingDeleteId !== peer.id">
+                    <button
+                      type="button"
+                      class="btn btn-ghost-danger"
+                      @click="pendingDeleteId = peer.id"
+                    >
+                      Delete
+                    </button>
+                  </template>
+                  <template v-else>
+                    <button
+                      type="button"
+                      class="btn btn-danger btn-compact"
+                      :disabled="busyPeerId === peer.id"
+                      @click="confirmDelete(peer)"
+                    >
+                      {{ busyPeerId === peer.id && busyAction === 'delete' ? 'Deleting...' : 'Confirm' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-compact"
+                      @click="pendingDeleteId = null"
+                    >
+                      Cancel
+                    </button>
+                  </template>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 创建 / 编辑 Peer 弹出对话框 -->
+    <BaseDialog
+      v-model="showForm"
+      :title="formMode === 'create' ? 'Add peer' : `Edit peer AS${editingPeer?.asn}`"
+      :subtitle="formMode === 'create' ? 'Configure WireGuard and BGP parameters to deploy a new peering session.' : 'Update WireGuard or BGP settings and re-sync the session to the edge node.'"
+      max-width="820px"
+      @close="closeForm"
+    >
+      <form class="dialog-form" @submit.prevent="submitPeerForm">
+        <div v-if="formError" class="notice notice-error" role="alert">
           {{ formError }}
         </div>
 
-        <div v-if="formMode === 'create' && userAsns.length === 0 && !isAdmin" class="notice notice-warn block-gap">
+        <div v-if="formMode === 'create' && userAsns.length === 0 && !isAdmin" class="notice notice-warn">
           No ASN is bound to your account yet. Bind a DN42 ASN on the
-          <router-link to="/asns">Bound ASNs</router-link>
+          <router-link to="/asns" @click="closeForm">Bound ASNs</router-link>
           page before creating a peer.
         </div>
 
@@ -278,145 +400,21 @@
           <button type="submit" class="btn btn-primary" :disabled="submitting">
             {{ submitting ? 'Deploying...' : formMode === 'create' ? 'Create peer' : 'Save changes' }}
           </button>
+          <button type="button" class="btn btn-secondary" :disabled="submitting" @click="closeForm">
+            Cancel
+          </button>
         </div>
       </form>
+    </BaseDialog>
 
-      <!-- Peer 数据表 -->
-      <div v-if="!loading && peers.length === 0" class="empty-state">
-        <p class="empty-title">No peers configured yet</p>
-        <p class="muted">
-          Create your first WireGuard and BGP peer to receive an allocated UDP port and ready-to-use router configuration.
-        </p>
-      </div>
-
-      <div v-else-if="peers.length > 0" class="data-table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>ASN / Interface</th>
-              <th>Node</th>
-              <th>Port / Endpoint</th>
-              <th>Tunnel IPs</th>
-              <th>BGP</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="peer in peers" :key="peer.id">
-              <td>
-                <div class="mono strong-cell">AS{{ peer.asn }}</div>
-                <div class="mono muted sub-cell">{{ peer.ifName }}</div>
-              </td>
-              <td>
-                <div>{{ peer.nodeName || `Node #${peer.nodeId}` }}</div>
-                <div class="muted sub-cell">{{ peer.nodeRegion || '' }}</div>
-              </td>
-              <td>
-                <div class="mono">
-                  {{ peer.localWgPort ? `UDP ${peer.localWgPort}` : 'Port released' }}
-                  <span v-if="peer.persistentKeepalive > 0" class="muted"> ({{ peer.persistentKeepalive }}s)</span>
-                </div>
-                <div class="mono muted sub-cell">{{ peer.wgEndpoint || 'Dynamic endpoint' }}</div>
-              </td>
-              <td class="mono sub-lines">
-                <div v-if="peer.ipv4">{{ peer.ipv4 }}</div>
-                <div v-if="peer.ipv6">{{ peer.ipv6 }}</div>
-                <div v-if="peer.linkLocalIpv6">{{ peer.linkLocalIpv6 }}</div>
-              </td>
-              <td>
-                <div class="tag-stack">
-                  <span v-if="peer.mpBgp" class="badge badge-signal">MP-BGP</span>
-                  <span v-if="peer.extendedNextHop" class="badge">ExtNH</span>
-                </div>
-              </td>
-              <td>
-                <span class="badge" :class="statusBadgeClass(peer.status)">
-                  {{ peer.status }}
-                </span>
-              </td>
-              <td>
-                <div class="row-actions">
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-compact"
-                    @click="openConfigPanel(peer)"
-                  >
-                    Config
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-compact"
-                    @click="openEditForm(peer)"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    v-if="peer.status !== 'suspended'"
-                    type="button"
-                    class="btn btn-secondary btn-compact"
-                    :disabled="busyPeerId === peer.id"
-                    @click="syncPeer(peer)"
-                  >
-                    {{ busyPeerId === peer.id && busyAction === 'sync' ? 'Syncing...' : 'Sync' }}
-                  </button>
-                  <button
-                    v-if="isAdmin"
-                    type="button"
-                    class="btn btn-secondary btn-compact"
-                    :disabled="busyPeerId === peer.id"
-                    @click="togglePeer(peer)"
-                  >
-                    {{ peer.status === 'suspended' ? 'Resume' : 'Suspend' }}
-                  </button>
-                  <template v-if="pendingDeleteId !== peer.id">
-                    <button
-                      type="button"
-                      class="btn btn-ghost-danger"
-                      @click="pendingDeleteId = peer.id"
-                    >
-                      Delete
-                    </button>
-                  </template>
-                  <template v-else>
-                    <button
-                      type="button"
-                      class="btn btn-danger btn-compact"
-                      :disabled="busyPeerId === peer.id"
-                      @click="confirmDelete(peer)"
-                    >
-                      {{ busyPeerId === peer.id && busyAction === 'delete' ? 'Deleting...' : 'Confirm' }}
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-secondary btn-compact"
-                      @click="pendingDeleteId = null"
-                    >
-                      Cancel
-                    </button>
-                  </template>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- 对端配置模板生成面板 -->
-    <section v-if="configPeer" class="section-block">
-      <div class="section-head">
-        <div>
-          <h2>Router configuration for AS{{ configPeer.asn }}</h2>
-          <p class="muted">
-            Generated for interface <span class="mono">{{ configPeer.ifName }}</span> on {{ configPeer.nodeName || `Node #${configPeer.nodeId}` }}.
-          </p>
-        </div>
-        <button type="button" class="btn btn-secondary btn-compact" @click="configPeer = null">
-          Close
-        </button>
-      </div>
-
+    <!-- 对端配置模板生成弹出对话框 -->
+    <BaseDialog
+      :model-value="Boolean(configPeer)"
+      :title="configPeer ? `Router configuration for AS${configPeer.asn}` : ''"
+      :subtitle="configPeer ? `Generated for interface ${configPeer.ifName} on ${configPeer.nodeName || `Node #${configPeer.nodeId}`}.` : ''"
+      max-width="960px"
+      @update:model-value="handleConfigDialogChange"
+    >
       <nav class="sub-tabs" aria-label="Router daemon type">
         <button
           v-for="rt in routerTypes"
@@ -430,11 +428,11 @@
         </button>
       </nav>
 
-      <div v-if="configError" class="notice notice-error block-gap" role="alert">
+      <div v-if="configError" class="notice notice-error" role="alert">
         {{ configError }}
       </div>
 
-      <div v-else-if="configLoading" class="muted block-gap">
+      <div v-else-if="configLoading" class="muted">
         Generating configuration...
       </div>
 
@@ -467,12 +465,13 @@
           <pre class="code-plate mono">{{ generatedConfig.bgpConfigText }}</pre>
         </div>
       </div>
-    </section>
+    </BaseDialog>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import BaseDialog from '../components/BaseDialog.vue'
 import { nodesApi } from '../api/nodes.js'
 import { peersApi } from '../api/peers.js'
 import { authState, isAdmin } from '../utils/auth.js'
@@ -583,10 +582,6 @@ function resetFilters() {
 }
 
 function openCreateForm() {
-  if (showForm.value && formMode.value === 'create') {
-    closeForm()
-    return
-  }
   formMode.value = 'create'
   editingPeer.value = null
   formError.value = ''
@@ -783,6 +778,14 @@ async function openConfigPanel(peer) {
   await fetchGeneratedConfig()
 }
 
+function handleConfigDialogChange(open) {
+  if (!open) {
+    configPeer.value = null
+    configError.value = ''
+    generatedConfig.value = null
+  }
+}
+
 async function selectRouterType(type) {
   routerType.value = type
   await fetchGeneratedConfig()
@@ -840,22 +843,10 @@ onMounted(loadAll)
   max-width: 280px;
 }
 
-.form-panel {
-  margin-bottom: 24px;
-  padding: 20px;
-  background-color: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+.dialog-form {
   display: flex;
   flex-direction: column;
   gap: 16px;
-}
-
-.panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
 }
 
 .grid-2 {
@@ -875,7 +866,7 @@ onMounted(loadAll)
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px;
-  background-color: var(--surface);
+  background-color: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
@@ -891,7 +882,7 @@ onMounted(loadAll)
   flex-direction: column;
   gap: 12px;
   padding: 12px 14px;
-  background-color: var(--surface);
+  background-color: var(--paper);
   border: 1px dashed var(--line-strong);
   border-radius: var(--radius);
 }

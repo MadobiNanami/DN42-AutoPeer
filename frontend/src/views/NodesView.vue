@@ -33,15 +33,6 @@
         {{ errorMessage }}
       </div>
 
-      <NodeFormPanel
-        v-if="formVisible"
-        :key="editingNode ? editingNode.id : 'new'"
-        :initial-node="editingNode"
-        class="block-gap"
-        @saved="handleFormSaved"
-        @cancel="closeForm"
-      />
-
       <div v-if="!loading && nodes.length === 0" class="empty-state">
         <p class="empty-title">No edge nodes configured</p>
         <p class="muted">
@@ -143,16 +134,34 @@
       </div>
     </section>
 
-    <!-- 节点接入详情与管理员 SSH / BIRD 2 运维操作 -->
-    <section v-if="selectedNode" class="section-block">
-      <div class="section-head">
-        <div>
-          <h2>Node details: <span class="mono">{{ selectedNode.name }}</span></h2>
-          <p class="muted">
-            BGP and WireGuard peering parameters (private keys are never returned).
-          </p>
-        </div>
-        <div v-if="isAdmin" class="head-actions">
+    <!-- 新增 / 编辑边缘节点弹出对话框 -->
+    <BaseDialog
+      v-model="formVisible"
+      :title="editingNode ? `Edit node: ${editingNode.name}` : 'Add edge node'"
+      subtitle="SSH connections use public-key authentication only. Select a managed key configured in SSH Key Configuration."
+      max-width="880px"
+      @close="closeForm"
+    >
+      <NodeFormPanel
+        v-if="formVisible"
+        :key="editingNode ? editingNode.id : 'new'"
+        :initial-node="editingNode"
+        in-dialog
+        @saved="handleFormSaved"
+        @cancel="closeForm"
+      />
+    </BaseDialog>
+
+    <!-- 节点接入详情与管理员 SSH / BIRD 2 运维弹出对话框 -->
+    <BaseDialog
+      :model-value="Boolean(selectedNode)"
+      :title="selectedNode ? `Node details: ${selectedNode.name}` : ''"
+      subtitle="BGP and WireGuard peering parameters (private keys are never returned)."
+      max-width="880px"
+      @update:model-value="handleInspectDialogChange"
+    >
+      <template v-if="selectedNode">
+        <div v-if="isAdmin" class="dialog-ops-bar">
           <button
             type="button"
             class="btn btn-secondary"
@@ -170,141 +179,142 @@
             {{ initializingBird ? 'Initializing BIRD 2...' : 'Initialize BIRD 2' }}
           </button>
         </div>
-      </div>
 
-      <div v-if="opOutput" class="notice block-gap" :class="opError ? 'notice-error' : 'notice-ok'">
-        <div class="op-title">{{ opTitle }}</div>
-        <pre class="mono op-pre">{{ opOutput }}</pre>
-      </div>
-
-      <dl class="kv-list">
-        <div class="kv-row">
-          <dt>DN42 ASN / Router ID</dt>
-          <dd class="mono">AS{{ selectedNode.dn42Asn }} / {{ selectedNode.routerId }}</dd>
-        </div>
-        <div class="kv-row">
-          <dt>Public endpoints</dt>
-          <dd class="mono">
-            {{ [selectedNode.publicIpv4, selectedNode.publicIpv6].filter(Boolean).join(', ') || '—' }}
-          </dd>
-        </div>
-        <div class="kv-row">
-          <dt>Local DN42 addresses</dt>
-          <dd class="mono">{{ selectedNode.localDn42Ipv4 }} , {{ selectedNode.localDn42Ipv6 }}</dd>
-        </div>
-        <div class="kv-row">
-          <dt>Link-Local IPv6</dt>
-          <dd class="mono">{{ selectedNode.localLinkLocal }}</dd>
-        </div>
-        <div class="kv-row">
-          <dt>WireGuard public key</dt>
-          <dd class="mono break-all">{{ selectedNode.wgPubKey }}</dd>
-        </div>
-        <div class="kv-row">
-          <dt>WireGuard port pool</dt>
-          <dd class="mono">{{ selectedNode.portRangeStart }} – {{ selectedNode.portRangeEnd }}</dd>
-        </div>
-        <template v-if="isAdmin">
-          <div class="kv-row">
-            <dt>SSH target</dt>
-            <dd class="mono">
-              {{ selectedNode.sshUser }}@{{ selectedNode.sshHost }}:{{ selectedNode.sshPort }}
-              <span v-if="selectedNode.sshKeyAlgo">({{ selectedNode.sshKeyAlgo }})</span>
-              <span v-else class="badge">No SSH key</span>
-            </dd>
-          </div>
-          <div class="kv-row">
-            <dt>SSH public key</dt>
-            <dd v-if="selectedNode.sshPublicKey" class="mono break-all">{{ selectedNode.sshPublicKey }}</dd>
-            <dd v-else class="muted">Not configured. Edit this node to assign a managed SSH key.</dd>
-          </div>
-          <div class="kv-row">
-            <dt>Announced DN42 CIDRs</dt>
-            <dd class="mono">
-              {{ [...(selectedNode.dn42OwnNetsV4 || []), ...(selectedNode.dn42OwnNetsV6 || [])].join(', ') || '—' }}
-            </dd>
-          </div>
-          <div class="kv-row">
-            <dt>Protected intranet CIDRs</dt>
-            <dd class="mono">
-              {{ [...(selectedNode.intraNetsV4 || []), ...(selectedNode.intraNetsV6 || [])].join(', ') || 'None' }}
-            </dd>
-          </div>
-          <div class="kv-row">
-            <dt>RPKI RTR servers</dt>
-            <dd class="mono">
-              {{ (selectedNode.rpkiServers || []).join(', ') || 'System defaults' }}
-            </dd>
-          </div>
-        </template>
-      </dl>
-
-      <!-- 管理员专属: 节点操作系统、内核、Init System 与硬件规格信息 -->
-      <div v-if="isAdmin" class="sys-profile">
-        <div class="sys-profile-head">
-          <h3>Host system profile</h3>
-          <span v-if="selectedNode.systemInfo?.collectedAt" class="mono muted sys-time">
-            Probed {{ formatTime(selectedNode.systemInfo.collectedAt) }}
-          </span>
+        <div v-if="opOutput" class="notice block-gap" :class="opError ? 'notice-error' : 'notice-ok'">
+          <div class="op-title">{{ opTitle }}</div>
+          <pre class="mono op-pre">{{ opOutput }}</pre>
         </div>
 
-        <div
-          v-if="!selectedNode.systemInfo || (!selectedNode.systemInfo.osDistro && !selectedNode.systemInfo.kernelVersion)"
-          class="notice"
-        >
-          Host system information has not been collected yet. Click Test SSH above to probe distribution, kernel, init system, and hardware specs.
-        </div>
-
-        <dl v-else class="kv-list">
+        <dl class="kv-list">
           <div class="kv-row">
-            <dt>OS distribution</dt>
-            <dd>
-              <span>{{ selectedNode.systemInfo.osDistro || '-' }}</span>
-              <span v-if="selectedNode.systemInfo.architecture" class="mono muted arch-tag">
-                ({{ selectedNode.systemInfo.architecture }})
-              </span>
-            </dd>
+            <dt>DN42 ASN / Router ID</dt>
+            <dd class="mono">AS{{ selectedNode.dn42Asn }} / {{ selectedNode.routerId }}</dd>
           </div>
           <div class="kv-row">
-            <dt>Kernel version</dt>
-            <dd class="mono">{{ selectedNode.systemInfo.kernelVersion || '-' }}</dd>
-          </div>
-          <div class="kv-row">
-            <dt>Init system</dt>
-            <dd class="init-row">
-              <span class="badge badge-signal">{{ selectedNode.systemInfo.initSystem || 'unknown' }}</span>
-              <span class="mono muted">
-                BIRD service: {{ selectedNode.systemInfo.birdService || 'bird' }}
-              </span>
-            </dd>
-          </div>
-          <div class="kv-row">
-            <dt>CPU</dt>
+            <dt>Public endpoints</dt>
             <dd class="mono">
-              {{ formatCpu(selectedNode.systemInfo) }}
+              {{ [selectedNode.publicIpv4, selectedNode.publicIpv6].filter(Boolean).join(', ') || '—' }}
             </dd>
           </div>
           <div class="kv-row">
-            <dt>Memory / Root disk</dt>
-            <dd class="mono">
-              {{ formatMemoryDisk(selectedNode.systemInfo) }}
-            </dd>
+            <dt>Local DN42 addresses</dt>
+            <dd class="mono">{{ selectedNode.localDn42Ipv4 }} , {{ selectedNode.localDn42Ipv6 }}</dd>
           </div>
           <div class="kv-row">
-            <dt>BIRD / WireGuard</dt>
-            <dd class="mono sub-lines">
-              <div>{{ selectedNode.systemInfo.birdVersion || 'BIRD version not detected' }}</div>
-              <div>{{ selectedNode.systemInfo.wgVersion || 'WireGuard tools not detected' }}</div>
-            </dd>
+            <dt>Link-Local IPv6</dt>
+            <dd class="mono">{{ selectedNode.localLinkLocal }}</dd>
           </div>
+          <div class="kv-row">
+            <dt>WireGuard public key</dt>
+            <dd class="mono break-all">{{ selectedNode.wgPubKey }}</dd>
+          </div>
+          <div class="kv-row">
+            <dt>WireGuard port pool</dt>
+            <dd class="mono">{{ selectedNode.portRangeStart }} – {{ selectedNode.portRangeEnd }}</dd>
+          </div>
+          <template v-if="isAdmin">
+            <div class="kv-row">
+              <dt>SSH target</dt>
+              <dd class="mono">
+                {{ selectedNode.sshUser }}@{{ selectedNode.sshHost }}:{{ selectedNode.sshPort }}
+                <span v-if="selectedNode.sshKeyAlgo">({{ selectedNode.sshKeyAlgo }})</span>
+                <span v-else class="badge">No SSH key</span>
+              </dd>
+            </div>
+            <div class="kv-row">
+              <dt>SSH public key</dt>
+              <dd v-if="selectedNode.sshPublicKey" class="mono break-all">{{ selectedNode.sshPublicKey }}</dd>
+              <dd v-else class="muted">Not configured. Edit this node to assign a managed SSH key.</dd>
+            </div>
+            <div class="kv-row">
+              <dt>Announced DN42 CIDRs</dt>
+              <dd class="mono">
+                {{ [...(selectedNode.dn42OwnNetsV4 || []), ...(selectedNode.dn42OwnNetsV6 || [])].join(', ') || '—' }}
+              </dd>
+            </div>
+            <div class="kv-row">
+              <dt>Protected intranet CIDRs</dt>
+              <dd class="mono">
+                {{ [...(selectedNode.intraNetsV4 || []), ...(selectedNode.intraNetsV6 || [])].join(', ') || 'None' }}
+              </dd>
+            </div>
+            <div class="kv-row">
+              <dt>RPKI RTR servers</dt>
+              <dd class="mono">
+                {{ (selectedNode.rpkiServers || []).join(', ') || 'System defaults' }}
+              </dd>
+            </div>
+          </template>
         </dl>
-      </div>
-    </section>
+
+        <!-- 管理员专属: 节点操作系统、内核、Init System 与硬件规格信息 -->
+        <div v-if="isAdmin" class="sys-profile">
+          <div class="sys-profile-head">
+            <h3>Host system profile</h3>
+            <span v-if="selectedNode.systemInfo?.collectedAt" class="mono muted sys-time">
+              Probed {{ formatTime(selectedNode.systemInfo.collectedAt) }}
+            </span>
+          </div>
+
+          <div
+            v-if="!selectedNode.systemInfo || (!selectedNode.systemInfo.osDistro && !selectedNode.systemInfo.kernelVersion)"
+            class="notice"
+          >
+            Host system information has not been collected yet. Click Test SSH above to probe distribution, kernel, init system, and hardware specs.
+          </div>
+
+          <dl v-else class="kv-list">
+            <div class="kv-row">
+              <dt>OS distribution</dt>
+              <dd>
+                <span>{{ selectedNode.systemInfo.osDistro || '-' }}</span>
+                <span v-if="selectedNode.systemInfo.architecture" class="mono muted arch-tag">
+                  ({{ selectedNode.systemInfo.architecture }})
+                </span>
+              </dd>
+            </div>
+            <div class="kv-row">
+              <dt>Kernel version</dt>
+              <dd class="mono">{{ selectedNode.systemInfo.kernelVersion || '-' }}</dd>
+            </div>
+            <div class="kv-row">
+              <dt>Init system</dt>
+              <dd class="init-row">
+                <span class="badge badge-signal">{{ selectedNode.systemInfo.initSystem || 'unknown' }}</span>
+                <span class="mono muted">
+                  BIRD service: {{ selectedNode.systemInfo.birdService || 'bird' }}
+                </span>
+              </dd>
+            </div>
+            <div class="kv-row">
+              <dt>CPU</dt>
+              <dd class="mono">
+                {{ formatCpu(selectedNode.systemInfo) }}
+              </dd>
+            </div>
+            <div class="kv-row">
+              <dt>Memory / Root disk</dt>
+              <dd class="mono">
+                {{ formatMemoryDisk(selectedNode.systemInfo) }}
+              </dd>
+            </div>
+            <div class="kv-row">
+              <dt>BIRD / WireGuard</dt>
+              <dd class="mono sub-lines">
+                <div>{{ selectedNode.systemInfo.birdVersion || 'BIRD version not detected' }}</div>
+                <div>{{ selectedNode.systemInfo.wgVersion || 'WireGuard tools not detected' }}</div>
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </template>
+    </BaseDialog>
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted } from 'vue'
+import BaseDialog from '../components/BaseDialog.vue'
 import NodeFormPanel from '../components/NodeFormPanel.vue'
 import { nodesApi } from '../api/nodes.js'
 import { isAdmin } from '../utils/auth.js'
@@ -375,7 +385,7 @@ async function loadNodes() {
   }
 }
 
-// 查询并展开指定节点的详细接入参数.
+// 查询并弹出指定节点的详细接入参数对话框.
 async function inspectNode(nodeId) {
   opOutput.value = ''
   try {
@@ -383,6 +393,15 @@ async function inspectNode(nodeId) {
     selectedNode.value = res.data?.nodeInfo || null
   } catch (err) {
     pushToast(err.message || 'Failed to load node details', 'error')
+  }
+}
+
+function handleInspectDialogChange(open) {
+  if (!open) {
+    selectedNode.value = null
+    opOutput.value = ''
+    opTitle.value = ''
+    opError.value = false
   }
 }
 
@@ -525,6 +544,13 @@ async function confirmDelete(nodeId) {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.dialog-ops-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
 }
 
 .empty-state {
