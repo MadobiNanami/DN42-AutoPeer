@@ -83,7 +83,7 @@ func (m *opsMockSSH) Close() error            { return nil }
 func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	srv := newTestServer(t, nil)
 	mailCap := &testMailCapture{}
-	srv.Mailer().SetSendHook(mailCap.record)
+	srv.GetMailer().SetSendHook(mailCap.record)
 	srv.SetRegistryResolver(&mockRegistryResolver{
 		records: map[int64]*auth.ASNRegistryInfo{
 			4242422001: {
@@ -292,7 +292,7 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	}
 
 	// === 2. Probe & Looking Glass API ===
-	srv.Monitor().RunProbeOnce(context.Background())
+	srv.GetMonitor().RunProbeOnce(context.Background())
 
 	// 2a. /probe/nodes 公开访问.
 	code, pNodesResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/probe/nodes", "", nil)

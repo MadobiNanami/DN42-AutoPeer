@@ -46,8 +46,8 @@ type KeyInfo struct {
 	PrivateKey  string
 }
 
-// SupportedAlgorithms 返回服务端支持的 SSH 密钥算法清单及推荐默认算法.
-func SupportedAlgorithms() (string, []AlgorithmOption) {
+// GetSupportedAlgorithms 返回服务端支持的 SSH 密钥算法清单及推荐默认算法.
+func GetSupportedAlgorithms() (string, []AlgorithmOption) {
 	return "ed25519", []AlgorithmOption{
 		{
 			Name: "ed25519",

@@ -68,8 +68,8 @@ func GetSoftwareInfo() SoftwareInfoStr {
 	return SoftwareInfo
 }
 
-// FullVersion 返回拼接后的完整版本标识字符串 (如 0.1.0.debug.dev).
-func (s SoftwareInfoStr) FullVersion() string {
+// GetFullVersion 返回拼接后的完整版本标识字符串 (如 0.1.0.debug.dev).
+func (s SoftwareInfoStr) GetFullVersion() string {
 	parts := []string{s.Version}
 	if s.BuildType != "" {
 		parts = append(parts, s.BuildType)

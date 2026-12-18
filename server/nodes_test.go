@@ -47,7 +47,7 @@ func (e *testSSHExec) Close() error            { return nil }
 func TestSSHKeyUtilsAndNodesFullFlow(t *testing.T) {
 	srv := newTestServer(t, nil)
 	mailCap := &testMailCapture{}
-	srv.Mailer().SetSendHook(mailCap.record)
+	srv.GetMailer().SetSendHook(mailCap.record)
 	mockExec := &testSSHExec{}
 	srv.SetDeployer(deployer.New(
 		filepath.Join("..", "template", "bird"),

@@ -46,11 +46,11 @@ func main() {
 	}
 
 	global.InitRuntime(*configPath, cfg)
-	global.ApplyServerMetadata(cfg.EffectiveSiteName(), cfg.Server.Hoster, cfg.Server.Notes)
+	global.ApplyServerMetadata(cfg.GetEffectiveSiteName(), cfg.Server.Hoster, cfg.Server.Notes)
 	postLog.SetDebugMode(cfg.Debug)
 
 	sw := global.GetSoftwareInfo()
-	postLog.Info(fmt.Sprintf("%s %s starting...", sw.Name, sw.FullVersion()))
+	postLog.Info(fmt.Sprintf("%s %s starting...", sw.Name, sw.GetFullVersion()))
 	postLog.Info(fmt.Sprintf("build time: %s, hoster: %s", sw.BuildTime, sw.ServerHoster))
 
 	if err := config.EnsureUserdataDir(cfg); err != nil {
@@ -59,7 +59,7 @@ func main() {
 	}
 	postLog.Info(fmt.Sprintf("userdataDir initialized: %s", cfg.UserdataDir))
 
-	if err := postLog.InitLogsDatabase(cfg.LogsDBPath()); err != nil {
+	if err := postLog.InitLogsDatabase(cfg.GetLogsDBPath()); err != nil {
 		postLog.Fatal(fmt.Sprintf("failed to initialize logs database: %v", err))
 		os.Exit(1)
 	}
@@ -82,15 +82,15 @@ func main() {
 	tokenMgr.StartCleaner(appCtx, 10*time.Minute)
 
 	oauthRegistry := auth.NewOAuthRegistry(auth.ProviderKioubit)
-	oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.OAuthCallbackURL(), nil))
+	oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.GetOAuthCallbackURL(), nil))
 
 	apiServer := server.New(cfg, dbCtrl, tokenMgr, oauthRegistry)
 	apiServer.SetStaticHandler(web.ServeStatic)
-	apiServer.Monitor().Start(appCtx, 60*time.Second, time.Hour)
+	apiServer.GetMonitor().Start(appCtx, 60*time.Second, time.Hour)
 
 	httpServer := &http.Server{
-		Addr:              cfg.ListenAddr(),
-		Handler:           apiServer.Handler(),
+		Addr:              cfg.GetListenAddr(),
+		Handler:           apiServer.GetHandler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -99,7 +99,7 @@ func main() {
 
 	go func() {
 		global.SetOnline(true)
-		postLog.Info(fmt.Sprintf("%s HTTP server started on %s", sw.Name, cfg.ListenAddr()))
+		postLog.Info(fmt.Sprintf("%s HTTP server started on %s", sw.Name, cfg.GetListenAddr()))
 		if serveErr := httpServer.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			global.SetOnline(false)
 			postLog.Fatal(fmt.Sprintf("HTTP server exited unexpectedly: %v", serveErr))

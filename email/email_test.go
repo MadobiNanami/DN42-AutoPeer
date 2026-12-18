@@ -129,7 +129,7 @@ func TestDeliverViaLocalMockSMTP(t *testing.T) {
 	}
 
 	sender := NewSender(cfg)
-	if err := sender.SendRegistrationVerification(context.Background(), "alice@dn42.example", "alice", "123456", 15, cfg.EffectiveSiteName(), "peer.dn42.example"); err != nil {
+	if err := sender.SendRegistrationVerification(context.Background(), "alice@dn42.example", "alice", "123456", 15, cfg.GetEffectiveSiteName(), "peer.dn42.example"); err != nil {
 		t.Fatalf("SendRegistrationVerification failed: %v", err)
 	}
 

@@ -99,8 +99,8 @@ type Config struct {
 	DN42        DN42Config      `json:"dn42"`
 }
 
-// EffectiveSiteName 返回生效的站点名称 (优先 siteName, 其次 server.name, 默认 DN42-AutoPeer).
-func (c *Config) EffectiveSiteName() string {
+// GetEffectiveSiteName 返回生效的站点名称 (优先 siteName, 其次 server.name, 默认 DN42-AutoPeer).
+func (c *Config) GetEffectiveSiteName() string {
 	if c != nil {
 		if s := strings.TrimSpace(c.SiteName); s != "" {
 			return s
@@ -296,13 +296,13 @@ func EnsureUserdataDir(cfg *Config) error {
 	return nil
 }
 
-// ListenAddr 返回 HTTP 服务的监听地址字符串.
-func (c *Config) ListenAddr() string {
+// GetListenAddr 返回 HTTP 服务的监听地址字符串.
+func (c *Config) GetListenAddr() string {
 	return fmt.Sprintf("%s:%d", c.Server.Host, c.Server.Port)
 }
 
-// BaseURL 根据统一的 domain 配置返回标准化基础访问地址 (无协议前缀时默认补全 https://).
-func (c *Config) BaseURL() string {
+// GetBaseURL 根据统一的 domain 配置返回标准化基础访问地址 (无协议前缀时默认补全 https://).
+func (c *Config) GetBaseURL() string {
 	d := strings.TrimRight(strings.TrimSpace(c.Domain), "/")
 	if d == "" {
 		return ""
@@ -313,22 +313,22 @@ func (c *Config) BaseURL() string {
 	return "https://" + d
 }
 
-// OAuthCallbackURL 根据统一的 domain 配置构造 OAuth2 回调地址.
-func (c *Config) OAuthCallbackURL() string {
-	base := c.BaseURL()
+// GetOAuthCallbackURL 根据统一的 domain 配置构造 OAuth2 回调地址.
+func (c *Config) GetOAuthCallbackURL() string {
+	base := c.GetBaseURL()
 	if base == "" {
 		return ""
 	}
 	return base + "/oauth/callback"
 }
 
-// SQLitePath 返回位于 userdataDir 内的本地 SQLite 数据库完整路径.
-func (c *Config) SQLitePath() string {
+// GetSQLitePath 返回位于 userdataDir 内的本地 SQLite 数据库完整路径.
+func (c *Config) GetSQLitePath() string {
 	base := filepath.Base(c.Database.SQLiteFile)
 	return filepath.Join(c.UserdataDir, base)
 }
 
-// LogsDBPath 返回位于 userdataDir 内的日志数据库完整路径.
-func (c *Config) LogsDBPath() string {
+// GetLogsDBPath 返回位于 userdataDir 内的日志数据库完整路径.
+func (c *Config) GetLogsDBPath() string {
 	return filepath.Join(c.UserdataDir, "logs", "logs.db")
 }

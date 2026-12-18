@@ -24,7 +24,7 @@ type Driver struct {
 // init 在包加载时自动向数据库控制器注册 sqlite 驱动.
 func init() {
 	database.RegisterDriver("sqlite", func(cfg *config.Config) database.Database {
-		return New(cfg.SQLitePath())
+		return New(cfg.GetSQLitePath())
 	})
 }
 

@@ -239,7 +239,7 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 热更新 OAuth 客户端与全局配置快照.
-	s.oauthRegistry.Register(auth.NewKioubitClient(s.cfg.OAuth.Kioubit, s.cfg.OAuthCallbackURL(), nil))
+	s.oauthRegistry.Register(auth.NewKioubitClient(s.cfg.OAuth.Kioubit, s.cfg.GetOAuthCallbackURL(), nil))
 	if global.CurrentConfig != nil {
 		global.CurrentConfig = s.cfg
 	}
@@ -266,7 +266,7 @@ func (s *Server) buildSettingsView() map[string]any {
 	return map[string]any{
 		"siteName":                      s.siteName(),
 		"domain":                        s.cfg.Domain,
-		"oauthCallbackUrl":              s.cfg.OAuthCallbackURL(),
+		"oauthCallbackUrl":              s.cfg.GetOAuthCallbackURL(),
 		"zombieDays":                    s.cfg.DN42.ZombieDays,
 		"defaultRpkiServers":            s.cfg.DN42.DefaultRPKIServers,
 		"kioubitClientId":               s.cfg.OAuth.Kioubit.ClientID,
@@ -460,7 +460,7 @@ func (s *Server) handleSystemTestEmail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	err := s.mailer.SendRegistrationVerification(ctx, req.To, user.Username, "000000", s.challenges.TTLMinutes(), s.siteName(), s.cfg.BaseURL())
+	err := s.mailer.SendRegistrationVerification(ctx, req.To, user.Username, "000000", s.challenges.GetTTLMinutes(), s.siteName(), s.cfg.GetBaseURL())
 	cancel()
 	if err != nil {
 		s.recordAudit(user.ID, "system.test_email", "system", 0, false, err.Error())

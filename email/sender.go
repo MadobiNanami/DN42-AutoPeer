@@ -79,7 +79,7 @@ func (s *Sender) SendHTML(ctx context.Context, to, subject, htmlBody string) err
 	)
 	if s.cfg != nil {
 		smtpCfg = s.cfg.SMTP
-		siteName = s.cfg.EffectiveSiteName()
+		siteName = s.cfg.GetEffectiveSiteName()
 	}
 	s.mu.RUnlock()
 

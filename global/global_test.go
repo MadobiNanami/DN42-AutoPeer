@@ -26,8 +26,8 @@ func TestSoftwareInfoAndRuntime(t *testing.T) {
 	if info.CommitHash != "abc1234" || info.BuildTime != "2026-12-17T00:00:00Z" {
 		t.Fatalf("unexpected build info: %+v", info)
 	}
-	if info.FullVersion() != info.Version+"."+info.BuildType+".abc1234" {
-		t.Fatalf("unexpected full version: %s", info.FullVersion())
+	if info.GetFullVersion() != info.Version+"."+info.BuildType+".abc1234" {
+		t.Fatalf("unexpected full version: %s", info.GetFullVersion())
 	}
 
 	cfg := &config.Config{Debug: true}

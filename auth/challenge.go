@@ -84,8 +84,8 @@ func (cs *ChallengeStore) SetResendCooldown(d time.Duration) {
 	cs.resendCooldown = d
 }
 
-// TTLMinutes 返回当前验证码有效期 (分钟).
-func (cs *ChallengeStore) TTLMinutes() int {
+// GetTTLMinutes 返回当前验证码有效期 (分钟).
+func (cs *ChallengeStore) GetTTLMinutes() int {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	m := int(cs.ttl / time.Minute)

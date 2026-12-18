@@ -34,8 +34,8 @@ type textReplacement struct {
 	InsertAfter     *regexp.Regexp
 }
 
-// NodeBirdMirrorDir 返回指定节点在本地 userdataDir 下的 BIRD 2 配置镜像目录路径.
-func NodeBirdMirrorDir(userdataDir string, nodeID int64) string {
+// GetNodeBirdMirrorDir 返回指定节点在本地 userdataDir 下的 BIRD 2 配置镜像目录路径.
+func GetNodeBirdMirrorDir(userdataDir string, nodeID int64) string {
 	if strings.TrimSpace(userdataDir) == "" || nodeID <= 0 {
 		return ""
 	}
@@ -71,8 +71,8 @@ func RemoveLocalBirdMirror(userdataDir string, nodeID int64) error {
 	return nil
 }
 
-// BirdConfigChanged 判断新旧节点参数中是否存在会影响 BIRD 2 配置文件内容的字段变更.
-func BirdConfigChanged(oldParams, newParams BirdNodeParams) bool {
+// IsBirdConfigChanged 判断新旧节点参数中是否存在会影响 BIRD 2 配置文件内容的字段变更.
+func IsBirdConfigChanged(oldParams, newParams BirdNodeParams) bool {
 	return effectiveRouterID(oldParams) != effectiveRouterID(newParams) ||
 		oldParams.DN42ASN != newParams.DN42ASN ||
 		strings.TrimSpace(oldParams.LocalDN42IPv4) != strings.TrimSpace(newParams.LocalDN42IPv4) ||
@@ -101,7 +101,7 @@ func stringSlicesEqual(a, b []string) bool {
 
 // SyncNodeBirdChanges 读取本地镜像配置, 按修改的参数定位原文区间并替换, 本地落盘后再原子同步至远端并执行 bird -p 预检与热重载.
 func (d *Deployer) SyncNodeBirdChanges(ctx context.Context, sshCfg sshclient.ConnectConfig, mirrorDir string, oldParams, newParams BirdNodeParams) (*BirdSyncResult, error) {
-	if !BirdConfigChanged(oldParams, newParams) {
+	if !IsBirdConfigChanged(oldParams, newParams) {
 		return &BirdSyncResult{BirdSynced: false, UpdatedFiles: []string{}}, nil
 	}
 

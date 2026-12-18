@@ -70,7 +70,7 @@ func TestKioubitOAuthExchangeAndFetch(t *testing.T) {
 		UserInfoURL:  ts.URL + "/oauth/userinfo",
 	}, "https://autopeer.example/oauth/callback", ts.Client())
 
-	if authURL := client.AuthCodeURL("state_abc"); authURL == "" {
+	if authURL := client.GetAuthCodeURL("state_abc"); authURL == "" {
 		t.Fatalf("expected non-empty oauth authorize URL")
 	}
 
@@ -78,7 +78,7 @@ func TestKioubitOAuthExchangeAndFetch(t *testing.T) {
 	reg.Register(client)
 
 	p, err := reg.Get("")
-	if err != nil || p.Name() != ProviderKioubit {
+	if err != nil || p.GetName() != ProviderKioubit {
 		t.Fatalf("failed to resolve default oauth provider: p=%v err=%v", p, err)
 	}
 	if _, err := reg.Get("unknown"); err == nil {

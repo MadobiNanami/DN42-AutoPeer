@@ -88,15 +88,15 @@ var permissionManifest = map[string]Role{
 	"system/cleanupZombies": RoleAdmin,
 }
 
-// RequiredRole 查询权限清单, 返回指定功能标识 (如 "user/getInfo") 所需的最低角色及是否存在于清单中.
-func RequiredRole(permission string) (Role, bool) {
+// GetRequiredRole 查询权限清单, 返回指定功能标识 (如 "user/getInfo") 所需的最低角色及是否存在于清单中.
+func GetRequiredRole(permission string) (Role, bool) {
 	role, ok := permissionManifest[strings.TrimSpace(permission)]
 	return role, ok
 }
 
 // RequiresAuth 判断访问指定功能是否要求携带 Bearer Token 鉴权 (即非 none 权限).
 func RequiresAuth(permission string) bool {
-	reqRole, ok := RequiredRole(permission)
+	reqRole, ok := GetRequiredRole(permission)
 	if !ok {
 		return true
 	}
@@ -105,7 +105,7 @@ func RequiresAuth(permission string) bool {
 
 // HasPermission 判断指定用户角色是否满足权限清单中对应功能的访问要求 (未知权限默认拒绝).
 func HasPermission(userRole Role, permission string) bool {
-	reqRole, ok := RequiredRole(permission)
+	reqRole, ok := GetRequiredRole(permission)
 	if !ok {
 		return false
 	}

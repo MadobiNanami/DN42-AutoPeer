@@ -31,8 +31,8 @@ type ASNRegistryInfo struct {
 	PGPPublicKeys   []string
 }
 
-// PrimaryMntner 返回主 Maintainer 名称 (若无则返回空字符串).
-func (info *ASNRegistryInfo) PrimaryMntner() string {
+// GetPrimaryMntner 返回主 Maintainer 名称 (若无则返回空字符串).
+func (info *ASNRegistryInfo) GetPrimaryMntner() string {
 	if info == nil || len(info.Mntners) == 0 {
 		return ""
 	}

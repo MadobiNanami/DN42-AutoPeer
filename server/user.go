@@ -99,7 +99,7 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 		sendCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		sendErr := s.mailer.SendRegistrationVerification(
 			sendCtx, created.Email, created.Username, ch.Code,
-			s.challenges.TTLMinutes(), s.siteName(), s.cfg.BaseURL(),
+			s.challenges.GetTTLMinutes(), s.siteName(), s.cfg.GetBaseURL(),
 		)
 		cancel()
 		if sendErr != nil {
@@ -124,7 +124,7 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 		"emailVerified":        false,
 		"verificationRequired": true,
 		"emailSent":            emailSent,
-		"expireMinutes":        s.challenges.TTLMinutes(),
+		"expireMinutes":        s.challenges.GetTTLMinutes(),
 	}
 	if emailError != "" {
 		respData["emailError"] = emailError
@@ -231,7 +231,7 @@ func (s *Server) handleUserResendVerifyEmail(w http.ResponseWriter, r *http.Requ
 	sendCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	sendErr := s.mailer.SendRegistrationVerification(
 		sendCtx, user.Email, user.Username, ch.Code,
-		s.challenges.TTLMinutes(), s.siteName(), s.cfg.BaseURL(),
+		s.challenges.GetTTLMinutes(), s.siteName(), s.cfg.GetBaseURL(),
 	)
 	cancel()
 	if sendErr != nil {
@@ -246,7 +246,7 @@ func (s *Server) handleUserResendVerifyEmail(w http.ResponseWriter, r *http.Requ
 	s.recordAudit(user.ID, "user.resend_verify_email", "user", user.ID, true, fmt.Sprintf("email=%s", user.Email))
 	writeSuccess(w, "verification code sent", map[string]any{
 		"email":         maskEmail(user.Email),
-		"expireMinutes": s.challenges.TTLMinutes(),
+		"expireMinutes": s.challenges.GetTTLMinutes(),
 	})
 }
 
@@ -280,7 +280,7 @@ func (s *Server) resolveUserByIdentifier(username, emailAddr string) (*database.
 
 // siteName 返回配置中的站点名称 (优先 siteName, 空值回退 server.name / DN42-AutoPeer).
 func (s *Server) siteName() string {
-	return s.cfg.EffectiveSiteName()
+	return s.cfg.GetEffectiveSiteName()
 }
 
 // maskEmail 对邮箱本地部分执行轻量脱敏以便在登录提示中安全展示.
@@ -417,20 +417,20 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.oauthRegistry.ConsumeCode(provider.Name(), req.Code); err != nil {
-		postLog.Warning(fmt.Sprintf("rejected replayed oauth code (provider=%s): %v", provider.Name(), err))
+	if err := s.oauthRegistry.ConsumeCode(provider.GetName(), req.Code); err != nil {
+		postLog.Warning(fmt.Sprintf("rejected replayed oauth code (provider=%s): %v", provider.GetName(), err))
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
 
 	oauthInfo, err := provider.ExchangeAndFetch(r.Context(), req.Code)
 	if err != nil {
-		postLog.Warning(fmt.Sprintf("oauth2 login verification failed (provider=%s): %v", provider.Name(), err))
+		postLog.Warning(fmt.Sprintf("oauth2 login verification failed (provider=%s): %v", provider.GetName(), err))
 		writeError(w, http.StatusUnauthorized, fmt.Sprintf("oauth2 verification failed: %v", err))
 		return
 	}
 
-	providerName := provider.Name()
+	providerName := provider.GetName()
 	user, err := s.db.GetUserByOAuth(providerName, oauthInfo.Sub)
 	if err != nil {
 		if !errors.Is(err, database.ErrNotFound) {
@@ -727,7 +727,7 @@ func (s *Server) handleUserASNChallenge(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 
-		ch, chErr := s.challenges.CreateASNEmailChallenge(user.ID, asn, info.PrimaryMntner(), targetEmail)
+		ch, chErr := s.challenges.CreateASNEmailChallenge(user.ID, asn, info.GetPrimaryMntner(), targetEmail)
 		if chErr != nil {
 			writeError(w, http.StatusInternalServerError, "failed to create ASN email challenge")
 			return
@@ -735,8 +735,8 @@ func (s *Server) handleUserASNChallenge(w http.ResponseWriter, r *http.Request) 
 
 		sendCtx, sendCancel := context.WithTimeout(r.Context(), 20*time.Second)
 		sendErr := s.mailer.SendBindASNVerification(
-			sendCtx, targetEmail, user.Username, asn, info.PrimaryMntner(),
-			ch.Code, s.challenges.TTLMinutes(), s.siteName(), s.cfg.BaseURL(),
+			sendCtx, targetEmail, user.Username, asn, info.GetPrimaryMntner(),
+			ch.Code, s.challenges.GetTTLMinutes(), s.siteName(), s.cfg.GetBaseURL(),
 		)
 		sendCancel()
 		if sendErr != nil {
@@ -757,7 +757,7 @@ func (s *Server) handleUserASNChallenge(w http.ResponseWriter, r *http.Request) 
 			"mntner":        ch.Mntner,
 			"sentTo":        targetEmail,
 			"expireAt":      ch.ExpiresAt.UTC().Format(time.RFC3339),
-			"expireMinutes": s.challenges.TTLMinutes(),
+			"expireMinutes": s.challenges.GetTTLMinutes(),
 		})
 		return
 	}
@@ -767,7 +767,7 @@ func (s *Server) handleUserASNChallenge(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "no pgp-fingerprint found for this ASN's maintainer in DN42 Registry")
 		return
 	}
-	ch, chErr := s.challenges.CreateASNPGPChallenge(user.ID, asn, user.Username, info.PrimaryMntner(), info.PGPFingerprints, info.PGPPublicKeys)
+	ch, chErr := s.challenges.CreateASNPGPChallenge(user.ID, asn, user.Username, info.GetPrimaryMntner(), info.PGPFingerprints, info.PGPPublicKeys)
 	if chErr != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create ASN PGP challenge")
 		return
@@ -782,7 +782,7 @@ func (s *Server) handleUserASNChallenge(w http.ResponseWriter, r *http.Request) 
 		"challengeText": ch.ChallengeText,
 		"fingerprints":  ch.PGPFingerprints,
 		"expireAt":      ch.ExpiresAt.UTC().Format(time.RFC3339),
-		"expireMinutes": s.challenges.TTLMinutes(),
+		"expireMinutes": s.challenges.GetTTLMinutes(),
 	})
 }
 
@@ -915,7 +915,7 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 		if mntner == "" && security.ValidateMntner(oauthInfo.Mntner) == nil {
 			mntner = oauthInfo.Mntner
 		}
-		syncRes, err := s.db.SyncOAuthASNs(targetUserID, mntner, provider.Name()+"_oauth", auth.NormalizeDN42ASNs(oauthInfo.ASNs))
+		syncRes, err := s.db.SyncOAuthASNs(targetUserID, mntner, provider.GetName()+"_oauth", auth.NormalizeDN42ASNs(oauthInfo.ASNs))
 		if err != nil {
 			postLog.Error(fmt.Sprintf("failed to refresh user ASNs via oauth (userId=%d): %v", targetUserID, err))
 			writeError(w, http.StatusInternalServerError, "failed to refresh ASN list")
@@ -927,7 +927,7 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.recordAudit(user.ID, "user.refresh_asns", "user", targetUserID, true,
-			fmt.Sprintf("provider=%s added=%d updated=%d removed=%d", provider.Name(), len(syncRes.Added), len(syncRes.Updated), len(syncRes.Removed)))
+			fmt.Sprintf("provider=%s added=%d updated=%d removed=%d", provider.GetName(), len(syncRes.Added), len(syncRes.Updated), len(syncRes.Removed)))
 		writeSuccess(w, "ASN list refreshed successfully", map[string]any{
 			"asns": buildUserASNViews(asns),
 		})
@@ -975,7 +975,7 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "ASN is not owned by the authenticated OAuth maintainer")
 			return
 		}
-		verifiedBy = provider.Name() + "_oauth"
+		verifiedBy = provider.GetName() + "_oauth"
 		if mntner == "" && security.ValidateMntner(oauthInfo.Mntner) == nil {
 			mntner = oauthInfo.Mntner
 		}

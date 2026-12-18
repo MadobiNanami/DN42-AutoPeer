@@ -39,7 +39,7 @@ type OAuthUserInfo struct {
 
 // OAuthProvider 定义所有 OAuth2 身份源必须实现的统一接口, 便于后期扩展多源登录.
 type OAuthProvider interface {
-	Name() string
+	GetName() string
 	ExchangeAndFetch(ctx context.Context, code string) (*OAuthUserInfo, error)
 	FetchUserInfo(ctx context.Context, accessToken string) (*OAuthUserInfo, error)
 }
@@ -72,7 +72,7 @@ func (r *OAuthRegistry) Register(provider OAuthProvider) {
 	if provider == nil {
 		return
 	}
-	name := strings.ToLower(strings.TrimSpace(provider.Name()))
+	name := strings.ToLower(strings.TrimSpace(provider.GetName()))
 	if name == "" {
 		return
 	}
@@ -145,13 +145,13 @@ func NewKioubitClient(cfg config.KioubitOAuthConfig, redirectURL string, httpCli
 	}
 }
 
-// Name 返回当前 OAuth2 提供商标识 ("kioubit").
-func (c *KioubitClient) Name() string {
+// GetName 返回当前 OAuth2 提供商标识 ("kioubit").
+func (c *KioubitClient) GetName() string {
 	return ProviderKioubit
 }
 
-// AuthCodeURL 生成跳转至 Kioubit OAuth2 授权页的完整 URL.
-func (c *KioubitClient) AuthCodeURL(state string) string {
+// GetAuthCodeURL 生成跳转至 Kioubit OAuth2 授权页的完整 URL.
+func (c *KioubitClient) GetAuthCodeURL(state string) string {
 	return c.oauthCfg.AuthCodeURL(state)
 }
 

@@ -62,7 +62,7 @@ func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager,
 	if oauthRegistry == nil {
 		oauthRegistry = auth.NewOAuthRegistry(auth.ProviderKioubit)
 		if cfg != nil {
-			oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.OAuthCallbackURL(), nil))
+			oauthRegistry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.GetOAuthCallbackURL(), nil))
 		}
 	}
 	var (
@@ -98,13 +98,13 @@ func New(cfg *config.Config, db *database.Controller, tokens *auth.TokenManager,
 	return s
 }
 
-// Mailer 返回当前服务端关联的 SMTP 发信器实例.
-func (s *Server) Mailer() *email.Sender {
+// GetMailer 返回当前服务端关联的 SMTP 发信器实例.
+func (s *Server) GetMailer() *email.Sender {
 	return s.mailer
 }
 
-// Challenges 返回当前服务端关联的验证码与挑战码管理器.
-func (s *Server) Challenges() *auth.ChallengeStore {
+// GetChallenges 返回当前服务端关联的验证码与挑战码管理器.
+func (s *Server) GetChallenges() *auth.ChallengeStore {
 	return s.challenges
 }
 
@@ -129,8 +129,8 @@ func (s *Server) SetDeployer(d *deployer.Deployer) {
 	}
 }
 
-// Monitor 返回当前服务端关联的探针与僵尸清理管理器实例.
-func (s *Server) Monitor() *monitor.Manager {
+// GetMonitor 返回当前服务端关联的探针与僵尸清理管理器实例.
+func (s *Server) GetMonitor() *monitor.Manager {
 	return s.monitor
 }
 
@@ -149,8 +149,8 @@ func (s *Server) SetAuthRateLimit(maxHits int, window time.Duration) {
 	s.authLimiter = newAuthRateLimiter(maxHits, window)
 }
 
-// Handler 返回供 http.Server 或测试使用的顶层 HTTP 处理器.
-func (s *Server) Handler() http.Handler {
+// GetHandler 返回供 http.Server 或测试使用的顶层 HTTP 处理器.
+func (s *Server) GetHandler() http.Handler {
 	return s.mux
 }
 

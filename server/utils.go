@@ -16,7 +16,7 @@ import (
 
 // handleSSHKeyAlgorithms 处理 GET /api/v1/utils/sshKey/algorithms 请求, 返回支持的 SSH 密钥算法及参数范围.
 func (s *Server) handleSSHKeyAlgorithms(w http.ResponseWriter, _ *http.Request) {
-	defaultAlgo, algorithms := sshclient.SupportedAlgorithms()
+	defaultAlgo, algorithms := sshclient.GetSupportedAlgorithms()
 	writeSuccess(w, "", map[string]any{
 		"defaultAlgorithm": defaultAlgo,
 		"algorithms":       algorithms,

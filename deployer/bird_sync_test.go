@@ -40,7 +40,7 @@ func (m *syncMockExec) Close() error            { return nil }
 // TestLocalMirrorPatchAndSyncFlow 验证初始化镜像落盘、保留自定义行精确替换、增量同步与失败双端回滚.
 func TestLocalMirrorPatchAndSyncFlow(t *testing.T) {
 	tmp := t.TempDir()
-	mirrorDir := NodeBirdMirrorDir(tmp, 7)
+	mirrorDir := GetNodeBirdMirrorDir(tmp, 7)
 
 	mock := &syncMockExec{}
 	d := New(filepath.Join("..", "template", "bird"), []string{"rpki1.dn42.us:8082"}, func(_ context.Context, _ sshclient.ConnectConfig) (sshclient.Executor, error) {

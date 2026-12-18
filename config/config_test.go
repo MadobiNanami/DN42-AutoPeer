@@ -29,14 +29,14 @@ func TestLoadAndEnsureUserdataDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("加载配置失败: %v", err)
 	}
-	if cfg.ListenAddr() != "127.0.0.1:8080" {
-		t.Fatalf("监听地址不符合预期: %s", cfg.ListenAddr())
+	if cfg.GetListenAddr() != "127.0.0.1:8080" {
+		t.Fatalf("监听地址不符合预期: %s", cfg.GetListenAddr())
 	}
-	if cfg.BaseURL() != "https://autopeer.dn42.example" {
-		t.Fatalf("unexpected base URL: %s", cfg.BaseURL())
+	if cfg.GetBaseURL() != "https://autopeer.dn42.example" {
+		t.Fatalf("unexpected base URL: %s", cfg.GetBaseURL())
 	}
-	if cfg.OAuthCallbackURL() != "https://autopeer.dn42.example/oauth/callback" {
-		t.Fatalf("unexpected OAuth callback URL: %s", cfg.OAuthCallbackURL())
+	if cfg.GetOAuthCallbackURL() != "https://autopeer.dn42.example/oauth/callback" {
+		t.Fatalf("unexpected OAuth callback URL: %s", cfg.GetOAuthCallbackURL())
 	}
 	if cfg.Auth.TokenExpireHours != 24 {
 		t.Fatalf("默认过期时间不符合预期: %d", cfg.Auth.TokenExpireHours)

@@ -98,7 +98,7 @@ func TestLocalRegistryLookupAndPGPVerification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LookupASN failed: %v", err)
 	}
-	if info.PrimaryMntner() != "ALICE-MNT" || len(info.Emails) != 2 || len(info.PGPFingerprints) != 1 || info.PGPFingerprints[0] != fp {
+	if info.GetPrimaryMntner() != "ALICE-MNT" || len(info.Emails) != 2 || len(info.PGPFingerprints) != 1 || info.PGPFingerprints[0] != fp {
 		t.Fatalf("unexpected parsed registry info: %+v", info)
 	}
 

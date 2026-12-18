@@ -34,7 +34,7 @@ func (s *Server) nodeBirdParams(n *database.Node) deployer.BirdNodeParams {
 		RPKIServers:    n.RPKIServers,
 		InitSystem:     n.SystemInfo.InitSystem,
 		BirdService:    n.SystemInfo.BirdService,
-		LocalMirrorDir: deployer.NodeBirdMirrorDir(s.cfg.UserdataDir, n.ID),
+		LocalMirrorDir: deployer.GetNodeBirdMirrorDir(s.cfg.UserdataDir, n.ID),
 	}
 }
 
@@ -731,7 +731,7 @@ func (s *Server) handleNodesEdit(w http.ResponseWriter, r *http.Request) {
 	birdSyncError := ""
 	updatedFiles := []string{}
 
-	if deployer.BirdConfigChanged(oldBirdParams, newBirdParams) && s.deployer != nil && updated.BirdInitialized {
+	if deployer.IsBirdConfigChanged(oldBirdParams, newBirdParams) && s.deployer != nil && updated.BirdInitialized {
 		sshCfg, cfgErr := s.buildNodeSSHConfig(&updated)
 		if cfgErr != nil {
 			birdSyncError = cfgErr.Error()

@@ -124,10 +124,10 @@ func newTestServer(t *testing.T, oauthProvider auth.OAuthProvider) *Server {
 	if oauthProvider != nil {
 		registry.Register(oauthProvider)
 	} else {
-		registry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.OAuthCallbackURL(), nil))
+		registry.Register(auth.NewKioubitClient(cfg.OAuth.Kioubit, cfg.GetOAuthCallbackURL(), nil))
 	}
 	srv := New(cfg, db, tokens, registry)
-	srv.Challenges().SetResendCooldown(0)
+	srv.GetChallenges().SetResendCooldown(0)
 	return srv
 }
 
@@ -148,7 +148,7 @@ func doJSONRequest(t *testing.T, srv *Server, method, path, token string, payloa
 	}
 
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
+	srv.GetHandler().ServeHTTP(rec, req)
 
 	var resp apiResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
@@ -161,7 +161,7 @@ func doJSONRequest(t *testing.T, srv *Server, method, path, token string, payloa
 func TestRegisterLoginLogoutFlow(t *testing.T) {
 	srv := newTestServer(t, nil)
 	mailCap := &testMailCapture{}
-	srv.Mailer().SetSendHook(mailCap.record)
+	srv.GetMailer().SetSendHook(mailCap.record)
 
 	// 1. XSS 用户名应被拦截.
 	code, resp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
@@ -318,7 +318,7 @@ func TestOAuthLoginAndASNSync(t *testing.T) {
 func TestUserGetInfoAndEdit(t *testing.T) {
 	srv := newTestServer(t, nil)
 	mailCap := &testMailCapture{}
-	srv.Mailer().SetSendHook(mailCap.record)
+	srv.GetMailer().SetSendHook(mailCap.record)
 
 	registerAndVerifyUser(t, srv, mailCap, "edituser", "OldPassword123!", "old@dn42.example")
 	_, loginResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
@@ -385,7 +385,7 @@ func TestUserGetInfoAndEdit(t *testing.T) {
 func TestBindASNAndDestroyFlow(t *testing.T) {
 	srv := newTestServer(t, nil)
 	mailCap := &testMailCapture{}
-	srv.Mailer().SetSendHook(mailCap.record)
+	srv.GetMailer().SetSendHook(mailCap.record)
 
 	// 生成用于 PGP ASN 验证的测试密钥对.
 	pgpEntity, err := openpgp.NewEntity("Peer User", "dn42", "peer@dn42.example", nil)
