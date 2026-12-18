@@ -52,13 +52,20 @@ func TestSQLiteLifecycleAndUserCRUD(t *testing.T) {
 		t.Fatalf("第二个用户角色或来源不符预期: role=%s creator=%s", second.Role, second.Creator)
 	}
 
-	// 3. 重复用户名应返回 ErrAlreadyExists.
+	// 3. 重复用户名应返回 ErrAlreadyExists, 重复邮箱 (大小写不敏感) 应返回 ErrEmailAlreadyExists.
 	if _, err := ctrl.CreateLocalUser(&database.User{
 		Username:     "peer01",
 		PasswordHash: "hashed_pw_dup",
 		Email:        "dup@dn42.example",
 	}); !errors.Is(err, database.ErrAlreadyExists) {
 		t.Fatalf("重复用户名预期返回 ErrAlreadyExists, 实际: %v", err)
+	}
+	if _, err := ctrl.CreateLocalUser(&database.User{
+		Username:     "peer02",
+		PasswordHash: "hashed_pw_dup_email",
+		Email:        "ADMIN@dn42.example",
+	}); !errors.Is(err, database.ErrEmailAlreadyExists) {
+		t.Fatalf("重复邮箱预期返回 ErrEmailAlreadyExists, 实际: %v", err)
 	}
 
 	// 4. SQL 注入输入应在数据库执行前被控制器拦截.
@@ -89,7 +96,10 @@ func TestSQLiteLifecycleAndUserCRUD(t *testing.T) {
 		t.Fatalf("查询用户 ASN 列表不符合预期: asns=%+v err=%v", asns, err)
 	}
 
-	// 6. 更新邮箱与密码.
+	// 6. 更新邮箱与密码 (冲突邮箱应拦截).
+	if err := ctrl.UpdateUser(second.ID, "ADMIN@dn42.example", ""); !errors.Is(err, database.ErrEmailAlreadyExists) {
+		t.Fatalf("更新为他人已占用邮箱预期返回 ErrEmailAlreadyExists, 实际: %v", err)
+	}
 	if err := ctrl.UpdateUser(second.ID, "new_peer01@dn42.example", "new_hash"); err != nil {
 		t.Fatalf("更新用户信息失败: %v", err)
 	}

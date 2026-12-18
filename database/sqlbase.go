@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -55,6 +56,27 @@ func (b *BaseSQL) CreateLocalUser(user *User) (*User, error) {
 		return nil, fmt.Errorf("failed to count users: %w", err)
 	}
 
+	var existingUserCount int64
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE username = ?`, user.Username).Scan(&existingUserCount); err != nil {
+		return nil, fmt.Errorf("failed to check existing username: %w", err)
+	}
+	if existingUserCount > 0 {
+		return nil, ErrAlreadyExists
+	}
+
+	if trimmedEmail := strings.TrimSpace(user.Email); trimmedEmail != "" {
+		var existingEmailCount int64
+		if err := tx.QueryRow(
+			`SELECT COUNT(*) FROM users WHERE LOWER(email) = LOWER(?) AND email != ''`,
+			trimmedEmail,
+		).Scan(&existingEmailCount); err != nil {
+			return nil, fmt.Errorf("failed to check existing email: %w", err)
+		}
+		if existingEmailCount > 0 {
+			return nil, ErrEmailAlreadyExists
+		}
+	}
+
 	now := time.Now().UTC()
 	role := "user"
 	creator := "register"
@@ -85,7 +107,7 @@ func (b *BaseSQL) CreateLocalUser(user *User) (*User, error) {
 
 	created := *user
 	created.ID = id
-	created.EmailVerified = true
+	created.EmailVerified = user.EmailVerified
 	created.Role = role
 	created.Creator = creator
 	created.OAuthProvider = ""
@@ -148,7 +170,7 @@ func (b *BaseSQL) CreateOAuthUser(user *User) (*User, error) {
 
 	created := *user
 	created.ID = id
-	created.EmailVerified = true
+	created.EmailVerified = user.EmailVerified
 	created.Role = role
 	created.Creator = creator
 	created.CreatedAt = now
@@ -193,12 +215,12 @@ func (b *BaseSQL) GetUserByUsername(username string) (*User, error) {
 	return scanUserRow(row)
 }
 
-// GetUserByEmail 根据邮箱查询用户信息 (匹配最新一条记录).
+// GetUserByEmail 根据邮箱查询用户信息 (大小写不敏感, 匹配最新一条记录).
 func (b *BaseSQL) GetUserByEmail(email string) (*User, error) {
 	row := b.DB.QueryRow(
 		`SELECT id, username, password_hash, email, email_verified, role, oauth_provider, oauth_sub, creator, created_at, updated_at
-		 FROM users WHERE email = ? ORDER BY id DESC LIMIT 1`,
-		email,
+		 FROM users WHERE LOWER(email) = LOWER(?) AND email != '' ORDER BY id DESC LIMIT 1`,
+		strings.TrimSpace(email),
 	)
 	return scanUserRow(row)
 }
@@ -230,31 +252,50 @@ func (b *BaseSQL) SetUserEmailVerified(id int64, verified bool) error {
 	return nil
 }
 
-// UpdateUser 更新用户的邮箱和/或密码哈希 (为空的字段不修改).
+// UpdateUser 更新用户的邮箱和/或密码哈希 (为空的字段不修改; 更新邮箱时在事务中校验未被其他账号占用).
 func (b *BaseSQL) UpdateUser(id int64, email, passwordHash string) error {
+	email = strings.TrimSpace(email)
+	if email == "" && passwordHash == "" {
+		return nil
+	}
+
+	tx, err := b.DB.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if email != "" {
+		var existingEmailCount int64
+		if err := tx.QueryRow(
+			`SELECT COUNT(*) FROM users WHERE LOWER(email) = LOWER(?) AND email != '' AND id != ?`,
+			email, id,
+		).Scan(&existingEmailCount); err != nil {
+			return fmt.Errorf("failed to check existing email: %w", err)
+		}
+		if existingEmailCount > 0 {
+			return ErrEmailAlreadyExists
+		}
+	}
+
 	now := time.Now().UTC()
-	var (
-		res sql.Result
-		err error
-	)
+	var res sql.Result
 	switch {
 	case email != "" && passwordHash != "":
-		res, err = b.DB.Exec(
-			`UPDATE users SET email = ?, password_hash = ?, updated_at = ? WHERE id = ?`,
-			email, passwordHash, now, id,
+		res, err = tx.Exec(
+			`UPDATE users SET email = ?, email_verified = ?, password_hash = ?, updated_at = ? WHERE id = ?`,
+			email, true, passwordHash, now, id,
 		)
 	case email != "":
-		res, err = b.DB.Exec(
-			`UPDATE users SET email = ?, updated_at = ? WHERE id = ?`,
-			email, now, id,
+		res, err = tx.Exec(
+			`UPDATE users SET email = ?, email_verified = ?, updated_at = ? WHERE id = ?`,
+			email, true, now, id,
 		)
 	case passwordHash != "":
-		res, err = b.DB.Exec(
+		res, err = tx.Exec(
 			`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`,
 			passwordHash, now, id,
 		)
-	default:
-		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("failed to update user: %w", err)
@@ -262,6 +303,9 @@ func (b *BaseSQL) UpdateUser(id int64, email, passwordHash string) error {
 	affected, err := res.RowsAffected()
 	if err == nil && affected == 0 {
 		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit user update transaction: %w", err)
 	}
 	return nil
 }

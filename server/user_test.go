@@ -216,7 +216,16 @@ func TestRegisterLoginLogoutFlow(t *testing.T) {
 		t.Fatalf("验证邮箱失败: code=%d resp=%+v", code, verifyResp)
 	}
 
-	// 5. 第二个注册用户自动成为 user.
+	// 5. 重复邮箱注册 (含大小写差异) 应返回 409 Conflict; 新邮箱第二个注册用户自动成为 user.
+	code, dupEmailResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
+		"username": "anotheruser",
+		"password": "Password123!",
+		"email":    "ADMIN@dn42.example",
+	})
+	if code != http.StatusConflict || dupEmailResp.Success {
+		t.Fatalf("重复邮箱注册预期 409 Conflict, 实际 code=%d resp=%+v", code, dupEmailResp)
+	}
+
 	code, resp = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
 		"username": "normaluser",
 		"password": "Password123!",
@@ -337,12 +346,62 @@ func TestUserGetInfoAndEdit(t *testing.T) {
 		t.Fatalf("用户信息不符预期: %+v", infoMap)
 	}
 
-	// 2. 仅更新邮箱.
-	code, resp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", token, map[string]any{
+	// 2. 更新邮箱: 必须先向新邮箱发送并校验验证码, 且拦截他人已占用邮箱或相同邮箱.
+	registerAndVerifyUser(t, srv, mailCap, "otheruser", "OtherPassword123!", "taken@dn42.example")
+
+	// 2a. 未提供 emailCode 直接修改邮箱应被拒绝.
+	code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", token, map[string]any{
 		"email": "new@dn42.example",
 	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("未携带验证码直接修改邮箱预期 400, 实际 %d", code)
+	}
+
+	// 2b. 申请修改为已被他人使用的邮箱应返回 409.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/emailChangeChallenge", token, map[string]any{
+		"email": "TAKEN@dn42.example",
+	})
+	if code != http.StatusConflict {
+		t.Fatalf("修改为已被占用邮箱预期 409, 实际 %d", code)
+	}
+
+	// 2c. 申请修改为当前相同邮箱应返回 400.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/emailChangeChallenge", token, map[string]any{
+		"email": "old@dn42.example",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("修改为当前相同邮箱预期 400, 实际 %d", code)
+	}
+
+	// 2d. 申请修改为有效新邮箱并收到 6 位验证码.
+	code, chResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/emailChangeChallenge", token, map[string]any{
+		"email": "new@dn42.example",
+	})
+	if code != http.StatusOK || !chResp.Success {
+		t.Fatalf("发送新邮箱验证码失败: code=%d resp=%+v", code, chResp)
+	}
+	changeMail := mailCap.last()
+	if changeMail.To != "new@dn42.example" {
+		t.Fatalf("验证码邮件目标地址不符预期: %+v", changeMail)
+	}
+	changeCode := extractCodeFromHTML(t, changeMail.HTMLBody)
+
+	// 2e. 错误验证码应被拒绝.
+	code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", token, map[string]any{
+		"email":     "new@dn42.example",
+		"emailCode": "000000",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("错误邮箱验证码预期 400, 实际 %d", code)
+	}
+
+	// 2f. 正确验证码修改邮箱成功.
+	code, resp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", token, map[string]any{
+		"email":     "new@dn42.example",
+		"emailCode": changeCode,
+	})
 	if code != http.StatusOK || !resp.Success {
-		t.Fatalf("更新邮箱失败: code=%d resp=%+v", code, resp)
+		t.Fatalf("验证新邮箱后更新邮箱失败: code=%d resp=%+v", code, resp)
 	}
 	_, infoResp = doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", token, nil)
 	if infoResp.Data.(map[string]any)["email"] != "new@dn42.example" {

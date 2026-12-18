@@ -164,6 +164,7 @@ func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodPost, "/user/logout", "user/logout", false, s.handleUserLogout)
 	s.registerRoute(http.MethodGet, "/user/getInfo", "user/getInfo", false, s.handleUserGetInfo)
 	s.registerRoute(http.MethodPut, "/user/edit", "user/edit", false, s.handleUserEdit)
+	s.registerRoute(http.MethodPost, "/user/emailChangeChallenge", "user/emailChangeChallenge", true, s.handleUserEmailChangeChallenge)
 	s.registerRoute(http.MethodGet, "/user/asnMethods", "user/asnMethods", false, s.handleUserASNMethods)
 	s.registerRoute(http.MethodPost, "/user/asnChallenge", "user/asnChallenge", true, s.handleUserASNChallenge)
 	s.registerRoute(http.MethodPost, "/user/bindAsn", "user/bindAsn", false, s.handleUserBindASN)

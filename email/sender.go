@@ -163,6 +163,24 @@ func (s *Sender) SendRegistrationVerification(ctx context.Context, to, username,
 	})
 }
 
+// SendEmailChangeVerification 使用 email/template/changeemail.html 发送修改联系邮箱验证码邮件.
+func (s *Sender) SendEmailChangeVerification(ctx context.Context, to, username, code string, expireMinutes int, siteName, domain string) error {
+	if siteName == "" {
+		siteName = "DN42-AutoPeer"
+	}
+	subject := fmt.Sprintf("[%s] Confirm your new email address", siteName)
+	return s.SendTemplate(ctx, to, subject, "changeemail.html", map[string]string{
+		"site_name":         siteName,
+		"username":          username,
+		"email":             to,
+		"verivacation_code": code,
+		"verification_code": code,
+		"expire_minutes":    strconv.Itoa(expireMinutes),
+		"domain":            domain,
+		"year":              strconv.Itoa(time.Now().UTC().Year()),
+	})
+}
+
 // SendBindASNVerification 使用 email/template/bindasn.html 发送 DN42 ASN 归属邮箱验证码邮件.
 func (s *Sender) SendBindASNVerification(ctx context.Context, to, username string, asn int64, mntner, code string, expireMinutes int, siteName, domain string) error {
 	if siteName == "" {

@@ -23,8 +23,12 @@ export const userApi = {
   // 获取当前登录用户信息及已绑定 ASN 列表.
   getInfo: () => api.get('/user/getInfo'),
 
-  // 修改当前用户邮箱或密码.
+  // 修改当前用户邮箱或密码 (修改邮箱需附带 emailCode).
   edit: (payload) => api.put('/user/edit', payload),
+
+  // 向新邮箱发送 6 位修改邮箱验证码.
+  emailChangeChallenge: (email) =>
+    api.post('/user/emailChangeChallenge', { email }, { timeout: 25000 }),
 
   // 查询目标 ASN 可用的验证方式 (OAuth / DN42 Registry E-Mail / PGP).
   asnMethods: (asn) => api.get('/user/asnMethods', { params: { asn }, timeout: 20000 }),

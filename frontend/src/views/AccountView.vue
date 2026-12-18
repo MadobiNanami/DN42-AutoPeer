@@ -1,4 +1,4 @@
-<!-- 本页面展示当前登录用户的账号摘要信息, 并提供联系邮箱修改功能. -->
+<!-- 本页面展示当前登录用户的账号摘要信息, 并提供带新邮箱验证码校验的联系邮箱修改功能. -->
 <template>
   <div class="page-stack">
     <section class="section-block">
@@ -55,7 +55,7 @@
         <div>
           <h2>Contact email</h2>
           <p class="muted">
-            Used for administrative contact regarding your peering sessions.
+            Used for administrative contact regarding your peering sessions. A 6-digit verification code will be sent to the new address before saving.
           </p>
         </div>
       </div>
@@ -64,7 +64,7 @@
         {{ errorMessage }}
       </div>
 
-      <form class="profile-form" @submit.prevent="saveEmail">
+      <form class="profile-form" @submit.prevent="requestEmailChange">
         <div class="field">
           <label class="field-label" for="account-email">Email address</label>
           <input
@@ -79,25 +79,91 @@
         </div>
 
         <div class="form-actions">
-          <button type="submit" class="btn btn-primary" :disabled="saving">
-            {{ saving ? 'Saving email...' : 'Save email' }}
+          <button type="submit" class="btn btn-primary" :disabled="sendingCode">
+            {{ sendingCode ? 'Sending verification code...' : 'Verify and update email' }}
           </button>
         </div>
       </form>
     </section>
+
+    <!-- 修改联系邮箱验证码确认对话框 -->
+    <BaseDialog
+      v-model="verifyDialogOpen"
+      title="Confirm your new email"
+      subtitle="Enter the 6-digit verification code sent to your new email address to complete the change."
+      @close="closeVerifyDialog"
+    >
+      <form class="dialog-form" @submit.prevent="confirmEmailChange">
+        <div v-if="verifyError" class="notice notice-error" role="alert">
+          {{ verifyError }}
+        </div>
+
+        <div v-if="verifyInfo" class="notice notice-ok">
+          {{ verifyInfo }}
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="account-new-email">New email address</label>
+          <input
+            id="account-new-email"
+            :value="pendingEmail"
+            type="email"
+            class="input mono"
+            disabled
+          />
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="account-email-code">Verification code</label>
+          <input
+            id="account-email-code"
+            v-model.trim="verificationCode"
+            type="text"
+            inputmode="numeric"
+            maxlength="12"
+            class="input mono"
+            placeholder="6-digit code from your new inbox"
+            required
+          />
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" :disabled="saving">
+            {{ saving ? 'Verifying...' : 'Confirm email change' }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="resending || saving"
+            @click="resendChangeCode"
+          >
+            {{ resending ? 'Sending...' : 'Resend code' }}
+          </button>
+        </div>
+      </form>
+    </BaseDialog>
   </div>
 </template>
 
 <script setup>
 import { ref, watch } from 'vue'
+import BaseDialog from '../components/BaseDialog.vue'
 import { userApi } from '../api/user.js'
 import { authState, fetchCurrentUser } from '../utils/auth.js'
 import { pushToast } from '../utils/toast.js'
 
 const email = ref(authState.user?.email || '')
+const sendingCode = ref(false)
 const saving = ref(false)
+const resending = ref(false)
 const reloading = ref(false)
 const errorMessage = ref('')
+
+const verifyDialogOpen = ref(false)
+const pendingEmail = ref('')
+const verificationCode = ref('')
+const verifyError = ref('')
+const verifyInfo = ref('')
 
 watch(
   () => authState.user?.email,
@@ -129,19 +195,74 @@ async function reloadProfile() {
   }
 }
 
-// 提交联系邮箱修改请求.
-async function saveEmail() {
+// 向新邮箱发送验证码并打开确认对话框.
+async function requestEmailChange() {
   errorMessage.value = ''
+  const target = (email.value || '').trim()
+  if (!target) return
+  if (target.toLowerCase() === (authState.user?.email || '').trim().toLowerCase()) {
+    errorMessage.value = 'New email must be different from your current email.'
+    return
+  }
+
+  sendingCode.value = true
+  try {
+    const res = await userApi.emailChangeChallenge(target)
+    pendingEmail.value = res.data?.email || target
+    verificationCode.value = ''
+    verifyError.value = ''
+    verifyInfo.value = `A 6-digit verification code was sent to ${pendingEmail.value}.`
+    verifyDialogOpen.value = true
+    pushToast('Verification code sent', 'ok')
+  } catch (err) {
+    errorMessage.value = err.message || 'Failed to send verification code'
+  } finally {
+    sendingCode.value = false
+  }
+}
+
+// 重发修改邮箱验证码.
+async function resendChangeCode() {
+  verifyError.value = ''
+  verifyInfo.value = ''
+  resending.value = true
+  try {
+    await userApi.emailChangeChallenge(pendingEmail.value)
+    verifyInfo.value = `A new verification code was sent to ${pendingEmail.value}.`
+    pushToast('Verification code sent', 'ok')
+  } catch (err) {
+    verifyError.value = err.message || 'Failed to resend verification code'
+  } finally {
+    resending.value = false
+  }
+}
+
+// 提交新邮箱与 6 位验证码完成联系邮箱更新.
+async function confirmEmailChange() {
+  verifyError.value = ''
+  verifyInfo.value = ''
   saving.value = true
   try {
-    await userApi.edit({ email: email.value })
+    await userApi.edit({
+      email: pendingEmail.value,
+      emailCode: verificationCode.value
+    })
+    verifyDialogOpen.value = false
+    verificationCode.value = ''
     await fetchCurrentUser()
-    pushToast('Email saved', 'ok')
+    pushToast('Email updated', 'ok')
   } catch (err) {
-    errorMessage.value = err.message || 'Failed to save email'
+    verifyError.value = err.message || 'Failed to verify new email'
   } finally {
     saving.value = false
   }
+}
+
+function closeVerifyDialog() {
+  verifyDialogOpen.value = false
+  verifyError.value = ''
+  verifyInfo.value = ''
+  verificationCode.value = ''
 }
 </script>
 
@@ -186,7 +307,16 @@ async function saveEmail() {
   max-width: 440px;
 }
 
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
   padding-top: 4px;
 }
 

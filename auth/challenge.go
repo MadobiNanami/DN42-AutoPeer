@@ -41,6 +41,16 @@ type RegisterCodeChallenge struct {
 	Attempts  int
 }
 
+// EmailChangeChallenge 记录单个用户的修改邮箱验证挑战.
+type EmailChangeChallenge struct {
+	UserID    int64
+	NewEmail  string
+	Code      string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	Attempts  int
+}
+
 // ASNChallenge 记录单次 DN42 ASN 归属验证挑战 (支持 email 验证码与 pgp 签名挑战).
 type ASNChallenge struct {
 	ID              string
@@ -58,22 +68,24 @@ type ASNChallenge struct {
 	Attempts        int
 }
 
-// ChallengeStore 线程安全地管理注册邮箱验证码与 ASN 绑定挑战的生命周期.
+// ChallengeStore 线程安全地管理注册邮箱验证码、修改邮箱验证码与 ASN 绑定挑战的生命周期.
 type ChallengeStore struct {
-	mu             sync.Mutex
-	ttl            time.Duration
-	resendCooldown time.Duration
-	registerCodes  map[int64]*RegisterCodeChallenge
-	asnChallenges  map[string]*ASNChallenge
+	mu               sync.Mutex
+	ttl              time.Duration
+	resendCooldown   time.Duration
+	registerCodes    map[int64]*RegisterCodeChallenge
+	emailChangeCodes map[int64]*EmailChangeChallenge
+	asnChallenges    map[string]*ASNChallenge
 }
 
 // NewChallengeStore 创建挑战码存储实例 (默认有效期 15 分钟, 重发冷却 60 秒).
 func NewChallengeStore() *ChallengeStore {
 	return &ChallengeStore{
-		ttl:            defaultChallengeTTL,
-		resendCooldown: 60 * time.Second,
-		registerCodes:  make(map[int64]*RegisterCodeChallenge),
-		asnChallenges:  make(map[string]*ASNChallenge),
+		ttl:              defaultChallengeTTL,
+		resendCooldown:   60 * time.Second,
+		registerCodes:    make(map[int64]*RegisterCodeChallenge),
+		emailChangeCodes: make(map[int64]*EmailChangeChallenge),
+		asnChallenges:    make(map[string]*ASNChallenge),
 	}
 }
 
@@ -160,6 +172,70 @@ func (cs *ChallengeStore) VerifyRegisterCode(userID int64, code string) error {
 	}
 
 	delete(cs.registerCodes, userID)
+	return nil
+}
+
+// CreateEmailChangeCode 为指定用户生成或刷新修改邮箱的 6 位验证码, 受重发冷却时间保护.
+func (cs *ChallengeStore) CreateEmailChangeCode(userID int64, newEmail string, enforceCooldown bool) (*EmailChangeChallenge, error) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+
+	now := time.Now().UTC()
+	cs.pruneLocked(now)
+
+	if enforceCooldown && cs.resendCooldown > 0 {
+		if existing, ok := cs.emailChangeCodes[userID]; ok && now.Sub(existing.CreatedAt) < cs.resendCooldown {
+			return nil, ErrResendTooFrequent
+		}
+	}
+
+	code, err := GenerateNumericCode()
+	if err != nil {
+		return nil, err
+	}
+	ch := &EmailChangeChallenge{
+		UserID:    userID,
+		NewEmail:  strings.TrimSpace(newEmail),
+		Code:      code,
+		CreatedAt: now,
+		ExpiresAt: now.Add(cs.ttl),
+	}
+	cs.emailChangeCodes[userID] = ch
+	copied := *ch
+	return &copied, nil
+}
+
+// CancelEmailChangeCode 撤销指定用户的待验证修改邮箱挑战 (用于邮件发送失败时释放冷却限制).
+func (cs *ChallengeStore) CancelEmailChangeCode(userID int64) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	delete(cs.emailChangeCodes, userID)
+}
+
+// VerifyEmailChangeCode 校验并一次性消费指定用户的新邮箱验证码, 同时校验目标新邮箱完全一致.
+func (cs *ChallengeStore) VerifyEmailChangeCode(userID int64, newEmail, code string) error {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+
+	now := time.Now().UTC()
+	cs.pruneLocked(now)
+
+	ch, ok := cs.emailChangeCodes[userID]
+	if !ok || now.After(ch.ExpiresAt) || !strings.EqualFold(ch.NewEmail, strings.TrimSpace(newEmail)) {
+		return ErrChallengeNotFound
+	}
+
+	trimmed := strings.TrimSpace(code)
+	if subtle.ConstantTimeCompare([]byte(ch.Code), []byte(trimmed)) != 1 {
+		ch.Attempts++
+		if ch.Attempts >= defaultMaxAttempts {
+			delete(cs.emailChangeCodes, userID)
+			return ErrChallengeLocked
+		}
+		return ErrChallengeMismatch
+	}
+
+	delete(cs.emailChangeCodes, userID)
 	return nil
 }
 
@@ -300,6 +376,11 @@ func (cs *ChallengeStore) pruneLocked(now time.Time) {
 	for uid, ch := range cs.registerCodes {
 		if now.After(ch.ExpiresAt) {
 			delete(cs.registerCodes, uid)
+		}
+	}
+	for uid, ch := range cs.emailChangeCodes {
+		if now.After(ch.ExpiresAt) {
+			delete(cs.emailChangeCodes, uid)
 		}
 	}
 	for id, ch := range cs.asnChallenges {

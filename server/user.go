@@ -85,6 +85,10 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "username already exists")
 			return
 		}
+		if errors.Is(err, database.ErrEmailAlreadyExists) {
+			writeError(w, http.StatusConflict, "email is already registered")
+			return
+		}
 		postLog.Error(fmt.Sprintf("failed to create local user (username=%s): %v", req.Username, err))
 		writeError(w, http.StatusInternalServerError, "registration failed")
 		return
@@ -565,11 +569,76 @@ func (s *Server) handleUserGetInfo(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleUserEdit 处理 PUT /api/v1/user/edit 请求, 修改当前用户邮箱或密码; 修改密码后自动吊销旧令牌.
+// handleUserEmailChangeChallenge 处理 POST /api/v1/user/emailChangeChallenge 请求, 校验新邮箱唯一性并向新邮箱发送 6 位验证码.
+func (s *Server) handleUserEmailChangeChallenge(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	var req struct {
+		Email string `json:"email"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	req.Email = strings.TrimSpace(req.Email)
+	if err := security.ValidateEmail(req.Email); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.EqualFold(req.Email, strings.TrimSpace(user.Email)) {
+		writeError(w, http.StatusBadRequest, "new email must be different from current email")
+		return
+	}
+
+	if existing, err := s.db.GetUserByEmail(req.Email); err == nil && existing.ID != user.ID {
+		writeError(w, http.StatusConflict, "email is already registered")
+		return
+	} else if err != nil && !errors.Is(err, database.ErrNotFound) {
+		postLog.Error(fmt.Sprintf("failed to check email availability (userId=%d): %v", user.ID, err))
+		writeError(w, http.StatusInternalServerError, "failed to check email availability")
+		return
+	}
+
+	ch, err := s.challenges.CreateEmailChangeCode(user.ID, req.Email, true)
+	if err != nil {
+		if errors.Is(err, auth.ErrResendTooFrequent) {
+			writeError(w, http.StatusTooManyRequests, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to generate verification code")
+		return
+	}
+
+	sendCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	sendErr := s.mailer.SendEmailChangeVerification(
+		sendCtx, req.Email, user.Username, ch.Code,
+		s.challenges.GetTTLMinutes(), s.siteName(), s.cfg.GetBaseURL(),
+	)
+	cancel()
+	if sendErr != nil {
+		s.challenges.CancelEmailChangeCode(user.ID)
+		s.recordAudit(user.ID, "user.email_change_challenge", "user", user.ID, false, sendErr.Error())
+		status := http.StatusBadGateway
+		if errors.Is(sendErr, email.ErrSMTPDisabled) {
+			status = http.StatusServiceUnavailable
+		}
+		writeError(w, status, fmt.Sprintf("failed to send verification email: %v", sendErr))
+		return
+	}
+
+	s.recordAudit(user.ID, "user.email_change_challenge", "user", user.ID, true, fmt.Sprintf("newEmail=%s", req.Email))
+	writeSuccess(w, "verification code sent to new email", map[string]any{
+		"email":         req.Email,
+		"expireMinutes": s.challenges.GetTTLMinutes(),
+	})
+}
+
+// handleUserEdit 处理 PUT /api/v1/user/edit 请求, 修改当前用户邮箱或密码; 修改邮箱需先完成新邮箱验证码校验, 修改密码后自动吊销旧令牌.
 func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	var req struct {
 		Email       string `json:"email"`
+		EmailCode   string `json:"emailCode"`
 		OldPassword string `json:"oldPassword"`
 		NewPassword string `json:"newPassword"`
 	}
@@ -579,15 +648,37 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	req.Email = strings.TrimSpace(req.Email)
+	req.EmailCode = strings.TrimSpace(req.EmailCode)
 	if req.Email == "" && req.NewPassword == "" {
 		writeError(w, http.StatusBadRequest, "at least one of email or newPassword must be provided")
 		return
 	}
 
+	emailToUpdate := ""
 	if req.Email != "" {
 		if err := security.ValidateEmail(req.Email); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		if strings.EqualFold(req.Email, strings.TrimSpace(user.Email)) {
+			if req.NewPassword == "" {
+				writeError(w, http.StatusBadRequest, "new email must be different from current email")
+				return
+			}
+		} else {
+			if req.EmailCode == "" {
+				writeError(w, http.StatusBadRequest, "email verification code is required when changing email")
+				return
+			}
+			if existing, err := s.db.GetUserByEmail(req.Email); err == nil && existing.ID != user.ID {
+				writeError(w, http.StatusConflict, "email is already registered")
+				return
+			} else if err != nil && !errors.Is(err, database.ErrNotFound) {
+				postLog.Error(fmt.Sprintf("failed to check email availability (userId=%d): %v", user.ID, err))
+				writeError(w, http.StatusInternalServerError, "failed to check email availability")
+				return
+			}
+			emailToUpdate = req.Email
 		}
 	}
 
@@ -615,7 +706,26 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 		newHash = hashed
 	}
 
-	if err := s.db.UpdateUser(user.ID, req.Email, newHash); err != nil {
+	if emailToUpdate != "" {
+		if err := s.challenges.VerifyEmailChangeCode(user.ID, emailToUpdate, req.EmailCode); err != nil {
+			s.recordAudit(user.ID, "user.edit", "user", user.ID, false, fmt.Sprintf("email verification failed: %v", err))
+			switch {
+			case errors.Is(err, auth.ErrChallengeLocked):
+				writeError(w, http.StatusTooManyRequests, err.Error())
+			case errors.Is(err, auth.ErrChallengeNotFound), errors.Is(err, auth.ErrChallengeMismatch):
+				writeError(w, http.StatusBadRequest, err.Error())
+			default:
+				writeError(w, http.StatusInternalServerError, "failed to verify new email code")
+			}
+			return
+		}
+	}
+
+	if err := s.db.UpdateUser(user.ID, emailToUpdate, newHash); err != nil {
+		if errors.Is(err, database.ErrEmailAlreadyExists) {
+			writeError(w, http.StatusConflict, "email is already registered")
+			return
+		}
 		postLog.Error(fmt.Sprintf("failed to update user profile (userId=%d): %v", user.ID, err))
 		writeError(w, http.StatusInternalServerError, "failed to update user profile")
 		return
@@ -625,7 +735,7 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 		s.tokens.RevokeAllForUser(user.ID)
 	}
 
-	s.recordAudit(user.ID, "user.edit", "user", user.ID, true, fmt.Sprintf("emailUpdated=%t passwordUpdated=%t", req.Email != "", newHash != ""))
+	s.recordAudit(user.ID, "user.edit", "user", user.ID, true, fmt.Sprintf("emailUpdated=%t passwordUpdated=%t", emailToUpdate != "", newHash != ""))
 	postLog.Info(fmt.Sprintf("user profile updated: id=%d username=%s", user.ID, user.Username))
 
 	writeSuccess(w, "profile updated", nil)
