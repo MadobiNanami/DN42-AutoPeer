@@ -1,4 +1,4 @@
-// 本文件提供前端 WireGuard 配置片段解析工具, 支持管理员创建 Peer 时一键提取公钥、Endpoint、PersistentKeepalive、隧道地址与 ASN.
+// 本文件提供前端 WireGuard 配置片段解析工具, 支持管理员创建 Peer 时一键提取 ListenPort、公钥、Endpoint、PersistentKeepalive、隧道地址与 ASN.
 
 const DN42_ASN_RE = /\b(?:AS)?(424242\d{4})\b/i
 const WG_KEY_RE = /^[A-Za-z0-9+/]{42,43}=?$/
@@ -39,6 +39,7 @@ export function parseWireGuardPeerConfig(rawText) {
   const text = String(rawText || '')
   const result = {
     asn: '',
+    localWgPort: null,
     wgPubKey: '',
     wgEndpoint: '',
     persistentKeepalive: null,
@@ -93,6 +94,17 @@ export function parseWireGuardPeerConfig(rawText) {
     value = value.replace(/\s+#.*$/, '').trim()
 
     switch (key) {
+      case 'listenport':
+      case 'listen port':
+      case 'local wg port':
+      case 'local port': {
+        const n = Number.parseInt(value, 10)
+        if (Number.isInteger(n) && n >= 1 && n <= 65535) {
+          result.localWgPort = n
+        }
+        break
+      }
+
       case 'publickey':
       case 'public key':
       case 'pubkey':
@@ -177,6 +189,7 @@ export function parseWireGuardPeerConfig(rawText) {
 
   const matchedFields = []
   if (result.asn) matchedFields.push('ASN')
+  if (result.localWgPort !== null) matchedFields.push('ListenPort')
   if (result.wgPubKey) matchedFields.push('PublicKey')
   if (result.wgEndpoint) matchedFields.push('Endpoint')
   if (result.persistentKeepalive !== null) matchedFields.push('PersistentKeepalive')

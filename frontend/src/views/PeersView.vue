@@ -358,7 +358,7 @@
             <div>
               <span class="field-label">Quick import from WireGuard config</span>
               <span class="field-hint">
-                Paste a WireGuard <span class="mono">.conf</span> or peer snippet to auto-fill PublicKey, Endpoint, PersistentKeepalive, tunnel IPs, and ASN (PrivateKey is ignored).
+                Paste a WireGuard <span class="mono">.conf</span> or peer snippet to auto-fill ListenPort, PublicKey, Endpoint, PersistentKeepalive, tunnel IPs, and ASN (PrivateKey is ignored).
               </span>
             </div>
             <button
@@ -375,7 +375,7 @@
               v-model="wgImportText"
               class="input mono wg-import-textarea"
               rows="5"
-              placeholder="[Peer]&#10;PublicKey = ...&#10;Endpoint = peer.example.net:51820&#10;PersistentKeepalive = 25"
+              placeholder="[Interface]&#10;ListenPort = 20001&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = peer.example.net:51820&#10;PersistentKeepalive = 25"
             ></textarea>
             <div class="wg-import-actions">
               <button
@@ -483,6 +483,22 @@
             />
             <span class="field-hint">Default 25 seconds; set 0 to disable keepalive.</span>
           </div>
+        </div>
+
+        <div v-if="isAdmin && formMode === 'create'" class="field">
+          <label class="field-label" for="pf-wg-port">Local WireGuard ListenPort (optional)</label>
+          <input
+            id="pf-wg-port"
+            v-model="form.localWgPort"
+            type="number"
+            min="1"
+            max="65535"
+            class="input mono"
+            placeholder="Auto-allocate from node port pool"
+          />
+          <span class="field-hint">
+            Leave blank to auto-allocate an available UDP port from the node port range, or specify a custom ListenPort (1–65535).
+          </span>
         </div>
 
         <div class="addr-group">
@@ -669,6 +685,7 @@ const wgImportNotice = ref('')
 const form = reactive({
   nodeId: 0,
   asn: '',
+  localWgPort: '',
   wgPubKey: '',
   wgEndpoint: '',
   persistentKeepalive: 25,
@@ -774,6 +791,7 @@ function openCreateForm() {
   const firstOnline = nodes.value.find((n) => n.status === 'online')
   form.nodeId = firstOnline ? firstOnline.id : 0
   form.asn = userAsns.value.length > 0 ? String(userAsns.value[0].asn) : ''
+  form.localWgPort = ''
   form.wgPubKey = ''
   form.wgEndpoint = ''
   form.persistentKeepalive = 25
@@ -798,6 +816,7 @@ function applyWireGuardImport() {
     return
   }
   if (parsed.asn) form.asn = parsed.asn
+  if (parsed.localWgPort !== null) form.localWgPort = String(parsed.localWgPort)
   if (parsed.wgPubKey) form.wgPubKey = parsed.wgPubKey
   if (parsed.wgEndpoint) form.wgEndpoint = parsed.wgEndpoint
   if (parsed.persistentKeepalive !== null) form.persistentKeepalive = parsed.persistentKeepalive
@@ -849,7 +868,7 @@ async function submitPeerForm() {
   submitting.value = true
   try {
     if (formMode.value === 'create') {
-      const res = await peersApi.add({
+      const createPayload = {
         nodeId: Number(form.nodeId),
         asn: form.asn,
         wgPubKey: form.wgPubKey,
@@ -860,7 +879,17 @@ async function submitPeerForm() {
         linkLocalIpv6: form.linkLocalIpv6,
         mpBgp: form.mpBgp,
         extendedNextHop: form.extendedNextHop
-      })
+      }
+      if (isAdmin.value && String(form.localWgPort ?? '').trim() !== '') {
+        const parsedPort = Number(form.localWgPort)
+        if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+          formError.value = 'Local WireGuard ListenPort must be an integer between 1 and 65535.'
+          submitting.value = false
+          return
+        }
+        createPayload.localWgPort = parsedPort
+      }
+      const res = await peersApi.add(createPayload)
       const data = res.data || {}
       if (data.isPassed === false || data.deployStatus === 'awaiting_pass') {
         activePeerView.value = 'awaiting'

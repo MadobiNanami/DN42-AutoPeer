@@ -204,6 +204,61 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		t.Fatalf("expected 400 for loopback wgEndpoint, got %d", code)
 	}
 
+	// 1b-2. 普通用户不得指定自定义 localWgPort (应返回 403).
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{
+		"nodeId":      nodeID,
+		"asn":         "AS4242422001",
+		"localWgPort": 51888,
+		"wgEndpoint":  "198.51.100.20:51820",
+		"wgPubKey":    peerPub,
+		"ipv4":        "172.22.200.1",
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin specifying custom localWgPort, got %d", code)
+	}
+
+	// 1b-3. 管理员添加 Peer 时可显式指定自定义 localWgPort, 写入远端 ListenPort 且同节点端口冲突返回 409.
+	code, adminPortPeerResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", adminToken, map[string]any{
+		"nodeId":        nodeID,
+		"asn":           "AS4242422099",
+		"localWgPort":   51888,
+		"wgEndpoint":    "198.51.100.99:51820",
+		"wgPubKey":      peerPub,
+		"linkLocalIpv6": "fe80::2099",
+	})
+	if code != http.StatusOK || !adminPortPeerResp.Success {
+		t.Fatalf("admin peers/add with custom localWgPort failed: code=%d resp=%+v", code, adminPortPeerResp)
+	}
+	adminPortPeerData := adminPortPeerResp.Data.(map[string]any)
+	adminPortPeerID := int64(adminPortPeerData["peerId"].(float64))
+	if int(adminPortPeerData["allocatedPort"].(float64)) != 51888 || adminPortPeerData["isPassed"] != true {
+		t.Fatalf("expected allocatedPort=51888 and isPassed=true, got %+v", adminPortPeerData)
+	}
+	mockSSH.mu.Lock()
+	customPortConf := mockSSH.writtenFiles["/etc/wireguard/dn42_2099.conf"]
+	mockSSH.mu.Unlock()
+	if !strings.Contains(customPortConf, "ListenPort = 51888") {
+		t.Fatalf("expected ListenPort = 51888 in deployed WG config, got:\n%s", customPortConf)
+	}
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", adminToken, map[string]any{
+		"nodeId":        nodeID,
+		"asn":           "AS4242422098",
+		"localWgPort":   51888,
+		"wgEndpoint":    "198.51.100.98:51820",
+		"wgPubKey":      peerPub,
+		"linkLocalIpv6": "fe80::2098",
+	})
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 for duplicate localWgPort on same node, got %d", code)
+	}
+	// 清理该测试 Peer 以避免影响后续单 Peer 数量断言.
+	code, _ = doJSONRequest(t, srv, http.MethodDelete, "/api/v1/peers/delete", adminToken, map[string]any{
+		"peerId": adminPortPeerID,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("cleanup admin custom-port peer failed: code=%d", code)
+	}
+
 	// 1c. 普通用户申请 Peer (自定义 persistentKeepalive=30): 应进入待审核状态 (isPassed=false), 不得写入节点配置文件.
 	filesBeforePeerAdd := len(mockSSH.writtenFiles)
 	code, addPeerResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{

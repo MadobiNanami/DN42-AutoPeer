@@ -153,9 +153,25 @@ func (b *BaseSQL) CreatePeer(peer *Peer) (*Peer, error) {
 		return nil, err
 	}
 
-	port, err := allocateFreePort(tx, peer.NodeID, portStart, portEnd)
-	if err != nil {
-		return nil, err
+	var port int
+	if peer.LocalWGPort > 0 {
+		var portUsed int
+		if err := tx.QueryRow(
+			`SELECT COUNT(*) FROM peers WHERE node_id = ? AND local_wg_port = ? AND status != 'suspended'`,
+			peer.NodeID, peer.LocalWGPort,
+		).Scan(&portUsed); err != nil {
+			return nil, fmt.Errorf("failed to check WireGuard port conflict: %w", err)
+		}
+		if portUsed > 0 {
+			return nil, ErrPortInUse
+		}
+		port = peer.LocalWGPort
+	} else {
+		allocated, allocErr := allocateFreePort(tx, peer.NodeID, portStart, portEnd)
+		if allocErr != nil {
+			return nil, allocErr
+		}
+		port = allocated
 	}
 
 	// 构造唯一且不超过 15 字符的 Linux WireGuard 接口名.

@@ -189,6 +189,7 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 		ASN                 auth.FlexASN `json:"asn"`
 		WGEndpoint          string       `json:"wgEndpoint"`
 		WGPubKey            string       `json:"wgPubKey"`
+		LocalWGPort         *int         `json:"localWgPort"`
 		IPv4                string       `json:"ipv4"`
 		IPv6                string       `json:"ipv6"`
 		LinkLocalIPv6       string       `json:"linkLocalIpv6"`
@@ -286,10 +287,24 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 	}
 
 	isAdmin := auth.Role(user.Role) == auth.RoleAdmin
+	customPort := 0
+	if req.LocalWGPort != nil && *req.LocalWGPort != 0 {
+		if !isAdmin {
+			writeError(w, http.StatusForbidden, "only administrators can specify a custom WireGuard listen port")
+			return
+		}
+		if *req.LocalWGPort < 1 || *req.LocalWGPort > 65535 {
+			writeError(w, http.StatusBadRequest, "localWgPort must be between 1 and 65535")
+			return
+		}
+		customPort = *req.LocalWGPort
+	}
+
 	created, err := s.db.CreatePeer(&database.Peer{
 		UserID:              user.ID,
 		NodeID:              node.ID,
 		ASN:                 asn,
+		LocalWGPort:         customPort,
 		PeerWGEndpoint:      req.WGEndpoint,
 		PeerWGPubKey:        req.WGPubKey,
 		PeerIPv4:            req.IPv4,
@@ -306,7 +321,7 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "peer for this ASN already exists on the selected node")
 		case errors.Is(err, database.ErrPeerConflict):
 			writeError(w, http.StatusConflict, err.Error())
-		case errors.Is(err, database.ErrNodeUnavailable), errors.Is(err, database.ErrNodeFull), errors.Is(err, database.ErrPortExhausted):
+		case errors.Is(err, database.ErrNodeUnavailable), errors.Is(err, database.ErrNodeFull), errors.Is(err, database.ErrPortExhausted), errors.Is(err, database.ErrPortInUse):
 			writeError(w, http.StatusConflict, err.Error())
 		default:
 			postLog.Error(fmt.Sprintf("failed to create peer record: %v", err))

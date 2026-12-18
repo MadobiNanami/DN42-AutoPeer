@@ -27,6 +27,8 @@ var (
 	ErrNodeFull = errors.New("target node has reached maximum peer capacity")
 	// ErrPortExhausted 表示目标节点可用 WireGuard 端口池已耗尽.
 	ErrPortExhausted = errors.New("no available WireGuard port in node port range")
+	// ErrPortInUse 表示指定的 WireGuard 监听端口已被该节点上的其他 Peer 占用.
+	ErrPortInUse = errors.New("WireGuard listen port is already in use on this node")
 	// ErrPeerConflict 表示对端 Tunnel IP 或 Link-Local 地址与节点或同节点其他 Peer 冲突.
 	ErrPeerConflict = errors.New("peer tunnel address conflicts with node or another peer on the same node")
 )
