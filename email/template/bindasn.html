@@ -36,8 +36,11 @@
             </td>
           </tr>
           <tr>
-            <td style="padding:16px 28px;background-color:#f6f8fa;border-top:1px solid #d4dee7;font-size:12px;color:#526475;">
-              {{ site_name }} &mdash; {{ domain }}
+            <td style="padding:16px 28px;background-color:#f6f8fa;border-top:1px solid #d4dee7;font-size:12px;line-height:1.6;color:#526475;">
+              <div>{{ site_name }} &mdash; {{ domain }}</div>
+              <div style="margin-top:4px;font-size:11px;color:#6c7e90;">
+                Powered by <strong>{{ software_name }}</strong> v{{ software_version }} (build {{ software_build_ver }}) &middot; &copy; {{ year }} {{ software_developer }}
+              </div>
             </td>
           </tr>
         </table>

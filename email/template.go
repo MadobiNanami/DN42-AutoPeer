@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
+
+	"autopeer/global"
 )
 
 //go:embed template/*.html
@@ -26,8 +30,16 @@ func RenderTemplate(templateName string, vars map[string]string) (string, error)
 		return "", fmt.Errorf("embedded email template %s not found: %w", name, err)
 	}
 
-	// 兼容 verivacation_code 与 verification_code 两种变量名写法.
-	merged := make(map[string]string, len(vars)+2)
+	// 兼容 verivacation_code 与 verification_code 两种变量名写法, 并注入软件版本与版权默认变量.
+	sw := global.GetSoftwareInfo()
+	merged := map[string]string{
+		"software_name":      sw.Name,
+		"software_version":   sw.Version,
+		"software_build_ver": strconv.Itoa(int(sw.BuildVer)),
+		"software_developer": sw.Developer,
+		"software_notes":     sw.Notes,
+		"year":               strconv.Itoa(time.Now().UTC().Year()),
+	}
 	for k, v := range vars {
 		merged[k] = v
 	}

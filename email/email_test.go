@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"autopeer/config"
+	"autopeer/global"
 )
 
 // TestRenderRegisterAndBindASNTemplates 验证 register.html 与 bindasn.html 的动态变量替换与 HTML 转义.
@@ -44,6 +45,32 @@ func TestRenderRegisterAndBindASNTemplates(t *testing.T) {
 	}
 	if !strings.Contains(asnHTML, "AS4242421234") || !strings.Contains(asnHTML, "ALICE-MNT") || !strings.Contains(asnHTML, "445566") {
 		t.Fatalf("rendered bindasn.html missing expected fields")
+	}
+
+	changeHTML, err := RenderTemplate("changeemail.html", map[string]string{
+		"site_name":         "DN42-AutoPeer",
+		"username":          "alice",
+		"email":             "new@dn42.example",
+		"verification_code": "112233",
+		"expire_minutes":    "15",
+		"domain":            "peer.dn42.example",
+	})
+	if err != nil {
+		t.Fatalf("RenderTemplate(changeemail.html) failed: %v", err)
+	}
+
+	sw := global.GetSoftwareInfo()
+	for name, body := range map[string]string{
+		"register.html":    regHTML,
+		"bindasn.html":     asnHTML,
+		"changeemail.html": changeHTML,
+	} {
+		if !strings.Contains(body, "Powered by") ||
+			!strings.Contains(body, sw.Name) ||
+			!strings.Contains(body, sw.Developer) ||
+			!strings.Contains(body, "&copy;") {
+			t.Fatalf("%s missing Powered by or copyright footer: %s", name, body)
+		}
 	}
 
 	// 拒绝路径穿越模板名.
