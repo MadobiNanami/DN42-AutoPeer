@@ -22,11 +22,25 @@ import (
 	"autopeer/security"
 )
 
-// handleSystemInfo 处理公开请求 GET /api/v1/system/info, 返回站点名称与公开域名供前端展示.
+// handleSystemInfo 处理公开请求 GET /api/v1/system/info, 返回站点名称、公开域名及非敏感 OAuth 跳转配置供前端展示.
 func (s *Server) handleSystemInfo(w http.ResponseWriter, _ *http.Request) {
+	clientID := strings.TrimSpace(s.cfg.OAuth.Kioubit.ClientID)
+	clientSecret := strings.TrimSpace(s.cfg.OAuth.Kioubit.ClientSecret)
+	authURL := strings.TrimSpace(s.cfg.OAuth.Kioubit.AuthURL)
+	if authURL == "" {
+		authURL = "https://auth.kioubit.dn42/oauth/authorize"
+	}
 	writeSuccess(w, "", map[string]any{
 		"siteName": s.siteName(),
 		"domain":   s.cfg.Domain,
+		"oauth": map[string]any{
+			"kioubit": map[string]any{
+				"enabled":     clientID != "" && clientSecret != "",
+				"clientId":    clientID,
+				"authUrl":     authURL,
+				"redirectUri": s.cfg.GetOAuthCallbackURL(),
+			},
+		},
 	})
 }
 

@@ -1022,3 +1022,137 @@ func TestUserEditUsername(t *testing.T) {
 		t.Fatalf("expected admin_renamed_user in db, got user=%+v err=%v", reloaded, err)
 	}
 }
+
+type stubCodeOAuthProvider struct {
+	info *auth.OAuthUserInfo
+}
+
+func (p *stubCodeOAuthProvider) GetName() string { return auth.ProviderKioubit }
+
+func (p *stubCodeOAuthProvider) ExchangeAndFetch(_ context.Context, code string) (*auth.OAuthUserInfo, error) {
+	if code == "bad_code" {
+		return nil, fmt.Errorf("invalid authorization code")
+	}
+	return p.info, nil
+}
+
+func (p *stubCodeOAuthProvider) FetchUserInfo(_ context.Context, _ string) (*auth.OAuthUserInfo, error) {
+	return p.info, nil
+}
+
+// TestOAuthSystemInfoAndCodeBindASN 验证 /system/info 公开非敏感 OAuth 跳转参数, 以及 /user/bindAsn 支持通过 OAuth 授权码 code 绑定和同步 ASN.
+func TestOAuthSystemInfoAndCodeBindASN(t *testing.T) {
+	stub := &stubCodeOAuthProvider{
+		info: &auth.OAuthUserInfo{
+			Provider: auth.ProviderKioubit,
+			Sub:      "KIOUBIT-SUB-1",
+			Username: "kioubit_user",
+			Email:    "kioubit@dn42.example",
+			Mntner:   "KIOUBIT-MNT",
+			ASNs:     []int64{4242421111, 4242422222},
+		},
+	}
+	srv := newTestServer(t, stub)
+	srv.cfg.Domain = "https://autopeer.dn42.example"
+	srv.cfg.OAuth.Kioubit.ClientID = "test-client-id"
+	srv.cfg.OAuth.Kioubit.ClientSecret = "super-secret-do-not-leak"
+	srv.cfg.OAuth.Kioubit.AuthURL = "https://auth.kioubit.dn42/oauth/authorize"
+
+	// 1. /api/v1/system/info 公开返回非敏感 Kioubit OAuth 跳转配置且不得泄露 clientSecret.
+	code, infoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/system/info", "", nil)
+	if code != http.StatusOK || !infoResp.Success {
+		t.Fatalf("/system/info failed: code=%d resp=%+v", code, infoResp)
+	}
+	oauthMap := infoResp.Data.(map[string]any)["oauth"].(map[string]any)
+	kioubitMap := oauthMap["kioubit"].(map[string]any)
+	if kioubitMap["enabled"] != true ||
+		kioubitMap["clientId"] != "test-client-id" ||
+		kioubitMap["authUrl"] != "https://auth.kioubit.dn42/oauth/authorize" ||
+		kioubitMap["redirectUri"] != "https://autopeer.dn42.example/oauth/callback" {
+		t.Fatalf("unexpected oauth.kioubit config: %+v", kioubitMap)
+	}
+	if _, leaked := kioubitMap["clientSecret"]; leaked {
+		t.Fatalf("clientSecret must never be exposed in /system/info")
+	}
+
+	mailCap := &testMailCapture{}
+	srv.GetMailer().SetSendHook(mailCap.record)
+	registerAndVerifyUser(t, srv, mailCap, "bindcodeuser", "Password123!", "bindcode@dn42.example")
+	_, loginResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "bindcodeuser",
+		"password": "Password123!",
+	})
+	token := loginResp.Data.(map[string]any)["token"].(string)
+
+	// 2. 通过 OAuth code 绑定单个指定 ASN 成功, 且自动将本地账号关联至 Kioubit OAuth 身份.
+	code, bindResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", token, map[string]any{
+		"method": "oauth",
+		"asn":    4242421111,
+		"code":   "bind_code_single_1",
+		"state":  "state_abc_1",
+	})
+	if code != http.StatusOK || !bindResp.Success {
+		t.Fatalf("single ASN bind via oauth code failed: code=%d resp=%+v", code, bindResp)
+	}
+	bindData := bindResp.Data.(map[string]any)
+	asns := bindData["asns"].([]any)
+	if len(asns) != 1 || bindData["oauthLinked"] != true {
+		t.Fatalf("expected 1 bound ASN and oauthLinked=true after single bind, got %+v", bindData)
+	}
+
+	linkedUser, err := srv.db.GetUserByUsername("bindcodeuser")
+	if err != nil || linkedUser.OAuthProvider != auth.ProviderKioubit || linkedUser.OAuthSub != "KIOUBIT-SUB-1" {
+		t.Fatalf("expected local user to be linked with kioubit oauth identity, got user=%+v err=%v", linkedUser, err)
+	}
+
+	// 关联成功后, 后续直接通过 Kioubit OAuth 登录应直接登录到同一账号而不重复建号.
+	code, oauthLoginResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/oauthLogin", "", map[string]any{
+		"code":  "oauth_login_linked_account_1",
+		"state": "state_login_1",
+	})
+	if code != http.StatusOK || !oauthLoginResp.Success {
+		t.Fatalf("oauthLogin for linked account failed: code=%d resp=%+v", code, oauthLoginResp)
+	}
+	oauthLoginToken := oauthLoginResp.Data.(map[string]any)["token"].(string)
+	code, oauthInfoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", oauthLoginToken, nil)
+	if code != http.StatusOK || int64(oauthInfoResp.Data.(map[string]any)["userId"].(float64)) != linkedUser.ID ||
+		oauthInfoResp.Data.(map[string]any)["oauthProvider"] != auth.ProviderKioubit {
+		t.Fatalf("expected oauthLogin to sign into linked account id=%d, got code=%d resp=%+v", linkedUser.ID, code, oauthInfoResp)
+	}
+
+	// 3. 重放同一授权码应返回 401.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", token, map[string]any{
+		"method": "oauth",
+		"asn":    4242421111,
+		"code":   "bind_code_single_1",
+		"state":  "state_abc_1",
+	})
+	if code != http.StatusUnauthorized {
+		t.Fatalf("replayed oauth code expected 401, got %d", code)
+	}
+
+	// 4. 尝试绑定不属于该 OAuth Maintainer 的 ASN 返回 403.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", token, map[string]any{
+		"method": "oauth",
+		"asn":    4242429999,
+		"code":   "bind_code_unowned_2",
+		"state":  "state_abc_2",
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("unowned ASN expected 403, got %d", code)
+	}
+
+	// 5. 未指定单个 ASN 时通过 OAuth code 全量同步名下全部 ASN.
+	code, syncResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", token, map[string]any{
+		"method": "oauth",
+		"code":   "bind_code_sync_all_3",
+		"state":  "state_abc_3",
+	})
+	if code != http.StatusOK || !syncResp.Success {
+		t.Fatalf("full ASN sync via oauth code failed: code=%d resp=%+v", code, syncResp)
+	}
+	syncedASNs := syncResp.Data.(map[string]any)["asns"].([]any)
+	if len(syncedASNs) != 2 {
+		t.Fatalf("expected 2 synced ASNs, got %+v", syncedASNs)
+	}
+}

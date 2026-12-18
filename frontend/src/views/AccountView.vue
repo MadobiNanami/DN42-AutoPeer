@@ -44,6 +44,10 @@
           <dd class="mono">{{ authState.asns.length }}</dd>
         </div>
         <div class="kv-row">
+          <dt>OAuth provider</dt>
+          <dd class="mono">{{ authState.user.oauthProvider || 'Not linked' }}</dd>
+        </div>
+        <div class="kv-row">
           <dt>Session expires</dt>
           <dd class="mono">{{ formatExpire(authState.expireAt) }}</dd>
         </div>

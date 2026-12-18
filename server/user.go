@@ -427,7 +427,8 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	oauthInfo, err := provider.ExchangeAndFetch(r.Context(), req.Code)
+	oauthCtx := auth.WithOAuthRedirectURL(r.Context(), s.requestOAuthCallbackURL(r))
+	oauthInfo, err := provider.ExchangeAndFetch(oauthCtx, req.Code)
 	if err != nil {
 		postLog.Warning(fmt.Sprintf("oauth2 login verification failed (provider=%s): %v", provider.GetName(), err))
 		writeError(w, http.StatusUnauthorized, fmt.Sprintf("oauth2 verification failed: %v", err))
@@ -565,6 +566,7 @@ func (s *Server) handleUserGetInfo(w http.ResponseWriter, r *http.Request) {
 		"email":         user.Email,
 		"emailVerified": user.EmailVerified,
 		"role":          user.Role,
+		"oauthProvider": user.OAuthProvider,
 		"asns":          buildUserASNViews(asns),
 	})
 }
@@ -1078,6 +1080,109 @@ func (s *Server) handleUserASNChallenge(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+// requestOAuthCallbackURL 优先返回配置推导的 OAuth 回调地址, 未配置 domain 时回退至当前 HTTP 请求来源.
+func (s *Server) requestOAuthCallbackURL(r *http.Request) string {
+	if s.cfg != nil {
+		if cb := strings.TrimSpace(s.cfg.GetOAuthCallbackURL()); cb != "" {
+			return cb
+		}
+	}
+	if r == nil {
+		return ""
+	}
+	host := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
+	if host == "" {
+		host = strings.TrimSpace(r.Host)
+	}
+	if host == "" {
+		return ""
+	}
+	if comma := strings.IndexByte(host, ','); comma > 0 {
+		host = strings.TrimSpace(host[:comma])
+	}
+	scheme := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
+	if comma := strings.IndexByte(scheme, ','); comma > 0 {
+		scheme = strings.TrimSpace(scheme[:comma])
+	}
+	if scheme != "http" && scheme != "https" {
+		if r.TLS != nil {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
+	}
+	return scheme + "://" + host + "/oauth/callback"
+}
+
+// resolveOAuthBindInfo 在 ASN 绑定流程中通过 OAuth2 授权码 (优先) 或 Access Token (向后兼容) 拉取权威 DN42 身份与 ASN 列表.
+func (s *Server) resolveOAuthBindInfo(r *http.Request, providerName, code, state, accessToken string) (*auth.OAuthUserInfo, string, int, string) {
+	provider, pErr := s.oauthRegistry.Get(providerName)
+	if pErr != nil {
+		return nil, "", http.StatusBadRequest, pErr.Error()
+	}
+
+	if code != "" {
+		if err := security.ValidateOAuthParam("code", code); err != nil {
+			return nil, "", http.StatusBadRequest, err.Error()
+		}
+		if state != "" {
+			if err := security.ValidateOAuthParam("state", state); err != nil {
+				return nil, "", http.StatusBadRequest, err.Error()
+			}
+		}
+		if err := s.oauthRegistry.ConsumeCode(provider.GetName(), code); err != nil {
+			postLog.Warning(fmt.Sprintf("rejected replayed oauth code during ASN bind (provider=%s): %v", provider.GetName(), err))
+			return nil, "", http.StatusUnauthorized, err.Error()
+		}
+		oauthCtx := auth.WithOAuthRedirectURL(r.Context(), s.requestOAuthCallbackURL(r))
+		oauthInfo, err := provider.ExchangeAndFetch(oauthCtx, code)
+		if err != nil {
+			return nil, "", http.StatusUnauthorized, fmt.Sprintf("oauth ASN verification failed: %v", err)
+		}
+		return oauthInfo, provider.GetName(), http.StatusOK, ""
+	}
+
+	if accessToken != "" {
+		if err := security.ValidateOAuthParam("oauthAccessToken", accessToken); err != nil {
+			return nil, "", http.StatusBadRequest, err.Error()
+		}
+		oauthInfo, err := provider.FetchUserInfo(r.Context(), accessToken)
+		if err != nil {
+			return nil, "", http.StatusUnauthorized, fmt.Sprintf("oauth ASN verification failed: %v", err)
+		}
+		return oauthInfo, provider.GetName(), http.StatusOK, ""
+	}
+
+	return nil, "", http.StatusBadRequest, "oauth authorization code (or oauthAccessToken) is required for OAuth ASN verification"
+}
+
+// tryLinkUserOAuth 在目标账号尚未绑定第三方 OAuth 身份且外部 sub 未被其他账号占用时, 自动关联 oauth_provider 与 oauth_sub.
+func (s *Server) tryLinkUserOAuth(targetUser *database.User, providerName, sub string) bool {
+	if targetUser == nil {
+		return false
+	}
+	providerName = strings.TrimSpace(providerName)
+	sub = strings.TrimSpace(sub)
+	if providerName == "" || sub == "" {
+		return false
+	}
+	if targetUser.OAuthProvider != "" || targetUser.OAuthSub != "" {
+		return false
+	}
+	if err := s.db.SetUserOAuth(targetUser.ID, providerName, sub); err != nil {
+		if errors.Is(err, database.ErrAlreadyExists) {
+			postLog.Warning(fmt.Sprintf("skipped linking oauth identity (provider=%s sub=%s) to userId=%d: already linked to another account", providerName, sub, targetUser.ID))
+		} else {
+			postLog.Warning(fmt.Sprintf("failed to link oauth identity (provider=%s) to userId=%d: %v", providerName, targetUser.ID, err))
+		}
+		return false
+	}
+	targetUser.OAuthProvider = providerName
+	targetUser.OAuthSub = sub
+	postLog.Info(fmt.Sprintf("linked oauth identity to existing account: userId=%d username=%s provider=%s", targetUser.ID, targetUser.Username, providerName))
+	return true
+}
+
 // handleUserBindASN 处理 POST /api/v1/user/bindAsn 请求, 无论管理员还是普通用户, 绑定 ASN 均强制要求通过 Kioubit OAuth、DN42 Registry E-Mail 或 PGP 签名验证.
 func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
@@ -1087,6 +1192,9 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 		Method           string       `json:"method"`
 		Mntner           string       `json:"mntner"`
 		Provider         string       `json:"provider"`
+		Code             string       `json:"code"`
+		OAuthCode        string       `json:"oauthCode"`
+		State            string       `json:"state"`
 		OAuthAccessToken string       `json:"oauthAccessToken"`
 		ChallengeID      string       `json:"challengeId"`
 		VerificationCode string       `json:"verificationCode"`
@@ -1122,9 +1230,11 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 	}
 
 	isAdmin := auth.Role(user.Role) == auth.RoleAdmin
+	targetUser := user
 	targetUserID := user.ID
 	if isAdmin && req.UserID > 0 && req.UserID != user.ID {
-		if _, err := s.db.GetUserByID(req.UserID); err != nil {
+		loaded, err := s.db.GetUserByID(req.UserID)
+		if err != nil {
 			if errors.Is(err, database.ErrNotFound) {
 				writeError(w, http.StatusNotFound, "target user not found")
 				return
@@ -1132,7 +1242,8 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to query target user")
 			return
 		}
-		targetUserID = req.UserID
+		targetUser = loaded
+		targetUserID = loaded.ID
 	}
 
 	asn := req.ASN.Int64()
@@ -1171,10 +1282,15 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 	}
 
 	method := strings.ToLower(strings.TrimSpace(req.Method))
+	oauthCode := strings.TrimSpace(req.Code)
+	if oauthCode == "" {
+		oauthCode = strings.TrimSpace(req.OAuthCode)
+	}
+	req.State = strings.TrimSpace(req.State)
 	req.OAuthAccessToken = strings.TrimSpace(req.OAuthAccessToken)
 	if method == "" {
 		switch {
-		case req.OAuthAccessToken != "":
+		case oauthCode != "" || req.OAuthAccessToken != "":
 			method = "oauth"
 		case strings.TrimSpace(req.VerificationCode) != "":
 			method = "email"
@@ -1185,43 +1301,32 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 
 	// OAuth 模式且未指定单个 ASN 时, 执行全量多 ASN 原子刷新.
 	if method == "oauth" && asn == 0 {
-		if req.OAuthAccessToken == "" {
-			writeError(w, http.StatusBadRequest, "oauthAccessToken is required for OAuth ASN verification")
-			return
-		}
-		if err := security.ValidateOAuthParam("oauthAccessToken", req.OAuthAccessToken); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		provider, pErr := s.oauthRegistry.Get(req.Provider)
-		if pErr != nil {
-			writeError(w, http.StatusBadRequest, pErr.Error())
-			return
-		}
-		oauthInfo, err := provider.FetchUserInfo(r.Context(), req.OAuthAccessToken)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, fmt.Sprintf("oauth ASN refresh failed: %v", err))
+		oauthInfo, providerName, statusCode, errMsg := s.resolveOAuthBindInfo(r, req.Provider, oauthCode, req.State, req.OAuthAccessToken)
+		if statusCode != http.StatusOK {
+			writeError(w, statusCode, errMsg)
 			return
 		}
 		mntner := req.Mntner
 		if mntner == "" && security.ValidateMntner(oauthInfo.Mntner) == nil {
 			mntner = oauthInfo.Mntner
 		}
-		syncRes, err := s.db.SyncOAuthASNs(targetUserID, mntner, provider.GetName()+"_oauth", auth.NormalizeDN42ASNs(oauthInfo.ASNs))
+		syncRes, err := s.db.SyncOAuthASNs(targetUserID, mntner, providerName+"_oauth", auth.NormalizeDN42ASNs(oauthInfo.ASNs))
 		if err != nil {
 			postLog.Error(fmt.Sprintf("failed to refresh user ASNs via oauth (userId=%d): %v", targetUserID, err))
 			writeError(w, http.StatusInternalServerError, "failed to refresh ASN list")
 			return
 		}
+		oauthLinked := s.tryLinkUserOAuth(targetUser, providerName, oauthInfo.Sub)
 		asns, err := s.db.ListUserASNs(targetUserID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to load ASN list")
 			return
 		}
 		s.recordAudit(user.ID, "user.refresh_asns", "user", targetUserID, true,
-			fmt.Sprintf("provider=%s added=%d updated=%d removed=%d", provider.GetName(), len(syncRes.Added), len(syncRes.Updated), len(syncRes.Removed)))
+			fmt.Sprintf("provider=%s added=%d updated=%d removed=%d oauthLinked=%t", providerName, len(syncRes.Added), len(syncRes.Updated), len(syncRes.Removed), oauthLinked))
 		writeSuccess(w, "ASN list refreshed successfully", map[string]any{
-			"asns": buildUserASNViews(asns),
+			"asns":        buildUserASNViews(asns),
+			"oauthLinked": oauthLinked,
 		})
 		return
 	}
@@ -1233,27 +1338,16 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 
 	// 无论 admin 还是普通用户, 绑定 ASN 均强制要求完成 OAuth / E-Mail / PGP 之一的所有权验证.
 	var (
-		verifiedBy string
-		mntner     = req.Mntner
+		verifiedBy       string
+		mntner           = req.Mntner
+		linkProviderName string
+		linkOAuthSub     string
 	)
 	switch method {
 	case "oauth":
-		if req.OAuthAccessToken == "" {
-			writeError(w, http.StatusBadRequest, "oauthAccessToken is required for OAuth ASN verification")
-			return
-		}
-		if err := security.ValidateOAuthParam("oauthAccessToken", req.OAuthAccessToken); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		provider, pErr := s.oauthRegistry.Get(req.Provider)
-		if pErr != nil {
-			writeError(w, http.StatusBadRequest, pErr.Error())
-			return
-		}
-		oauthInfo, err := provider.FetchUserInfo(r.Context(), req.OAuthAccessToken)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, fmt.Sprintf("oauth ASN verification failed: %v", err))
+		oauthInfo, providerName, statusCode, errMsg := s.resolveOAuthBindInfo(r, req.Provider, oauthCode, req.State, req.OAuthAccessToken)
+		if statusCode != http.StatusOK {
+			writeError(w, statusCode, errMsg)
 			return
 		}
 		matched := false
@@ -1267,7 +1361,9 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "ASN is not owned by the authenticated OAuth maintainer")
 			return
 		}
-		verifiedBy = provider.GetName() + "_oauth"
+		verifiedBy = providerName + "_oauth"
+		linkProviderName = providerName
+		linkOAuthSub = oauthInfo.Sub
 		if mntner == "" && security.ValidateMntner(oauthInfo.Mntner) == nil {
 			mntner = oauthInfo.Mntner
 		}
@@ -1344,6 +1440,11 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	oauthLinked := false
+	if linkProviderName != "" && linkOAuthSub != "" {
+		oauthLinked = s.tryLinkUserOAuth(targetUser, linkProviderName, linkOAuthSub)
+	}
+
 	asns, err := s.db.ListUserASNs(targetUserID)
 	if err != nil {
 		postLog.Error(fmt.Sprintf("failed to list bound ASNs (userId=%d): %v", targetUserID, err))
@@ -1351,11 +1452,12 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.recordAudit(user.ID, "user.bind_asn", "user", targetUserID, true, fmt.Sprintf("asn=%d verifiedBy=%s", asn, verifiedBy))
-	postLog.Info(fmt.Sprintf("ASN bound: operator=%d targetUser=%d asn=%d verifiedBy=%s", user.ID, targetUserID, asn, verifiedBy))
+	s.recordAudit(user.ID, "user.bind_asn", "user", targetUserID, true, fmt.Sprintf("asn=%d verifiedBy=%s oauthLinked=%t", asn, verifiedBy, oauthLinked))
+	postLog.Info(fmt.Sprintf("ASN bound: operator=%d targetUser=%d asn=%d verifiedBy=%s oauthLinked=%t", user.ID, targetUserID, asn, verifiedBy, oauthLinked))
 
 	writeSuccess(w, "ASN bound successfully", map[string]any{
-		"asns": buildUserASNViews(asns),
+		"asns":        buildUserASNViews(asns),
+		"oauthLinked": oauthLinked,
 	})
 }
 

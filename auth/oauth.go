@@ -27,6 +27,25 @@ const (
 	codeReplayTTL   = 10 * time.Minute
 )
 
+type oauthRedirectURLKey struct{}
+
+// WithOAuthRedirectURL 在 context 中附加回退用 redirect_uri, 供未显式配置 domain 时在令牌交换阶段补齐.
+func WithOAuthRedirectURL(ctx context.Context, redirectURL string) context.Context {
+	redirectURL = strings.TrimSpace(redirectURL)
+	if redirectURL == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, oauthRedirectURLKey{}, redirectURL)
+}
+
+func oauthRedirectURLFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(oauthRedirectURLKey{}).(string)
+	return strings.TrimSpace(v)
+}
+
 // OAuthUserInfo 从 OAuth2 提供商解析出的标准化 DN42 身份与 ASN 数据.
 type OAuthUserInfo struct {
 	Provider string
@@ -162,7 +181,13 @@ func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAu
 	}
 
 	oauthCtx := context.WithValue(ctx, oauth2.HTTPClient, c.httpClient)
-	tok, err := c.oauthCfg.Exchange(oauthCtx, code)
+	var exchangeOpts []oauth2.AuthCodeOption
+	if strings.TrimSpace(c.oauthCfg.RedirectURL) == "" {
+		if fallbackRedirect := oauthRedirectURLFromContext(ctx); fallbackRedirect != "" {
+			exchangeOpts = append(exchangeOpts, oauth2.SetAuthURLParam("redirect_uri", fallbackRedirect))
+		}
+	}
+	tok, err := c.oauthCfg.Exchange(oauthCtx, code, exchangeOpts...)
 	if err != nil {
 		var retrieveErr *oauth2.RetrieveError
 		if errors.As(err, &retrieveErr) && retrieveErr.ErrorCode != "" {

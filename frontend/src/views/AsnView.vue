@@ -129,8 +129,16 @@
         {{ formInfo }}
       </div>
 
-      <!-- 方式 1: Kioubit OAuth -->
+      <!-- 方式 1: Kioubit OAuth 一键跳转授权 -->
       <form v-if="verifyMethod === 'oauth'" class="asn-form" @submit.prevent="submitOAuthBind">
+        <div class="notice">
+          Click the button below to sign in on Kioubit OAuth. After authorization, you will be redirected back automatically to bind or sync your DN42 ASNs.
+        </div>
+
+        <div v-if="siteState.loaded && !kioubitOAuth.enabled" class="notice notice-warn">
+          Kioubit OAuth is not configured on this server yet. An administrator can configure the Client ID and Client Secret in System settings, or you can use Registry E-Mail / PGP verification.
+        </div>
+
         <div class="form-grid">
           <div class="field">
             <label class="field-label" for="oauth-asn">AS number (optional)</label>
@@ -140,6 +148,7 @@
               type="text"
               class="input mono"
               placeholder="Leave blank to sync all owned ASNs"
+              :disabled="redirectingOAuth"
             />
           </div>
           <div class="field">
@@ -150,33 +159,31 @@
               type="text"
               class="input mono"
               placeholder="Auto-filled from OAuth profile"
+              :disabled="redirectingOAuth"
             />
           </div>
         </div>
 
-        <div class="field">
-          <label class="field-label" for="oauth-token">Kioubit OAuth access token</label>
-          <input
-            id="oauth-token"
-            v-model.trim="oauthForm.accessToken"
-            type="password"
-            class="input mono"
-            placeholder="Bearer access token issued by Kioubit OAuth"
-            required
-          />
-        </div>
-
         <div class="form-actions">
-          <button type="submit" class="btn btn-primary" :disabled="binding">
+          <button
+            type="submit"
+            class="btn btn-primary"
+            :disabled="redirectingOAuth || !kioubitOAuth.enabled"
+          >
             {{
-              binding
-                ? 'Verifying...'
+              redirectingOAuth
+                ? 'Redirecting to Kioubit OAuth...'
                 : oauthForm.asn
-                  ? 'Verify and bind ASN'
-                  : 'Sync all ASNs from OAuth'
+                  ? 'Continue with Kioubit OAuth to bind ASN'
+                  : 'Continue with Kioubit OAuth to sync ASNs'
             }}
           </button>
         </div>
+
+        <span v-if="kioubitOAuth.enabled" class="field-hint">
+          Redirects to <span class="mono">{{ kioubitOAuth.authUrl }}</span> and returns via GET callback to
+          <span class="mono">{{ kioubitOAuth.redirectUri }}</span>.
+        </span>
       </form>
 
       <!-- 方式 2: DN42 Registry E-Mail 验证码 -->
@@ -366,13 +373,16 @@
 </template>
 
 <script setup>
-import { ref, reactive } from 'vue'
+import { computed, ref, reactive } from 'vue'
 import { userApi } from '../api/user.js'
 import { authState, fetchCurrentUser, updateBoundAsns } from '../utils/auth.js'
+import { getKioubitOAuthConfig, startKioubitOAuth } from '../utils/oauth.js'
+import { siteState } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
 
 const reloading = ref(false)
 const binding = ref(false)
+const redirectingOAuth = ref(false)
 const lookingUp = ref(false)
 const issuingChallenge = ref(false)
 const tableError = ref('')
@@ -397,9 +407,10 @@ const pgpForm = reactive({
 
 const oauthForm = reactive({
   asn: '',
-  mntner: '',
-  accessToken: ''
+  mntner: ''
 })
+
+const kioubitOAuth = computed(() => getKioubitOAuthConfig())
 
 function selectMethod(method) {
   verifyMethod.value = method
@@ -454,29 +465,21 @@ async function lookupRegistry() {
   }
 }
 
-// 通过 Kioubit OAuth Access Token 绑定单个或全量刷新 ASN.
-async function submitOAuthBind() {
+// 跳转到 Kioubit OAuth 登录授权页, 授权后由 GET 回调 /oauth/callback 自动完成 ASN 绑定或全量同步.
+function submitOAuthBind() {
   formError.value = ''
   formInfo.value = ''
-  binding.value = true
+  redirectingOAuth.value = true
   try {
-    const payload = {
-      method: 'oauth',
-      oauthAccessToken: oauthForm.accessToken
-    }
-    if (oauthForm.asn) payload.asn = oauthForm.asn
-    if (oauthForm.mntner) payload.mntner = oauthForm.mntner
-
-    const res = await userApi.bindAsn(payload)
-    updateBoundAsns(res.data?.asns || [])
-    pushToast(oauthForm.asn ? 'ASN bound via OAuth' : 'ASN list refreshed via OAuth', 'ok')
-    oauthForm.asn = ''
-    oauthForm.mntner = ''
-    oauthForm.accessToken = ''
+    startKioubitOAuth({
+      mode: 'bind_asn',
+      asn: oauthForm.asn,
+      mntner: oauthForm.mntner,
+      returnTo: '/asns'
+    })
   } catch (err) {
-    formError.value = err.message || 'OAuth ASN verification failed'
-  } finally {
-    binding.value = false
+    redirectingOAuth.value = false
+    formError.value = err.message || 'Failed to start Kioubit OAuth redirect'
   }
 }
 

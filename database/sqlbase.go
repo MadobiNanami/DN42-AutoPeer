@@ -343,6 +343,49 @@ func (b *BaseSQL) SetUserUsername(id int64, username string) error {
 	return nil
 }
 
+// SetUserOAuth 在事务中校验外部身份未被其他账号占用后, 为指定用户绑定 oauth_provider 与 oauth_sub.
+func (b *BaseSQL) SetUserOAuth(id int64, provider, sub string) error {
+	provider = strings.TrimSpace(provider)
+	sub = strings.TrimSpace(sub)
+	if provider == "" || sub == "" {
+		return fmt.Errorf("oauth provider and sub must not be empty")
+	}
+
+	tx, err := b.DB.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var existingCount int64
+	if err := tx.QueryRow(
+		`SELECT COUNT(*) FROM users WHERE oauth_provider = ? AND oauth_sub = ? AND id != ?`,
+		provider, sub, id,
+	).Scan(&existingCount); err != nil {
+		return fmt.Errorf("failed to check existing oauth identity: %w", err)
+	}
+	if existingCount > 0 {
+		return ErrAlreadyExists
+	}
+
+	now := time.Now().UTC()
+	res, err := tx.Exec(
+		`UPDATE users SET oauth_provider = ?, oauth_sub = ?, updated_at = ? WHERE id = ?`,
+		provider, sub, now, id,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update user oauth identity: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err == nil && affected == 0 {
+		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit user oauth update transaction: %w", err)
+	}
+	return nil
+}
+
 // UpdateUser 更新用户的邮箱和/或密码哈希 (为空的字段不修改; 更新邮箱时在事务中校验未被其他账号占用).
 func (b *BaseSQL) UpdateUser(id int64, email, passwordHash string) error {
 	email = strings.TrimSpace(email)

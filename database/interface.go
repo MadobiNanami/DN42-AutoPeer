@@ -26,6 +26,7 @@ type Database interface {
 	ListUsers() ([]User, error)
 	UpdateUser(id int64, email, passwordHash string) error
 	SetUserUsername(id int64, username string) error
+	SetUserOAuth(id int64, provider, sub string) error
 	SetUserEmailVerified(id int64, verified bool) error
 	SetUserRole(id int64, role string) error
 	DeleteUserAndRelatedData(userID int64) ([]Peer, error)

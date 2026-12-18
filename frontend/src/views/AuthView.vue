@@ -106,60 +106,70 @@
             </div>
           </form>
 
-          <!-- Kioubit OAuth: 授权码与状态参数提交 -->
-          <form v-else class="auth-form" @submit.prevent="submitOAuth">
+          <!-- Kioubit OAuth: 一键跳转至 Kioubit 授权登录页, 并在折叠区域保留手动回调兜底 -->
+          <div v-else class="auth-form">
             <div class="notice">
               Users without an existing account will be created automatically.
             </div>
 
-            <div v-if="kioubitAuthorizeUrl" class="oauth-redirect-box">
-              <a :href="kioubitAuthorizeUrl" class="btn btn-primary">
-                Continue with Kioubit OAuth
-              </a>
+            <div v-if="!siteState.loaded" class="notice">
+              Loading Kioubit OAuth configuration...
+            </div>
+
+            <div v-else-if="kioubitOAuth.enabled" class="oauth-redirect-box">
+              <button
+                type="button"
+                class="btn btn-primary"
+                :disabled="redirectingOAuth"
+                @click="beginKioubitLogin"
+              >
+                {{ redirectingOAuth ? 'Redirecting to Kioubit OAuth...' : 'Continue with Kioubit OAuth' }}
+              </button>
               <span class="field-hint">
-                Redirects to auth.kioubit.dn42 and returns to <span class="mono">/oauth/callback</span>.
+                Redirects to <span class="mono">{{ kioubitOAuth.authUrl }}</span> and returns via GET callback to
+                <span class="mono">{{ kioubitOAuth.redirectUri }}</span>.
               </span>
             </div>
 
-            <div v-if="kioubitAuthorizeUrl" class="oauth-divider">
-              <span>Or submit an authorization callback directly</span>
+            <div v-else class="notice notice-warn">
+              Kioubit OAuth is not configured on this server yet. An administrator can configure the Client ID and Client Secret in System settings.
             </div>
 
-            <div class="field">
-              <label class="field-label" for="oauth-code">Authorization code</label>
-              <input
-                id="oauth-code"
-                v-model.trim="oauthForm.code"
-                type="text"
-                class="input mono"
-                placeholder="Paste callback code"
-                required
-              />
-            </div>
+            <details class="oauth-manual-details">
+              <summary class="oauth-manual-summary">Manual callback fallback (code &amp; state)</summary>
+              <form class="auth-form manual-oauth-form" @submit.prevent="submitOAuth">
+                <div class="field">
+                  <label class="field-label" for="oauth-code">Authorization code</label>
+                  <input
+                    id="oauth-code"
+                    v-model.trim="oauthForm.code"
+                    type="text"
+                    class="input mono"
+                    placeholder="Paste callback code"
+                    required
+                  />
+                </div>
 
-            <div class="field">
-              <label class="field-label" for="oauth-state">State parameter</label>
-              <input
-                id="oauth-state"
-                v-model.trim="oauthForm.state"
-                type="text"
-                class="input mono"
-                placeholder="Paste callback state"
-                required
-              />
-            </div>
+                <div class="field">
+                  <label class="field-label" for="oauth-state">State parameter</label>
+                  <input
+                    id="oauth-state"
+                    v-model.trim="oauthForm.state"
+                    type="text"
+                    class="input mono"
+                    placeholder="Paste callback state"
+                    required
+                  />
+                </div>
 
-            <div class="form-actions">
-              <button
-                type="submit"
-                class="btn"
-                :class="kioubitAuthorizeUrl ? 'btn-secondary' : 'btn-primary'"
-                :disabled="submitting"
-              >
-                {{ submitting ? 'Verifying callback...' : 'Complete OAuth sign in' }}
-              </button>
-            </div>
-          </form>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-secondary" :disabled="submitting">
+                    {{ submitting ? 'Verifying callback...' : 'Complete OAuth sign in' }}
+                  </button>
+                </div>
+              </form>
+            </details>
+          </div>
         </div>
 
         <!-- 本地注册表单 -->
@@ -283,6 +293,7 @@ import AuthPlate from '../components/AuthPlate.vue'
 import BaseDialog from '../components/BaseDialog.vue'
 import { userApi } from '../api/user.js'
 import { setSession, fetchCurrentUser } from '../utils/auth.js'
+import { getKioubitOAuthConfig, startKioubitOAuth } from '../utils/oauth.js'
 import { siteState } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
 
@@ -292,6 +303,7 @@ const router = useRouter()
 const activeTab = ref(route.name === 'register' ? 'register' : 'login')
 const loginMethod = ref('account')
 const submitting = ref(false)
+const redirectingOAuth = ref(false)
 const verifying = ref(false)
 const resending = ref(false)
 const errorMessage = ref('')
@@ -324,27 +336,21 @@ const oauthForm = reactive({
   state: ''
 })
 
-const kioubitAuthorizeUrl = computed(() => {
-  const clientId = (import.meta.env.VITE_KIOUBIT_CLIENT_ID || '').trim()
-  if (!clientId) {
-    return ''
-  }
-  const authEndpoint =
-    (import.meta.env.VITE_KIOUBIT_AUTH_URL || '').trim() ||
-    'https://auth.kioubit.dn42/oauth/authorize'
-  const redirectUri = `${window.location.origin}/oauth/callback`
-  const state = crypto.randomUUID ? crypto.randomUUID() : String(Date.now())
-  sessionStorage.setItem('dn42_oauth_state', state)
+const kioubitOAuth = computed(() => getKioubitOAuthConfig())
 
-  const params = new URLSearchParams({
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    response_type: 'code',
-    scope: 'openid profile email dn42',
-    state
-  })
-  return `${authEndpoint}?${params.toString()}`
-})
+function beginKioubitLogin() {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  redirectingOAuth.value = true
+  try {
+    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+    const returnTo = redirect && redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : '/asns'
+    startKioubitOAuth({ mode: 'login', returnTo })
+  } catch (err) {
+    redirectingOAuth.value = false
+    errorMessage.value = err.message || 'Failed to start Kioubit OAuth flow'
+  }
+}
 
 watch(
   () => route.name,
@@ -688,20 +694,24 @@ async function submitOAuth() {
   gap: 8px;
 }
 
-.oauth-divider {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 0.82rem;
-  color: var(--muted);
+.oauth-manual-details {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
 }
 
-.oauth-divider::before,
-.oauth-divider::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background-color: var(--line);
+.oauth-manual-summary {
+  font-size: 0.82rem;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.oauth-manual-summary:hover {
+  color: var(--ink);
+}
+
+.manual-oauth-form {
+  margin-top: 14px;
 }
 
 @media (max-width: 820px) {

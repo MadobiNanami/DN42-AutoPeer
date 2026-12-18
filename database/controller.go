@@ -159,6 +159,20 @@ func (c *Controller) SetUserUsername(id int64, username string) error {
 	return c.db.SetUserUsername(id, username)
 }
 
+// SetUserOAuth 校验输入安全性后为指定用户绑定第三方 OAuth 身份标识 (provider + sub).
+func (c *Controller) SetUserOAuth(id int64, provider, sub string) error {
+	if id <= 0 {
+		return ErrNotFound
+	}
+	if err := security.CheckSQLInjection("oauth_provider", provider); err != nil {
+		return err
+	}
+	if err := security.CheckSQLInjection("oauth_sub", sub); err != nil {
+		return err
+	}
+	return c.db.SetUserOAuth(id, provider, sub)
+}
+
 // SetUserRole 更新指定用户的系统权限角色 (user / admin).
 func (c *Controller) SetUserRole(id int64, role string) error {
 	if id <= 0 {

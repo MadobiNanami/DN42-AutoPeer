@@ -505,7 +505,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { systemApi } from '../api/system.js'
-import { setSiteName } from '../utils/site.js'
+import { setSiteName, loadSiteInfo } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
 
 const loadingSettings = ref(false)
@@ -656,7 +656,7 @@ async function saveSettings() {
     secretConfigured.value = Boolean(s.kioubitClientSecretConfigured)
     settingsForm.kioubitClientSecret = ''
     pushToast('Settings saved', 'ok')
-    await loadAuditLogs()
+    await Promise.all([loadSiteInfo(), loadAuditLogs()])
   } catch (err) {
     settingsError.value = err.message || 'Failed to save settings'
   } finally {

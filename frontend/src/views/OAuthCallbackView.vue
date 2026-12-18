@@ -1,14 +1,14 @@
-<!-- 本页面承接 /oauth/callback 回调路由, 自动向后端提交 code 与 state 完成 OAuth2 登录及 ASN 同步. -->
+<!-- 本页面承接 /oauth/callback GET 回调路由, 按跳转意图自动向后端提交 code 与 state 完成 OAuth2 登录或已登录用户的 ASN 绑定同步. -->
 <template>
   <div class="auth-layout">
     <AuthPlate />
 
     <main class="auth-main">
       <div class="callback-panel">
-        <h1>Kioubit OAuth callback</h1>
+        <h1>{{ headingText }}</h1>
 
         <div v-if="processing" class="notice">
-          Exchanging authorization code and syncing your DN42 ASNs...
+          {{ processingText }}
         </div>
 
         <div v-else-if="errorMessage" class="callback-error">
@@ -16,11 +16,12 @@
             {{ errorMessage }}
           </div>
           <p class="muted">
-            Authorization codes expire quickly and can only be used once. Start the OAuth flow again from the sign in page.
+            Authorization codes expire quickly and can only be used once. Start the Kioubit OAuth flow again from
+            {{ isBindFlow ? 'the Bound ASNs page' : 'the sign in page' }}.
           </p>
           <div>
-            <router-link to="/login" class="btn btn-secondary">
-              Return to sign in
+            <router-link :to="returnPath" class="btn btn-secondary">
+              {{ isBindFlow ? 'Return to Bound ASNs' : 'Return to sign in' }}
             </router-link>
           </div>
         </div>
@@ -30,11 +31,12 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AuthPlate from '../components/AuthPlate.vue'
 import { userApi } from '../api/user.js'
-import { setSession, fetchCurrentUser } from '../utils/auth.js'
+import { authState, setSession, fetchCurrentUser, updateBoundAsns } from '../utils/auth.js'
+import { consumeOAuthFlowState } from '../utils/oauth.js'
 import { pushToast } from '../utils/toast.js'
 
 const route = useRoute()
@@ -42,8 +44,37 @@ const router = useRouter()
 
 const processing = ref(true)
 const errorMessage = ref('')
+const isBindFlow = ref(false)
+const returnPath = ref('/login')
+
+const headingText = computed(() =>
+  isBindFlow.value ? 'Kioubit OAuth ASN verification' : 'Kioubit OAuth callback'
+)
+
+const processingText = computed(() =>
+  isBindFlow.value
+    ? 'Verifying your Kioubit OAuth authorization code and syncing your DN42 ASNs...'
+    : 'Exchanging authorization code and syncing your DN42 ASNs...'
+)
 
 onMounted(async () => {
+  const flow = consumeOAuthFlowState()
+  if (flow?.mode === 'bind_asn') {
+    isBindFlow.value = true
+    returnPath.value = flow.returnTo || '/asns'
+  }
+
+  const oauthError = typeof route.query.error === 'string' ? route.query.error.trim() : ''
+  const oauthErrorDesc =
+    typeof route.query.error_description === 'string' ? route.query.error_description.trim() : ''
+  if (oauthError) {
+    processing.value = false
+    errorMessage.value = oauthErrorDesc
+      ? `Kioubit OAuth authorization failed (${oauthError}): ${oauthErrorDesc}`
+      : `Kioubit OAuth authorization failed: ${oauthError}`
+    return
+  }
+
   const code = typeof route.query.code === 'string' ? route.query.code.trim() : ''
   const state = typeof route.query.state === 'string' ? route.query.state.trim() : ''
   const provider = typeof route.query.provider === 'string' ? route.query.provider.trim() : ''
@@ -54,15 +85,49 @@ onMounted(async () => {
     return
   }
 
-  const expectedState = sessionStorage.getItem('dn42_oauth_state')
-  if (expectedState && expectedState !== state) {
+  if (flow?.state && flow.state !== state) {
     processing.value = false
-    errorMessage.value = 'OAuth state mismatch. Please start sign in again.'
-    sessionStorage.removeItem('dn42_oauth_state')
+    errorMessage.value = 'OAuth state mismatch. Please start the authorization flow again.'
     return
   }
-  sessionStorage.removeItem('dn42_oauth_state')
 
+  // 已登录用户从 Bound ASNs 页发起的授权跳转: 调用 /user/bindAsn 完成 ASN 校验/同步.
+  if (isBindFlow.value) {
+    if (!authState.token) {
+      processing.value = false
+      returnPath.value = '/login'
+      errorMessage.value = 'Your session expired before OAuth verification completed. Please sign in and try again.'
+      return
+    }
+    try {
+      const payload = {
+        method: 'oauth',
+        code,
+        state
+      }
+      if (provider) payload.provider = provider
+      if (flow?.asn) payload.asn = flow.asn
+      if (flow?.mntner) payload.mntner = flow.mntner
+
+      const res = await userApi.bindAsn(payload)
+      const asns = Array.isArray(res.data?.asns) ? res.data.asns : []
+      updateBoundAsns(asns)
+      await fetchCurrentUser()
+      pushToast(
+        flow?.asn
+          ? `ASN verified and bound via Kioubit OAuth`
+          : `Synced ${asns.length} ASN(s) via Kioubit OAuth`,
+        'ok'
+      )
+      await router.replace(flow?.returnTo || '/asns')
+    } catch (err) {
+      errorMessage.value = err.message || 'OAuth ASN verification failed.'
+      processing.value = false
+    }
+    return
+  }
+
+  // 登录流程: 调用 /user/oauthLogin 签发会话令牌并同步名下全部 ASN.
   try {
     const payload = { code, state }
     if (provider) {
@@ -73,7 +138,7 @@ onMounted(async () => {
     await fetchCurrentUser()
     const count = Array.isArray(res.data?.asns) ? res.data.asns.length : 0
     pushToast(`Signed in via Kioubit OAuth (${count} ASN synced)`, 'ok')
-    await router.replace('/asns')
+    await router.replace(flow?.returnTo || '/asns')
   } catch (err) {
     errorMessage.value = err.message || 'OAuth callback verification failed.'
     processing.value = false
