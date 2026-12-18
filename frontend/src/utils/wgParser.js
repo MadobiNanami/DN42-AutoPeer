@@ -49,6 +49,7 @@ export function parseWireGuardPeerConfig(rawText) {
   }
 
   let section = ''
+  let hasIniSections = false
   let fallbackPubKey = ''
 
   for (const rawLine of text.split(/\r?\n/)) {
@@ -70,6 +71,9 @@ export function parseWireGuardPeerConfig(rawText) {
     const secMatch = trimmed.match(/^\[([^\]]+)\]$/)
     if (secMatch) {
       section = secMatch[1].trim().toLowerCase()
+      if (section === 'interface' || section === 'peer') {
+        hasIniSections = true
+      }
       continue
     }
 
@@ -137,6 +141,15 @@ export function parseWireGuardPeerConfig(rawText) {
       }
 
       case 'address':
+        // [Interface] 段下的 Address 是本端边缘节点接口地址, 严禁误解析为对端 Peer 地址.
+        if (section === 'interface') {
+          break
+        }
+        for (const token of value.split(/[,\s]+/)) {
+          classifyAddress(token, result)
+        }
+        break
+
       case 'ipv4':
       case 'ipv6':
       case 'dn42 ipv4':
@@ -144,25 +157,27 @@ export function parseWireGuardPeerConfig(rawText) {
       case 'link-local':
       case 'link-local ipv6':
       case 'linklocal':
+        if (section === 'interface') {
+          break
+        }
         for (const token of value.split(/[,\s]+/)) {
           classifyAddress(token, result)
         }
         break
 
       case 'postup': {
-        // 识别 ip addr add/replace <local> peer <remote>/32 dev %i 中的对端 IPv4.
+        // 仅提取 ip addr add/replace <local> peer <remote> dev %i 中紧跟 peer 之后的对端地址, 避免误抓本端地址.
         const peerV4Match = value.match(/\bpeer\s+(\d+\.\d+\.\d+\.\d+)(?:\/\d{1,2})?\b/i)
         if (peerV4Match) {
           classifyAddress(peerV4Match[1], result)
         }
-        // 仅当粘贴内容明确包含 peer 侧 IPv6 提示且尚未填充时做兜底识别.
-        if (!result.linkLocalIpv6 && /\bpeer\b/i.test(value)) {
-          const llMatch = value.match(LINK_LOCAL_RE)
-          if (llMatch) classifyAddress(llMatch[1], result)
+        const peerLLMatch = value.match(/\bpeer\s+(fe80:[0-9a-f:]+)(?:\/\d{1,3})?\b/i)
+        if (peerLLMatch) {
+          classifyAddress(peerLLMatch[1], result)
         }
-        if (!result.ipv6 && /\bpeer\b/i.test(value)) {
-          const ulaMatch = value.match(ULA_V6_RE)
-          if (ulaMatch) classifyAddress(ulaMatch[1], result)
+        const peerULAMatch = value.match(/\bpeer\s+(fd[0-9a-f]{2}:[0-9a-f:]+)(?:\/\d{1,3})?\b/i)
+        if (peerULAMatch) {
+          classifyAddress(peerULAMatch[1], result)
         }
         break
       }
@@ -177,8 +192,8 @@ export function parseWireGuardPeerConfig(rawText) {
     result.wgPubKey = fallbackPubKey
   }
 
-  // 若未通过键值命中地址但输入极简, 尝试识别单独行里的 Link-Local / ULA / DN42 IPv4.
-  if (!result.ipv4 && !result.ipv6 && !result.linkLocalIpv6) {
+  // 仅当粘贴内容不是标准 [Interface]/[Peer] INI 配置 (例如纯文本对端信息片段) 且未通过键值命中地址时, 才做全文地址兜底识别.
+  if (!hasIniSections && !result.ipv4 && !result.ipv6 && !result.linkLocalIpv6) {
     const ll = text.match(LINK_LOCAL_RE)
     if (ll) classifyAddress(ll[1], result)
     const ula = text.match(ULA_V6_RE)
