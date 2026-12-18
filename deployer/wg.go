@@ -167,18 +167,30 @@ func (d *Deployer) EditWGInterface(ctx context.Context, sshCfg sshclient.Connect
 	}
 
 	lines := strings.Split(raw, "\n")
+	hasListenPort := false
 	hasEndpoint := false
+	interfaceLineIdx := -1
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		switch {
+		case strings.EqualFold(trimmed, "[Interface]"):
+			interfaceLineIdx = i
 		case listenPort > 0 && strings.HasPrefix(trimmed, "ListenPort"):
 			lines[i] = fmt.Sprintf("ListenPort = %d", listenPort)
+			hasListenPort = true
 		case peerEndpoint != "" && strings.HasPrefix(trimmed, "Endpoint"):
 			lines[i] = fmt.Sprintf("Endpoint = %s", peerEndpoint)
 			hasEndpoint = true
 		case allowedIPs != "" && strings.HasPrefix(trimmed, "AllowedIPs"):
 			lines[i] = fmt.Sprintf("AllowedIPs = %s", allowedIPs)
 		}
+	}
+	if listenPort > 0 && !hasListenPort && interfaceLineIdx >= 0 {
+		inserted := make([]string, 0, len(lines)+1)
+		inserted = append(inserted, lines[:interfaceLineIdx+1]...)
+		inserted = append(inserted, fmt.Sprintf("ListenPort = %d", listenPort))
+		inserted = append(inserted, lines[interfaceLineIdx+1:]...)
+		lines = inserted
 	}
 	if peerEndpoint != "" && !hasEndpoint {
 		lines = append(lines, fmt.Sprintf("Endpoint = %s", peerEndpoint))

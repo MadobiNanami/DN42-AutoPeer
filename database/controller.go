@@ -528,6 +528,17 @@ func (c *Controller) UpdatePeerStatus(id int64, status string) (int, error) {
 	return c.db.UpdatePeerStatus(id, status)
 }
 
+// UpdatePeerPortByNodeAndIfName 根据节点 ID 与 WireGuard 接口名同步更新关联 Peer 的本地监听端口 (无对应 Peer 时返回 false, nil).
+func (c *Controller) UpdatePeerPortByNodeAndIfName(nodeID int64, ifName string, listenPort int) (bool, error) {
+	if nodeID <= 0 || listenPort < 1 || listenPort > 65535 {
+		return false, fmt.Errorf("invalid nodeId or listenPort")
+	}
+	if err := security.CheckSQLInjection("if_name", ifName); err != nil {
+		return false, err
+	}
+	return c.db.UpdatePeerPortByNodeAndIfName(nodeID, ifName, listenPort)
+}
+
 // SetPeerPassed 更新 Peer 的管理员审核状态 (is_passed); 通过时激活并确保已分配 WG 端口.
 func (c *Controller) SetPeerPassed(id int64, passed bool) (int, error) {
 	if id <= 0 {

@@ -489,8 +489,31 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		"listenPort":   25001,
 		"peerEndpoint": "198.51.100.31:51820",
 	})
-	if code != http.StatusOK || !wgEditResp.Success {
-		t.Fatalf("wg/edit failed: code=%d resp=%+v", code, wgEditResp)
+	if code != http.StatusOK || !wgEditResp.Success || wgEditResp.Data.(map[string]any)["peerPortSynced"] != false {
+		t.Fatalf("wg/edit on standalone interface failed: code=%d resp=%+v", code, wgEditResp)
+	}
+
+	// 编辑与 Peer 关联的 WireGuard 接口 (dn42_2001) 的 ListenPort, 应同步更新 peers 表中的 local_wg_port.
+	code, wgPeerEditResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/wg/edit", adminToken, map[string]any{
+		"nodeId":     nodeID,
+		"ifName":     "dn42_2001",
+		"listenPort": 20009,
+	})
+	if code != http.StatusOK || !wgPeerEditResp.Success || wgPeerEditResp.Data.(map[string]any)["peerPortSynced"] != true {
+		t.Fatalf("wg/edit on peer interface failed to sync peer port: code=%d resp=%+v", code, wgPeerEditResp)
+	}
+	code, peerInfoAfterWGEdit := doJSONRequest(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/peers/getInfo?peerId=%d", peerID), adminToken, nil)
+	if code != http.StatusOK || int(peerInfoAfterWGEdit.Data.(map[string]any)["peerInfo"].(map[string]any)["localWgPort"].(float64)) != 20009 {
+		t.Fatalf("expected peers.local_wg_port updated to 20009 after wg/edit, got code=%d resp=%+v", code, peerInfoAfterWGEdit)
+	}
+	// 其他接口尝试占用同一节点已分配给 dn42_2001 的端口 20009 应返回 409.
+	code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/wg/edit", adminToken, map[string]any{
+		"nodeId":     nodeID,
+		"ifName":     "wg_ops1",
+		"listenPort": 20009,
+	})
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 when wg/edit conflicts with another peer port, got %d", code)
 	}
 
 	code, wgReloadResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/wg/reload", adminToken, map[string]any{

@@ -12,6 +12,7 @@ import (
 
 	"autopeer/database"
 	"autopeer/deployer"
+	"autopeer/postLog"
 	"autopeer/security"
 	"autopeer/sshclient"
 )
@@ -228,6 +229,18 @@ func (s *Server) handleWGEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.ListenPort > 0 {
+		// 下发前预检该端口是否已被同节点其他活跃 Peer 占用, 避免先改坏远端配置.
+		if nodePeers, listErr := s.db.ListPeers(0, true, node.ID, 0); listErr == nil {
+			for _, p := range nodePeers {
+				if p.IfName != req.IfName && p.Status != "suspended" && p.LocalWGPort == req.ListenPort {
+					writeError(w, http.StatusConflict, database.ErrPortInUse.Error())
+					return
+				}
+			}
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	err := s.deployer.EditWGInterface(ctx, sshCfg, req.IfName, req.ListenPort, strings.TrimSpace(req.PeerEndpoint), strings.TrimSpace(req.AllowedIPs))
 	cancel()
@@ -237,8 +250,27 @@ func (s *Server) handleWGEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.recordAudit(user.ID, "wg.edit", "wg", node.ID, true, fmt.Sprintf("if=%s", req.IfName))
-	writeSuccess(w, "WireGuard interface updated", nil)
+	peerPortSynced := false
+	if req.ListenPort > 0 {
+		synced, syncErr := s.db.UpdatePeerPortByNodeAndIfName(node.ID, req.IfName, req.ListenPort)
+		if syncErr != nil {
+			s.recordAudit(user.ID, "wg.edit", "wg", node.ID, false, fmt.Sprintf("if=%s port=%d peer_sync_err=%v", req.IfName, req.ListenPort, syncErr))
+			if errors.Is(syncErr, database.ErrPortInUse) {
+				writeError(w, http.StatusConflict, syncErr.Error())
+				return
+			}
+			postLog.Error(fmt.Sprintf("failed to sync peer port in database after wg edit (nodeId=%d if=%s port=%d): %v", node.ID, req.IfName, req.ListenPort, syncErr))
+			writeError(w, http.StatusInternalServerError, "WireGuard interface updated, but failed to sync peer port in database")
+			return
+		}
+		peerPortSynced = synced
+	}
+
+	s.recordAudit(user.ID, "wg.edit", "wg", node.ID, true, fmt.Sprintf("if=%s port=%d peerPortSynced=%t", req.IfName, req.ListenPort, peerPortSynced))
+	writeSuccess(w, "WireGuard interface updated", map[string]any{
+		"peerPortSynced": peerPortSynced,
+		"listenPort":     req.ListenPort,
+	})
 }
 
 // handleWGDelete 处理 DELETE /api/v1/wg/delete 请求, 停用并删除节点上指定 WireGuard 接口.

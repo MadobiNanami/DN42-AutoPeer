@@ -459,6 +459,49 @@ func (b *BaseSQL) UpdatePeerStatus(id int64, status string) (int, error) {
 	return nextPort, nil
 }
 
+// UpdatePeerPortByNodeAndIfName 在事务中按 (node_id, if_name) 查找关联 Peer, 校验同节点端口无冲突后更新 local_wg_port.
+func (b *BaseSQL) UpdatePeerPortByNodeAndIfName(nodeID int64, ifName string, listenPort int) (bool, error) {
+	tx, err := b.DB.Begin()
+	if err != nil {
+		return false, fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var peerID int64
+	if err := tx.QueryRow(
+		`SELECT id FROM peers WHERE node_id = ? AND if_name = ? LIMIT 1`,
+		nodeID, strings.TrimSpace(ifName),
+	).Scan(&peerID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to lookup peer by interface: %w", err)
+	}
+
+	var portUsed int
+	if err := tx.QueryRow(
+		`SELECT COUNT(*) FROM peers WHERE node_id = ? AND local_wg_port = ? AND id != ? AND status != 'suspended'`,
+		nodeID, listenPort, peerID,
+	).Scan(&portUsed); err != nil {
+		return false, fmt.Errorf("failed to check peer port conflict: %w", err)
+	}
+	if portUsed > 0 {
+		return false, ErrPortInUse
+	}
+
+	now := time.Now().UTC()
+	if _, err := tx.Exec(
+		`UPDATE peers SET local_wg_port = ?, updated_at = ? WHERE id = ?`,
+		listenPort, now, peerID,
+	); err != nil {
+		return false, fmt.Errorf("failed to update peer local_wg_port: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("failed to commit peer port sync: %w", err)
+	}
+	return true, nil
+}
+
 // SetPeerPassed 在事务中更新 Peer 的 is_passed 审核状态; 审核通过时同步激活并确保已分配空闲 WG 端口.
 func (b *BaseSQL) SetPeerPassed(id int64, passed bool) (int, error) {
 	tx, err := b.DB.Begin()
