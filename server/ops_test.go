@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"autopeer/auth"
+	"autopeer/database"
 	"autopeer/deployer"
 	"autopeer/global"
 	"autopeer/sshclient"
@@ -698,5 +699,109 @@ func TestHealthEndpointPublic(t *testing.T) {
 		int16(swMap["buildVer"].(float64)) != expectedSW.BuildVer ||
 		swMap["notes"] != expectedSW.Notes {
 		t.Fatalf("unexpected softwareInfo section in /health: %+v (expected %+v)", swMap, expectedSW)
+	}
+}
+
+// TestPeerAddAndPassRollbackOnDeployError 验证远端节点部署失败时, 管理员 peers/add 自动删除回滚数据库记录, peers/pass 自动回退为未通过状态, 且均返回 HTTP 502.
+func TestPeerAddAndPassRollbackOnDeployError(t *testing.T) {
+	srv := newTestServer(t, nil)
+	mailCap := &testMailCapture{}
+	srv.GetMailer().SetSendHook(mailCap.record)
+
+	registerAndVerifyUser(t, srv, mailCap, "rbadmin", "AdminPass123!", "rbadmin@dn42.example")
+	registerAndVerifyUser(t, srv, mailCap, "rbuser", "UserPass123!", "rbuser@dn42.example")
+
+	_, adminLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "rbadmin", "password": "AdminPass123!",
+	})
+	adminToken := adminLogin.Data.(map[string]any)["token"].(string)
+
+	_, userLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "rbuser", "password": "UserPass123!",
+	})
+	userToken := userLogin.Data.(map[string]any)["token"].(string)
+
+	// 绑定测试 ASN 给普通用户.
+	rbUser, _ := srv.db.GetUserByUsername("rbuser")
+	_ = srv.db.UpsertUserASN(&database.UserASN{
+		UserID: rbUser.ID, ASN: 4242422426, Mntner: "RB-MNT", VerifiedBy: "admin",
+	})
+
+	// 注入始终失败的 SSH Dialer 以模拟远端部署失败.
+	srv.SetDeployer(deployer.New("", nil, func(_ context.Context, _ sshclient.ConnectConfig) (sshclient.Executor, error) {
+		return nil, fmt.Errorf("simulated ssh dial timeout")
+	}))
+
+	_, keyResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/utils/sshKey/generate", adminToken, map[string]any{
+		"algorithm": "ed25519", "comment": "rb-node", "saveAsManaged": true,
+	})
+	sshKeyID := keyResp.Data.(map[string]any)["sshKeyId"].(string)
+
+	nodePub := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	nodePriv := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	peerPub := base64.StdEncoding.EncodeToString([]byte("fedcba9876543210fedcba9876543210"))
+
+	code, addNodeResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/nodes/add", adminToken, map[string]any{
+		"name":           "uslax01",
+		"region":         "US-LAX",
+		"sshHost":        "203.0.113.60",
+		"sshPort":        22,
+		"sshUser":        "root",
+		"sshKeyId":       sshKeyID,
+		"dn42Asn":        "AS4242421000",
+		"localDn42Ipv4":  "172.22.100.1",
+		"localDn42Ipv6":  "fd42:1000::1",
+		"localLinkLocal": "fe80::1000",
+		"wgPubKey":       nodePub,
+		"wgPrivKey":      nodePriv,
+		"portRangeStart": 22000,
+		"portRangeEnd":   22999,
+		"maxPeers":       50,
+		"autoInitBird":   false,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("nodes/add failed: code=%d resp=%+v", code, addNodeResp)
+	}
+	nodeID := int64(addNodeResp.Data.(map[string]any)["nodeId"].(float64))
+
+	// 1. 管理员直接添加 Peer 时若远端下发失败, 必须返回 502 并回滚删除数据库记录 (不得残留 error Peer).
+	code, failAddResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", adminToken, map[string]any{
+		"nodeId":        nodeID,
+		"asn":           "AS4242422426",
+		"localWgPort":   22426,
+		"wgEndpoint":    "198.51.100.20:51820",
+		"wgPubKey":      peerPub,
+		"linkLocalIpv6": "fe80::2426",
+	})
+	if code != http.StatusBadGateway || failAddResp.Success {
+		t.Fatalf("expected 502 on failed peer deploy, got code=%d resp=%+v", code, failAddResp)
+	}
+	peersAfterFailAdd, err := srv.db.ListPeers(0, true, nodeID, 0)
+	if err != nil || len(peersAfterFailAdd) != 0 {
+		t.Fatalf("expected peer row rolled back from DB after deploy failure, got %+v err=%v", peersAfterFailAdd, err)
+	}
+
+	// 2. 普通用户申请 Peer 成功落库 (isPassed=false), 管理员 Pass 时若远端部署失败, 必须返回 502 且回退为 isPassed=false / status=pending.
+	code, reqResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{
+		"nodeId":        nodeID,
+		"asn":           "AS4242422426",
+		"wgEndpoint":    "198.51.100.20:51820",
+		"wgPubKey":      peerPub,
+		"linkLocalIpv6": "fe80::2426",
+	})
+	if code != http.StatusOK || !reqResp.Success {
+		t.Fatalf("user peer request failed: code=%d resp=%+v", code, reqResp)
+	}
+	pendingPeerID := int64(reqResp.Data.(map[string]any)["peerId"].(float64))
+
+	code, failPassResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/pass", adminToken, map[string]any{
+		"peerId": pendingPeerID,
+	})
+	if code != http.StatusBadGateway || failPassResp.Success {
+		t.Fatalf("expected 502 on failed peer pass deploy, got code=%d resp=%+v", code, failPassResp)
+	}
+	reloadedPeer, err := srv.db.GetPeerByID(pendingPeerID)
+	if err != nil || reloadedPeer.IsPassed || reloadedPeer.Status != "pending" {
+		t.Fatalf("expected peer rolled back to isPassed=false status=pending after pass deploy failure, got %+v err=%v", reloadedPeer, err)
 	}
 }

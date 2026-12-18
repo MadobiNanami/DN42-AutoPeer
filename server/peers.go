@@ -353,29 +353,48 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	deployStatus := "deployed"
-	birdOutput := ""
 	sshCfg, cfgErr := s.buildNodeSSHConfig(node)
 	if cfgErr != nil {
-		deployStatus = "error"
-		birdOutput = cfgErr.Error()
-		_, _ = s.db.UpdatePeerStatus(created.ID, "error")
-	} else {
-		deployCtx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		depRes, depErr := s.deployer.DeployPeer(deployCtx, sshCfg, node, created)
-		cancel()
-		if depRes != nil {
-			deployStatus = depRes.DeployStatus
-			birdOutput = depRes.BirdCheckOutput
+		if _, delErr := s.db.DeletePeer(created.ID); delErr != nil {
+			postLog.Error(fmt.Sprintf("failed to rollback peer %d after SSH config error: %v", created.ID, delErr))
 		}
-		if depErr != nil {
-			deployStatus = "error"
-			_, _ = s.db.UpdatePeerStatus(created.ID, "error")
-			postLog.Warning(fmt.Sprintf("peer created (id=%d asn=%d) but remote deploy failed: %v", created.ID, created.ASN, depErr))
-		}
+		s.recordAudit(user.ID, "peer.create", "peer", created.ID, false,
+			fmt.Sprintf("node=%s asn=%d port=%d err=%v", node.Name, created.ASN, created.LocalWGPort, cfgErr))
+		postLog.Error(fmt.Sprintf("peer creation rolled back (ssh config error): id=%d node=%s asn=%d port=%d err=%v",
+			created.ID, node.Name, created.ASN, created.LocalWGPort, cfgErr))
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to prepare node SSH config: %v", cfgErr))
+		return
 	}
 
-	s.recordAudit(user.ID, "peer.create", "peer", created.ID, deployStatus == "deployed",
+	deployCtx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	depRes, depErr := s.deployer.DeployPeer(deployCtx, sshCfg, node, created)
+	cancel()
+	deployStatus := "deployed"
+	birdOutput := ""
+	if depRes != nil {
+		deployStatus = depRes.DeployStatus
+		birdOutput = depRes.BirdCheckOutput
+	}
+	if depErr != nil {
+		if _, delErr := s.db.DeletePeer(created.ID); delErr != nil {
+			postLog.Error(fmt.Sprintf("failed to rollback peer %d after remote deploy failure: %v", created.ID, delErr))
+		}
+		errDetail := depErr.Error()
+		if birdOutput != "" && !strings.Contains(errDetail, birdOutput) {
+			errDetail = fmt.Sprintf("%s (%s)", errDetail, birdOutput)
+		}
+		s.recordAudit(user.ID, "peer.create", "peer", created.ID, false,
+			fmt.Sprintf("node=%s asn=%d port=%d err=%s", node.Name, created.ASN, created.LocalWGPort, errDetail))
+		postLog.Error(fmt.Sprintf("peer creation rolled back after remote deploy failure: id=%d node=%s asn=%d port=%d err=%s",
+			created.ID, node.Name, created.ASN, created.LocalWGPort, errDetail))
+		writeErrorData(w, http.StatusBadGateway, fmt.Sprintf("failed to deploy peer to node %s: %s", node.Name, errDetail), map[string]any{
+			"deployStatus":    "error",
+			"birdCheckOutput": birdOutput,
+		})
+		return
+	}
+
+	s.recordAudit(user.ID, "peer.create", "peer", created.ID, true,
 		fmt.Sprintf("node=%s asn=%d port=%d deployStatus=%s", node.Name, created.ASN, created.LocalWGPort, deployStatus))
 	postLog.Info(fmt.Sprintf("peer created: id=%d node=%s asn=%d port=%d status=%s", created.ID, node.Name, created.ASN, created.LocalWGPort, deployStatus))
 
@@ -694,34 +713,48 @@ func (s *Server) handlePeersPass(w http.ResponseWriter, r *http.Request) {
 	peer.Status = "active"
 	peer.LocalWGPort = newPort
 
-	deployStatus := "deployed"
-	birdOutput := ""
 	sshCfg, cfgErr := s.buildNodeSSHConfig(node)
 	if cfgErr != nil {
-		deployStatus = "error"
-		birdOutput = cfgErr.Error()
-		peer.Status = "error"
-		_, _ = s.db.UpdatePeerStatus(peer.ID, "error")
-	} else {
-		deployCtx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		depRes, depErr := s.deployer.DeployPeer(deployCtx, sshCfg, node, peer)
-		cancel()
-		if depRes != nil {
-			deployStatus = depRes.DeployStatus
-			birdOutput = depRes.BirdCheckOutput
+		if _, revErr := s.db.SetPeerPassed(peer.ID, false); revErr != nil {
+			postLog.Error(fmt.Sprintf("failed to rollback peer %d pass status after SSH config error: %v", peer.ID, revErr))
 		}
-		if depErr != nil {
-			deployStatus = "error"
-			if birdOutput == "" {
-				birdOutput = depErr.Error()
-			}
-			peer.Status = "error"
-			_, _ = s.db.UpdatePeerStatus(peer.ID, "error")
-			postLog.Warning(fmt.Sprintf("peer passed (id=%d asn=%d) but remote deploy failed: %v", peer.ID, peer.ASN, depErr))
-		}
+		s.recordAudit(user.ID, "peer.pass", "peer", peer.ID, false,
+			fmt.Sprintf("node=%s asn=%d port=%d err=%v", node.Name, peer.ASN, peer.LocalWGPort, cfgErr))
+		postLog.Error(fmt.Sprintf("peer pass rolled back (ssh config error): operator=%d peerId=%d node=%s asn=%d err=%v",
+			user.ID, peer.ID, node.Name, peer.ASN, cfgErr))
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to prepare node SSH config: %v", cfgErr))
+		return
 	}
 
-	s.recordAudit(user.ID, "peer.pass", "peer", peer.ID, deployStatus == "deployed",
+	deployCtx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	depRes, depErr := s.deployer.DeployPeer(deployCtx, sshCfg, node, peer)
+	cancel()
+	deployStatus := "deployed"
+	birdOutput := ""
+	if depRes != nil {
+		deployStatus = depRes.DeployStatus
+		birdOutput = depRes.BirdCheckOutput
+	}
+	if depErr != nil {
+		if _, revErr := s.db.SetPeerPassed(peer.ID, false); revErr != nil {
+			postLog.Error(fmt.Sprintf("failed to rollback peer %d pass status after deploy failure: %v", peer.ID, revErr))
+		}
+		errDetail := depErr.Error()
+		if birdOutput != "" && !strings.Contains(errDetail, birdOutput) {
+			errDetail = fmt.Sprintf("%s (%s)", errDetail, birdOutput)
+		}
+		s.recordAudit(user.ID, "peer.pass", "peer", peer.ID, false,
+			fmt.Sprintf("node=%s asn=%d port=%d err=%s", node.Name, peer.ASN, peer.LocalWGPort, errDetail))
+		postLog.Error(fmt.Sprintf("peer pass rolled back after remote deploy failure: operator=%d peerId=%d node=%s asn=%d port=%d err=%s",
+			user.ID, peer.ID, node.Name, peer.ASN, peer.LocalWGPort, errDetail))
+		writeErrorData(w, http.StatusBadGateway, fmt.Sprintf("failed to deploy peer to node %s: %s", node.Name, errDetail), map[string]any{
+			"deployStatus":    "error",
+			"birdCheckOutput": birdOutput,
+		})
+		return
+	}
+
+	s.recordAudit(user.ID, "peer.pass", "peer", peer.ID, true,
 		fmt.Sprintf("node=%s asn=%d port=%d deployStatus=%s", node.Name, peer.ASN, peer.LocalWGPort, deployStatus))
 	postLog.Info(fmt.Sprintf("peer passed by admin: operator=%d peerId=%d node=%s asn=%d port=%d deployStatus=%s",
 		user.ID, peer.ID, node.Name, peer.ASN, peer.LocalWGPort, deployStatus))
