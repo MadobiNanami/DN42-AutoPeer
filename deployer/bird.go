@@ -82,10 +82,18 @@ type BirdNodeParams struct {
 	LocalMirrorDir string
 }
 
+// BirdInitOptions 控制节点初始化时的原有配置备份策略.
+type BirdInitOptions struct {
+	ForceBackup          bool // 兼容旧逻辑: 将既有 /etc/bird 备份到 /etc/bird.bak.<timestamp>
+	BackupExistingConfig bool // 向导逻辑: 若非空则将 /etc/bird 与 /etc/wireguard 分别备份到 /etc/bird.bak 与 /etc/wireguard.bak
+}
+
 // BirdInitResult 记录一次节点 BIRD 2 初始化部署的返回结果.
 type BirdInitResult struct {
 	BirdInitialized bool   `json:"birdInitialized"`
 	BackupPath      string `json:"backupPath"`
+	BirdBackupPath  string `json:"birdBackupPath,omitempty"`
+	WGBackupPath    string `json:"wgBackupPath,omitempty"`
 	BirdCheckOutput string `json:"birdCheckOutput"`
 }
 
@@ -189,6 +197,13 @@ func (d *Deployer) RenderBirdConfigs(params BirdNodeParams) (map[string][]byte, 
 
 // InitNodeBird 渲染并原子化部署 BIRD 2 基础配置至目标节点 (备份 -> SFTP 写入 -> bird -p 预检 -> 失败回滚 / 成功重载), 保留既有 peers 与 ibgp 配置.
 func (d *Deployer) InitNodeBird(ctx context.Context, sshCfg sshclient.ConnectConfig, params BirdNodeParams, forceBackup bool) (*BirdInitResult, error) {
+	return d.InitNodeBirdWithOptions(ctx, sshCfg, params, BirdInitOptions{
+		ForceBackup: forceBackup,
+	})
+}
+
+// InitNodeBirdWithOptions 按指定备份选项原子化部署 BIRD 2 基础配置 (支持按用户确认将 /etc/bird 与 /etc/wireguard 备份到 /etc/{name}.bak).
+func (d *Deployer) InitNodeBirdWithOptions(ctx context.Context, sshCfg sshclient.ConnectConfig, params BirdNodeParams, opts BirdInitOptions) (*BirdInitResult, error) {
 	rendered, err := d.RenderBirdConfigs(params)
 	if err != nil {
 		return nil, err
@@ -200,7 +215,60 @@ func (d *Deployer) InitNodeBird(ctx context.Context, sshCfg sshclient.ConnectCon
 	}
 	defer exec.Close()
 
-	// 确保远端基础目录以及 peers / ibgp 子目录存在.
+	result := &BirdInitResult{}
+	rollbackPath := ""
+	tempRollback := false
+
+	// 1. 按需执行用户确认的持久化目录备份 (/etc/bird -> /etc/bird.bak, /etc/wireguard -> /etc/wireguard.bak) 或旧版时间戳备份.
+	if opts.BackupExistingConfig {
+		birdOut, _, _ := exec.Run(ctx, `sh -c 'if [ -d /etc/bird ] && [ -n "$(ls -A /etc/bird 2>/dev/null)" ]; then echo "NONEMPTY"; fi'`)
+		if strings.TrimSpace(birdOut) == "NONEMPTY" {
+			if out, errOut, cpErr := exec.Run(ctx, "rm -rf /etc/bird.bak && cp -a /etc/bird /etc/bird.bak"); cpErr != nil {
+				return nil, fmt.Errorf("failed to backup /etc/bird to /etc/bird.bak: %v (%s %s)", cpErr, out, errOut)
+			}
+			result.BirdBackupPath = "/etc/bird.bak"
+			result.BackupPath = "/etc/bird.bak"
+			rollbackPath = "/etc/bird.bak"
+		}
+
+		wgOut, _, _ := exec.Run(ctx, `sh -c 'if [ -d /etc/wireguard ] && [ -n "$(ls -A /etc/wireguard 2>/dev/null)" ]; then echo "NONEMPTY"; fi'`)
+		if strings.TrimSpace(wgOut) == "NONEMPTY" {
+			if out, errOut, cpErr := exec.Run(ctx, "rm -rf /etc/wireguard.bak && cp -a /etc/wireguard /etc/wireguard.bak"); cpErr != nil {
+				return nil, fmt.Errorf("failed to backup /etc/wireguard to /etc/wireguard.bak: %v (%s %s)", cpErr, out, errOut)
+			}
+			result.WGBackupPath = "/etc/wireguard.bak"
+		}
+	} else if opts.ForceBackup {
+		_, _, existsErr := exec.Run(ctx, "test -f /etc/bird/bird.conf")
+		if existsErr == nil {
+			backupPath := fmt.Sprintf("/etc/bird.bak.%s", time.Now().UTC().Format("20060102_150405"))
+			if out, errOut, cpErr := exec.Run(ctx, fmt.Sprintf("cp -a /etc/bird %s", backupPath)); cpErr != nil {
+				return nil, fmt.Errorf("failed to backup existing /etc/bird to %s: %v (%s %s)", backupPath, cpErr, out, errOut)
+			}
+			result.BackupPath = backupPath
+			result.BirdBackupPath = backupPath
+			rollbackPath = backupPath
+		}
+	}
+
+	// 即使用户未勾选持久化备份, 仍在 /tmp 创建一次性临时回滚副本, 预检失败时安全回滚、成功后清理.
+	if rollbackPath == "" {
+		_, _, existsErr := exec.Run(ctx, "test -f /etc/bird/bird.conf")
+		if existsErr == nil {
+			tmpBak := fmt.Sprintf("/tmp/autopeer_bird_init_%d", time.Now().UTC().UnixNano())
+			if _, _, cpErr := exec.Run(ctx, fmt.Sprintf("cp -a /etc/bird %s", tmpBak)); cpErr == nil {
+				rollbackPath = tmpBak
+				tempRollback = true
+			}
+		}
+	}
+	cleanupTempRollback := func() {
+		if tempRollback && rollbackPath != "" {
+			_, _, _ = exec.Run(ctx, fmt.Sprintf("rm -rf %s", rollbackPath))
+		}
+	}
+
+	// 2. 确保远端基础目录以及 peers / ibgp 子目录存在.
 	requiredDirs := []string{
 		"/etc/bird",
 		"/etc/bird/dn42",
@@ -209,25 +277,12 @@ func (d *Deployer) InitNodeBird(ctx context.Context, sshCfg sshclient.ConnectCon
 	}
 	for _, dir := range requiredDirs {
 		if err := exec.MkdirAll(dir); err != nil {
+			cleanupTempRollback()
 			return nil, fmt.Errorf("failed to create remote directory %s: %w", dir, err)
 		}
 	}
 
-	result := &BirdInitResult{}
-
-	// 下发前备份既有 /etc/bird 配置, 便于预检失败时原子回滚.
-	if forceBackup {
-		_, _, existsErr := exec.Run(ctx, "test -f /etc/bird/bird.conf")
-		if existsErr == nil {
-			backupPath := fmt.Sprintf("/etc/bird.bak.%s", time.Now().UTC().Format("20060102_150405"))
-			if out, errOut, cpErr := exec.Run(ctx, fmt.Sprintf("cp -a /etc/bird %s", backupPath)); cpErr != nil {
-				return nil, fmt.Errorf("failed to backup existing /etc/bird to %s: %v (%s %s)", backupPath, cpErr, out, errOut)
-			}
-			result.BackupPath = backupPath
-		}
-	}
-
-	// 按固定顺序通过 SFTP 写入渲染文件, 不触碰 dn42/peers/*.conf 与 dn42/ibgp/*.conf.
+	// 3. 按固定顺序通过 SFTP 写入渲染文件, 不触碰 dn42/peers/*.conf 与 dn42/ibgp/*.conf.
 	paths := make([]string, 0, len(rendered))
 	for rel := range rendered {
 		paths = append(paths, rel)
@@ -237,12 +292,13 @@ func (d *Deployer) InitNodeBird(ctx context.Context, sshCfg sshclient.ConnectCon
 	for _, rel := range paths {
 		remotePath := path.Join("/etc/bird", rel)
 		if err := exec.WriteFile(remotePath, rendered[rel], 0644); err != nil {
-			rollbackBirdConfig(ctx, exec, result.BackupPath)
+			rollbackBirdConfig(ctx, exec, rollbackPath)
+			cleanupTempRollback()
 			return result, fmt.Errorf("failed to write remote file %s: %w", remotePath, err)
 		}
 	}
 
-	// 执行 bird -p 语法与语义预检; 失败时立即恢复备份, 严禁带错重载.
+	// 4. 执行 bird -p 语法与语义预检; 失败时立即恢复备份, 严禁带错重载.
 	checkOut, checkErrOut, checkErr := exec.Run(ctx, "bird -p -c /etc/bird/bird.conf 2>&1")
 	combinedCheck := strings.TrimSpace(strings.TrimSpace(checkOut) + " " + strings.TrimSpace(checkErrOut))
 	if combinedCheck == "" && checkErr == nil {
@@ -252,11 +308,14 @@ func (d *Deployer) InitNodeBird(ctx context.Context, sshCfg sshclient.ConnectCon
 
 	if checkErr != nil {
 		postLog.Warning(fmt.Sprintf("bird pre-check failed on node %s, rolling back: %s", params.Name, combinedCheck))
-		rollbackBirdConfig(ctx, exec, result.BackupPath)
+		rollbackBirdConfig(ctx, exec, rollbackPath)
+		cleanupTempRollback()
 		return result, fmt.Errorf("bird configuration pre-check failed: %s", combinedCheck)
 	}
 
-	// 预检通过后热重载 BIRD (若服务尚未启动则按节点 Init System 适配启动并开启自启).
+	cleanupTempRollback()
+
+	// 5. 预检通过后热重载 BIRD (若服务尚未启动则按节点 Init System 适配启动并开启自启).
 	if reloadOut, reloadErrOut, reloadErr := exec.Run(ctx, "birdc configure 2>&1"); reloadErr != nil {
 		startCmd := BuildStartBirdCommand(params.InitSystem, params.BirdService)
 		startOut, startErrOut, startErr := exec.Run(ctx, startCmd)
@@ -266,7 +325,7 @@ func (d *Deployer) InitNodeBird(ctx context.Context, sshCfg sshclient.ConnectCon
 		}
 	}
 
-	// 下发并重载成功后, 在本地持久化完全一致的 BIRD 配置镜像, 供后续参数编辑按原文区间精确替换并同步.
+	// 6. 下发并重载成功后, 在本地持久化完全一致的 BIRD 配置镜像, 供后续参数编辑按原文区间精确替换并同步.
 	if params.LocalMirrorDir != "" {
 		if mirrorErr := SaveLocalBirdMirror(params.LocalMirrorDir, rendered); mirrorErr != nil {
 			postLog.Warning(fmt.Sprintf("bird initialized on node %s but failed to save local config mirror: %v", params.Name, mirrorErr))

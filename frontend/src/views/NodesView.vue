@@ -134,17 +134,33 @@
       </div>
     </section>
 
-    <!-- 新增 / 编辑边缘节点弹出对话框 -->
+    <!-- 新增边缘节点三步向导弹出对话框 -->
+    <BaseDialog
+      v-model="addWizardVisible"
+      title="Add edge node"
+      subtitle="Verify SSH reachability, configure or import DN42 BIRD settings, and initialize the edge router."
+      max-width="880px"
+      @close="closeAddWizard"
+    >
+      <NodeAddWizard
+        v-if="addWizardVisible"
+        @node-created="handleWizardNodeCreated"
+        @finished="handleWizardFinished"
+        @cancel="closeAddWizard"
+      />
+    </BaseDialog>
+
+    <!-- 编辑边缘节点弹出对话框 -->
     <BaseDialog
       v-model="formVisible"
-      :title="editingNode ? `Edit node: ${editingNode.name}` : 'Add edge node'"
+      :title="editingNode ? `Edit node: ${editingNode.name}` : 'Edit edge node'"
       subtitle="SSH connections use public-key authentication only. Select a managed key configured in SSH Key Configuration."
       max-width="880px"
       @close="closeForm"
     >
       <NodeFormPanel
-        v-if="formVisible"
-        :key="editingNode ? editingNode.id : 'new'"
+        v-if="formVisible && editingNode"
+        :key="editingNode.id"
         :initial-node="editingNode"
         in-dialog
         @saved="handleFormSaved"
@@ -315,6 +331,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import BaseDialog from '../components/BaseDialog.vue'
+import NodeAddWizard from '../components/NodeAddWizard.vue'
 import NodeFormPanel from '../components/NodeFormPanel.vue'
 import { nodesApi } from '../api/nodes.js'
 import { isAdmin } from '../utils/auth.js'
@@ -325,6 +342,8 @@ const loading = ref(false)
 const errorMessage = ref('')
 const selectedNode = ref(null)
 
+const addWizardVisible = ref(false)
+const wizardCreatedNodeId = ref(0)
 const formVisible = ref(false)
 const editingNode = ref(null)
 const pendingDeleteId = ref(null)
@@ -405,10 +424,29 @@ function handleInspectDialogChange(open) {
   }
 }
 
-// 打开新增节点表单.
+// 打开三步式新增节点向导对话框.
 function openAddForm() {
-  editingNode.value = null
-  formVisible.value = true
+  wizardCreatedNodeId.value = 0
+  addWizardVisible.value = true
+}
+
+function handleWizardNodeCreated(nodeId) {
+  wizardCreatedNodeId.value = nodeId || 0
+}
+
+async function closeAddWizard() {
+  const hadCreated = wizardCreatedNodeId.value > 0
+  addWizardVisible.value = false
+  wizardCreatedNodeId.value = 0
+  if (hadCreated) {
+    await loadNodes()
+  }
+}
+
+async function handleWizardFinished() {
+  addWizardVisible.value = false
+  wizardCreatedNodeId.value = 0
+  await loadNodes()
 }
 
 // 加载节点完整信息并打开编辑表单.

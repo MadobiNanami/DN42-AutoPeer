@@ -430,6 +430,17 @@ func (c *Controller) CreatePeer(peer *Peer) (*Peer, error) {
 	return c.db.CreatePeer(peer)
 }
 
+// ImportPeer 校验输入安全性后导入节点已有 Peer 记录 (保留原接口名与监听端口).
+func (c *Controller) ImportPeer(peer *Peer) (*Peer, error) {
+	if err := checkPeerSQLSafety(peer); err != nil {
+		return nil, err
+	}
+	if err := security.ValidateDN42ASN(peer.ASN); err != nil {
+		return nil, err
+	}
+	return c.db.ImportPeer(peer)
+}
+
 // GetPeerByID 根据 Peer ID 查询记录.
 func (c *Controller) GetPeerByID(id int64) (*Peer, error) {
 	if id <= 0 {

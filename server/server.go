@@ -177,6 +177,9 @@ func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodPut, "/nodes/edit", "nodes/edit", false, s.handleNodesEdit)
 	s.registerRoute(http.MethodDelete, "/nodes/delete", "nodes/delete", false, s.handleNodesDelete)
 	s.registerRoute(http.MethodPost, "/nodes/testSsh", "nodes/testSsh", false, s.handleNodesTestSSH)
+	s.registerRoute(http.MethodPost, "/nodes/probeSsh", "nodes/probeSsh", false, s.handleNodesProbeSSH)
+	s.registerRoute(http.MethodPost, "/nodes/probeBird", "nodes/probeBird", false, s.handleNodesProbeBird)
+	s.registerRoute(http.MethodPost, "/nodes/probeDirs", "nodes/probeDirs", false, s.handleNodesProbeDirs)
 	s.registerRoute(http.MethodPost, "/nodes/initBird", "nodes/initBird", false, s.handleNodesInitBird)
 
 	// 工具接口 (utils)

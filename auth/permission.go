@@ -40,13 +40,16 @@ var permissionManifest = map[string]Role{
 	"user/asnChallenge":      RoleUser,
 
 	// 节点管理 (nodes)
-	"nodes/list":     RoleNone,
-	"nodes/getInfo":  RoleUser,
-	"nodes/add":      RoleAdmin,
-	"nodes/edit":     RoleAdmin,
-	"nodes/delete":   RoleAdmin,
-	"nodes/testSsh":  RoleAdmin,
-	"nodes/initBird": RoleAdmin,
+	"nodes/list":      RoleNone,
+	"nodes/getInfo":   RoleUser,
+	"nodes/add":       RoleAdmin,
+	"nodes/edit":      RoleAdmin,
+	"nodes/delete":    RoleAdmin,
+	"nodes/testSsh":   RoleAdmin,
+	"nodes/probeSsh":  RoleAdmin,
+	"nodes/probeBird": RoleAdmin,
+	"nodes/probeDirs": RoleAdmin,
+	"nodes/initBird":  RoleAdmin,
 
 	// Peer 管理 (peers)
 	"peers/list":           RoleUser,

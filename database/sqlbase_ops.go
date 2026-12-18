@@ -201,6 +201,104 @@ func (b *BaseSQL) CreatePeer(peer *Peer) (*Peer, error) {
 	return &created, nil
 }
 
+// ImportPeer 在事务中导入节点上已有的 DN42 Peer 记录, 优先保留原有的接口名与 WireGuard 监听端口.
+func (b *BaseSQL) ImportPeer(peer *Peer) (*Peer, error) {
+	tx, err := b.DB.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var (
+		portStart int
+		portEnd   int
+	)
+	if err := tx.QueryRow(
+		`SELECT port_range_start, port_range_end FROM nodes WHERE id = ?`,
+		peer.NodeID,
+	).Scan(&portStart, &portEnd); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("failed to load node for peer import: %w", err)
+	}
+
+	var dupASNCount int
+	if err := tx.QueryRow(
+		`SELECT COUNT(*) FROM peers WHERE node_id = ? AND asn = ?`,
+		peer.NodeID, peer.ASN,
+	).Scan(&dupASNCount); err != nil {
+		return nil, fmt.Errorf("failed to check duplicate peer ASN on node: %w", err)
+	}
+	if dupASNCount > 0 {
+		return nil, ErrAlreadyExists
+	}
+
+	if err := checkPeerAddressConflict(tx, peer.NodeID, 0, peer.PeerIPv4, peer.PeerIPv6, peer.PeerLinkLocal); err != nil {
+		return nil, err
+	}
+
+	port := peer.LocalWGPort
+	if port > 0 {
+		var portUsed int
+		if err := tx.QueryRow(
+			`SELECT COUNT(*) FROM peers WHERE node_id = ? AND local_wg_port = ? AND status != 'suspended'`,
+			peer.NodeID, port,
+		).Scan(&portUsed); err == nil && portUsed > 0 {
+			port = 0
+		}
+	}
+	if port <= 0 {
+		if allocated, allocErr := allocateFreePort(tx, peer.NodeID, portStart, portEnd); allocErr == nil {
+			port = allocated
+		}
+	}
+
+	ifName := strings.TrimSpace(peer.IfName)
+	if ifName == "" {
+		ifName = fmt.Sprintf("dn42_%04d", peer.ASN%10000)
+	}
+	var dupIf int
+	if err := tx.QueryRow(
+		`SELECT COUNT(*) FROM peers WHERE node_id = ? AND if_name = ?`,
+		peer.NodeID, ifName,
+	).Scan(&dupIf); err == nil && dupIf > 0 {
+		return nil, ErrAlreadyExists
+	}
+
+	now := time.Now().UTC()
+	res, err := tx.Exec(
+		`INSERT INTO peers (
+			user_id, node_id, asn, if_name, local_wg_port, peer_wg_endpoint, peer_wg_pubkey,
+			peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, status,
+			last_active_at, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		peer.UserID, peer.NodeID, peer.ASN, ifName, port, peer.PeerWGEndpoint, peer.PeerWGPubKey,
+		peer.PeerIPv4, peer.PeerIPv6, peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MPBGP, peer.ExtendedNextHop, "active",
+		now, now, now,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to import peer: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch imported peer id: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("failed to commit peer import: %w", err)
+	}
+
+	imported := *peer
+	imported.ID = id
+	imported.IfName = ifName
+	imported.LocalWGPort = port
+	imported.Status = "active"
+	imported.LastActiveAt = now
+	imported.CreatedAt = now
+	imported.UpdatedAt = now
+	return &imported, nil
+}
+
 // GetPeerByID 根据 Peer ID 查询单条会话详情.
 func (b *BaseSQL) GetPeerByID(id int64) (*Peer, error) {
 	row := b.DB.QueryRow(`SELECT `+peerSelectColumns+` FROM peers WHERE id = ?`, id)

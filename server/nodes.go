@@ -891,12 +891,195 @@ func (s *Server) handleNodesTestSSH(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleNodesInitBird 处理 POST /api/v1/nodes/initBird 请求, 使用 ./template/bird 原子下发并重载节点 BIRD 2 配置.
+// resolveAdHocNodeSSHConfig 从向导传入的 SSH 参数 (或已有 nodeId) 解析仅公钥认证的 SSH 连接配置.
+func (s *Server) resolveAdHocNodeSSHConfig(nodeID int64, sshHost string, sshPort int, sshUser, sshKeyID, sshPassword string) (sshclient.ConnectConfig, int, string) {
+	if strings.TrimSpace(sshPassword) != "" {
+		return sshclient.ConnectConfig{}, http.StatusBadRequest, "ssh password authentication is strictly forbidden; use sshKeyId"
+	}
+	if nodeID > 0 {
+		n, err := s.db.GetNodeByID(nodeID)
+		if err != nil {
+			if errors.Is(err, database.ErrNotFound) {
+				return sshclient.ConnectConfig{}, http.StatusNotFound, "node not found"
+			}
+			return sshclient.ConnectConfig{}, http.StatusInternalServerError, "failed to load node"
+		}
+		cfg, cfgErr := s.buildNodeSSHConfig(n)
+		if cfgErr != nil {
+			return sshclient.ConnectConfig{}, http.StatusBadRequest, cfgErr.Error()
+		}
+		return cfg, http.StatusOK, ""
+	}
+
+	sshHost = strings.TrimSpace(sshHost)
+	sshUser = strings.TrimSpace(sshUser)
+	sshKeyID = strings.TrimSpace(sshKeyID)
+	if sshPort == 0 {
+		sshPort = 22
+	}
+	for _, vErr := range []error{
+		security.ValidateSSHHost(sshHost),
+		security.ValidateSSHPort(sshPort),
+		security.ValidateSSHUser(sshUser),
+	} {
+		if vErr != nil {
+			return sshclient.ConnectConfig{}, http.StatusBadRequest, vErr.Error()
+		}
+	}
+	if sshKeyID == "" {
+		return sshclient.ConnectConfig{}, http.StatusBadRequest, "sshKeyId is required"
+	}
+
+	keyPath, _, _, _, _, err := s.resolveNodeSSHKey(sshKeyID, "")
+	if err != nil {
+		return sshclient.ConnectConfig{}, http.StatusBadRequest, err.Error()
+	}
+	fullKeyPath, err := sshclient.ResolveManagedKeyPath(s.cfg.UserdataDir, keyPath)
+	if err != nil {
+		return sshclient.ConnectConfig{}, http.StatusInternalServerError, err.Error()
+	}
+	return sshclient.ConnectConfig{
+		Host:        sshHost,
+		Port:        sshPort,
+		User:        sshUser,
+		KeyFilePath: fullKeyPath,
+		Timeout:     15 * time.Second,
+	}, http.StatusOK, ""
+}
+
+// handleNodesProbeSSH 处理 POST /api/v1/nodes/probeSsh 请求, 在添加节点向导第一步测试未入库节点的 SSH 可达性与基础环境.
+func (s *Server) handleNodesProbeSSH(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	var req struct {
+		NodeID      int64  `json:"nodeId"`
+		SSHHost     string `json:"sshHost"`
+		SSHPort     int    `json:"sshPort"`
+		SSHUser     string `json:"sshUser"`
+		SSHKeyID    string `json:"sshKeyId"`
+		SSHPassword string `json:"sshPassword"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	sshCfg, status, errMsg := s.resolveAdHocNodeSSHConfig(req.NodeID, req.SSHHost, req.SSHPort, req.SSHUser, req.SSHKeyID, req.SSHPassword)
+	if status != http.StatusOK {
+		writeError(w, status, errMsg)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
+	exec, err := s.deployer.DialNode(ctx, sshCfg)
+	if err != nil {
+		s.recordAudit(user.ID, "node.probe_ssh", "node", req.NodeID, false, fmt.Sprintf("host=%s err=%v", sshCfg.Host, err))
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("ssh connection failed: %v", err))
+		return
+	}
+	defer exec.Close()
+
+	res, err := sshclient.TestNodeConnectivity(ctx, exec)
+	if err != nil {
+		s.recordAudit(user.ID, "node.probe_ssh", "node", req.NodeID, false, fmt.Sprintf("host=%s err=%v", sshCfg.Host, err))
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("ssh diagnostics failed: %v", err))
+		return
+	}
+
+	sysInfo, _ := deployer.CollectNodeSystemInfo(ctx, exec)
+	s.recordAudit(user.ID, "node.probe_ssh", "node", req.NodeID, true, fmt.Sprintf("host=%s latency=%dms bird=%s wg=%t", sshCfg.Host, res.LatencyMs, res.BirdVersion, res.WGInstalled))
+
+	writeSuccess(w, "node is reachable via SSH", map[string]any{
+		"reachable":       true,
+		"latencyMs":       res.LatencyMs,
+		"birdVersion":     res.BirdVersion,
+		"wgInstalled":     res.WGInstalled,
+		"birdDirWritable": res.BirdDirWritable,
+		"systemInfo":      sysInfo,
+	})
+}
+
+// handleNodesProbeBird 处理 POST /api/v1/nodes/probeBird 请求, 按服务端 BIRD 模板键值与目录结构探测节点已有 BIRD 配置及 DN42 Peer.
+func (s *Server) handleNodesProbeBird(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	var req struct {
+		NodeID      int64  `json:"nodeId"`
+		SSHHost     string `json:"sshHost"`
+		SSHPort     int    `json:"sshPort"`
+		SSHUser     string `json:"sshUser"`
+		SSHKeyID    string `json:"sshKeyId"`
+		SSHPassword string `json:"sshPassword"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	sshCfg, status, errMsg := s.resolveAdHocNodeSSHConfig(req.NodeID, req.SSHHost, req.SSHPort, req.SSHUser, req.SSHKeyID, req.SSHPassword)
+	if status != http.StatusOK {
+		writeError(w, status, errMsg)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+
+	probeRes, err := s.deployer.ProbeNodeBirdConfig(ctx, sshCfg)
+	if err != nil {
+		s.recordAudit(user.ID, "node.probe_bird", "node", req.NodeID, false, fmt.Sprintf("host=%s err=%v", sshCfg.Host, err))
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("failed to probe BIRD configuration: %v", err))
+		return
+	}
+
+	s.recordAudit(user.ID, "node.probe_bird", "node", req.NodeID, true, fmt.Sprintf("host=%s matched=%t peers=%d", sshCfg.Host, probeRes.TemplateMatched, len(probeRes.DetectedPeers)))
+	writeSuccess(w, "BIRD configuration probed", probeRes)
+}
+
+// handleNodesProbeDirs 处理 POST /api/v1/nodes/probeDirs 请求, 探测节点 /etc/bird 与 /etc/wireguard 配置目录是否存在且非空.
+func (s *Server) handleNodesProbeDirs(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	var req struct {
+		NodeID      int64  `json:"nodeId"`
+		SSHHost     string `json:"sshHost"`
+		SSHPort     int    `json:"sshPort"`
+		SSHUser     string `json:"sshUser"`
+		SSHKeyID    string `json:"sshKeyId"`
+		SSHPassword string `json:"sshPassword"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	sshCfg, status, errMsg := s.resolveAdHocNodeSSHConfig(req.NodeID, req.SSHHost, req.SSHPort, req.SSHUser, req.SSHKeyID, req.SSHPassword)
+	if status != http.StatusOK {
+		writeError(w, status, errMsg)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
+	dirsRes, err := s.deployer.ProbeNodeConfigDirs(ctx, sshCfg)
+	if err != nil {
+		s.recordAudit(user.ID, "node.probe_dirs", "node", req.NodeID, false, fmt.Sprintf("host=%s err=%v", sshCfg.Host, err))
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("failed to probe config directories: %v", err))
+		return
+	}
+
+	s.recordAudit(user.ID, "node.probe_dirs", "node", req.NodeID, true, fmt.Sprintf("host=%s birdNonEmpty=%t wgNonEmpty=%t", sshCfg.Host, dirsRes.Bird.NonEmpty, dirsRes.WireGuard.NonEmpty))
+	writeSuccess(w, "configuration directories probed", dirsRes)
+}
+
+// handleNodesInitBird 处理 POST /api/v1/nodes/initBird 请求, 使用 ./template/bird 原子下发并重载节点 BIRD 2 配置, 支持按需备份至 /etc/{name}.bak 与导入已有 DN42 Peer.
 func (s *Server) handleNodesInitBird(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	var req struct {
-		NodeID      int64 `json:"nodeId"`
-		ForceBackup *bool `json:"forceBackup"`
+		NodeID               int64 `json:"nodeId"`
+		ForceBackup          *bool `json:"forceBackup"`
+		BackupExistingConfig *bool `json:"backupExistingConfig"`
+		ImportExistingPeers  bool  `json:"importExistingPeers"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -923,15 +1106,21 @@ func (s *Server) handleNodesInitBird(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	forceBackup := true
-	if req.ForceBackup != nil {
-		forceBackup = *req.ForceBackup
+	opts := deployer.BirdInitOptions{}
+	if req.BackupExistingConfig != nil {
+		opts.BackupExistingConfig = *req.BackupExistingConfig
+	} else {
+		forceBackup := true
+		if req.ForceBackup != nil {
+			forceBackup = *req.ForceBackup
+		}
+		opts.ForceBackup = forceBackup
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 
-	initRes, err := s.deployer.InitNodeBird(ctx, sshCfg, s.nodeBirdParams(n), forceBackup)
+	initRes, err := s.deployer.InitNodeBirdWithOptions(ctx, sshCfg, s.nodeBirdParams(n), opts)
 	if err != nil {
 		detail := err.Error()
 		if initRes != nil && initRes.BirdCheckOutput != "" {
@@ -946,8 +1135,76 @@ func (s *Server) handleNodesInitBird(w http.ResponseWriter, r *http.Request) {
 		postLog.Warning(fmt.Sprintf("BIRD initialized on node %d but failed to update DB flag: %v", n.ID, err))
 	}
 
-	s.recordAudit(user.ID, "node.init_bird", "node", n.ID, true, fmt.Sprintf("backup=%s", initRes.BackupPath))
-	postLog.Info(fmt.Sprintf("BIRD 2 initialized on node: id=%d name=%s backup=%s", n.ID, n.Name, initRes.BackupPath))
+	// 若用户在向导中确认一并导入节点上已有的 DN42 Peer, 则探测并落库至 peers 表 (保留既有接口名与端口).
+	type importedPeerSummary struct {
+		ASN         int64  `json:"asn"`
+		IfName      string `json:"ifName"`
+		LocalWGPort int    `json:"localWgPort"`
+	}
+	importedPeers := make([]importedPeerSummary, 0)
+	skippedPeersCount := 0
+	peerImportWarning := ""
 
-	writeSuccess(w, "BIRD 2 initialized", initRes)
+	if req.ImportExistingPeers {
+		probeRes, probeErr := s.deployer.ProbeNodeBirdConfig(ctx, sshCfg)
+		if probeErr != nil {
+			peerImportWarning = fmt.Sprintf("failed to scan existing peers: %v", probeErr)
+			postLog.Warning(fmt.Sprintf("node %d initialized but existing peer scan failed: %v", n.ID, probeErr))
+		} else if probeRes != nil {
+			for _, dp := range probeRes.DetectedPeers {
+				if security.ValidateDN42ASN(dp.ASN) != nil {
+					skippedPeersCount++
+					continue
+				}
+				if dp.PeerIPv4 == "" && dp.PeerIPv6 == "" && dp.PeerLinkLocal == "" {
+					skippedPeersCount++
+					continue
+				}
+				ifName := strings.TrimSpace(dp.IfName)
+				if security.ValidateWGInterfaceName(ifName) != nil {
+					ifName = fmt.Sprintf("dn42_%04d", dp.ASN%10000)
+				}
+				imported, impErr := s.db.ImportPeer(&database.Peer{
+					UserID:              user.ID,
+					NodeID:              n.ID,
+					ASN:                 dp.ASN,
+					IfName:              ifName,
+					LocalWGPort:         dp.LocalWGPort,
+					PeerWGEndpoint:      strings.TrimSpace(dp.PeerWGEndpoint),
+					PeerWGPubKey:        strings.TrimSpace(dp.PeerWGPubKey),
+					PeerIPv4:            strings.TrimSpace(dp.PeerIPv4),
+					PeerIPv6:            strings.TrimSpace(dp.PeerIPv6),
+					PeerLinkLocal:       strings.TrimSpace(dp.PeerLinkLocal),
+					PersistentKeepalive: dp.PersistentKeepalive,
+					MPBGP:               dp.MPBGP,
+					ExtendedNextHop:     dp.ExtendedNextHop,
+				})
+				if impErr != nil {
+					skippedPeersCount++
+					postLog.Warning(fmt.Sprintf("skipped importing peer AS%d on node %d: %v", dp.ASN, n.ID, impErr))
+					continue
+				}
+				importedPeers = append(importedPeers, importedPeerSummary{
+					ASN:         imported.ASN,
+					IfName:      imported.IfName,
+					LocalWGPort: imported.LocalWGPort,
+				})
+			}
+		}
+	}
+
+	s.recordAudit(user.ID, "node.init_bird", "node", n.ID, true, fmt.Sprintf("backup=%s wgBackup=%s importedPeers=%d skippedPeers=%d", initRes.BirdBackupPath, initRes.WGBackupPath, len(importedPeers), skippedPeersCount))
+	postLog.Info(fmt.Sprintf("BIRD 2 initialized on node: id=%d name=%s birdBackup=%s wgBackup=%s importedPeers=%d", n.ID, n.Name, initRes.BirdBackupPath, initRes.WGBackupPath, len(importedPeers)))
+
+	writeSuccess(w, "BIRD 2 initialized", map[string]any{
+		"birdInitialized":    initRes.BirdInitialized,
+		"backupPath":         initRes.BackupPath,
+		"birdBackupPath":     initRes.BirdBackupPath,
+		"wgBackupPath":       initRes.WGBackupPath,
+		"birdCheckOutput":    initRes.BirdCheckOutput,
+		"importedPeersCount": len(importedPeers),
+		"skippedPeersCount":  skippedPeersCount,
+		"importedPeers":      importedPeers,
+		"peerImportWarning":  peerImportWarning,
+	})
 }

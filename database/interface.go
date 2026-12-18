@@ -51,6 +51,7 @@ type Database interface {
 	DeleteNode(nodeID int64) (string, error)
 
 	CreatePeer(peer *Peer) (*Peer, error)
+	ImportPeer(peer *Peer) (*Peer, error)
 	GetPeerByID(id int64) (*Peer, error)
 	ListPeers(userID int64, isAdmin bool, nodeID, asn int64) ([]Peer, error)
 	UpdatePeer(peer *Peer) error
