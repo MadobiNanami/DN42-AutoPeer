@@ -148,6 +148,28 @@ func (c *Controller) SetUserEmailVerified(id int64, verified bool) error {
 	return c.db.SetUserEmailVerified(id, verified)
 }
 
+// SetUserUsername 校验输入安全性后更新指定用户的用户名.
+func (c *Controller) SetUserUsername(id int64, username string) error {
+	if id <= 0 {
+		return ErrNotFound
+	}
+	if err := security.CheckSQLInjection("username", username); err != nil {
+		return err
+	}
+	return c.db.SetUserUsername(id, username)
+}
+
+// SetUserRole 更新指定用户的系统权限角色 (user / admin).
+func (c *Controller) SetUserRole(id int64, role string) error {
+	if id <= 0 {
+		return ErrNotFound
+	}
+	if err := security.CheckSQLInjection("role", role); err != nil {
+		return err
+	}
+	return c.db.SetUserRole(id, role)
+}
+
 // DeleteUserAndRelatedData 删除用户及其所有关联 Peer 和 ASN 绑定记录.
 func (c *Controller) DeleteUserAndRelatedData(userID int64) ([]Peer, error) {
 	if userID <= 0 {

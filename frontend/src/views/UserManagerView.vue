@@ -1,4 +1,4 @@
-<!-- 本页面为管理员专属 User Manager 页面, 以列表形式展示全量用户账号、邮箱认证状态、来源及已绑定的 DN42 ASN / Maintainer / 验证方式. -->
+<!-- 本页面为管理员专属 User Manager 页面, 以列表形式展示全量用户账号、邮箱认证状态、来源及绑定 ASN, 并提供管理员编辑与删除弹窗操作. -->
 <template>
   <div class="page-stack">
     <section class="section-block">
@@ -6,7 +6,7 @@
         <div>
           <h1>User Manager</h1>
           <p class="muted">
-            View all registered accounts, email verification status, authentication origin, and bound DN42 ASNs.
+            View and manage all registered accounts, email verification status, roles, authentication origin, and bound DN42 ASNs.
           </p>
         </div>
         <button
@@ -68,12 +68,16 @@
               <th>Creator</th>
               <th>ASN / Maintainer / Verified By</th>
               <th>Created At (UTC)</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="u in filteredUsers" :key="u.id">
               <td class="mono muted">#{{ u.id }}</td>
-              <td class="mono strong-cell">{{ u.username }}</td>
+              <td class="mono strong-cell">
+                <span>{{ u.username }}</span>
+                <span v-if="isSelf(u)" class="badge self-tag">you</span>
+              </td>
               <td class="mono">{{ u.email || '—' }}</td>
               <td>
                 <span class="badge" :class="u.emailVerified ? 'badge-ok' : 'badge-warn'">
@@ -98,23 +102,222 @@
                 <span v-else class="muted">—</span>
               </td>
               <td class="mono muted time-cell">{{ formatTime(u.createdAt) }}</td>
+              <td>
+                <div class="row-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-compact"
+                    @click="openEditDialog(u)"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-ghost-danger"
+                    @click="openDeleteDialog(u)"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
+
+    <!-- 编辑用户弹出对话框 -->
+    <BaseDialog
+      v-model="editDialog.open"
+      :title="editDialog.user ? `Edit user: ${editDialog.user.username}` : 'Edit user'"
+      :subtitle="editDialog.user ? `User ID #${editDialog.user.id}` : ''"
+      max-width="520px"
+      :persistent="editDialog.saving"
+      @close="resetEditDialog"
+    >
+      <form v-if="editDialog.user" class="dialog-form" @submit.prevent="submitEditUser">
+        <div v-if="editDialog.error" class="notice notice-error" role="alert">
+          {{ editDialog.error }}
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="um-edit-username">Username</label>
+          <input
+            id="um-edit-username"
+            v-model.trim="editForm.username"
+            type="text"
+            class="input mono"
+            minlength="3"
+            maxlength="64"
+            placeholder="username"
+            :disabled="editDialog.saving"
+            required
+          />
+          <span class="field-hint">
+            3–64 characters: letters, digits, '_', '.', or '-', starting with a letter or digit.
+          </span>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="um-edit-email">Email address</label>
+          <input
+            id="um-edit-email"
+            v-model.trim="editForm.email"
+            type="email"
+            class="input mono"
+            placeholder="noc@example.dn42"
+            :disabled="editDialog.saving || isEditingSelf"
+          />
+          <span v-if="isEditingSelf" class="field-hint">
+            To change your own email address with verification code, use the
+            <router-link to="/account" @click="resetEditDialog">Account</router-link> page.
+          </span>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="um-edit-role">Role</label>
+          <select
+            id="um-edit-role"
+            v-model="editForm.role"
+            class="input"
+            :disabled="editDialog.saving"
+          >
+            <option value="user">user</option>
+            <option value="admin">admin</option>
+          </select>
+        </div>
+
+        <label class="check-row">
+          <input
+            v-model="editForm.emailVerified"
+            type="checkbox"
+            :disabled="editDialog.saving"
+          />
+          <span>Email verified</span>
+        </label>
+
+        <div v-if="isEditingSelf" class="field">
+          <label class="field-label" for="um-edit-old-pw">Current password (required if setting a new password)</label>
+          <input
+            id="um-edit-old-pw"
+            v-model="editForm.oldPassword"
+            type="password"
+            class="input"
+            autocomplete="current-password"
+            :disabled="editDialog.saving"
+          />
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="um-edit-new-pw">New password (optional)</label>
+          <input
+            id="um-edit-new-pw"
+            v-model="editForm.newPassword"
+            type="password"
+            class="input"
+            autocomplete="new-password"
+            placeholder="Leave blank to keep current password (min 8 chars)"
+            minlength="8"
+            :disabled="editDialog.saving"
+          />
+          <span class="field-hint">
+            Changing a user's password or role revokes all active tokens for that account.
+          </span>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" :disabled="editDialog.saving">
+            {{ editDialog.saving ? 'Saving...' : 'Save changes' }}
+          </button>
+          <button type="button" class="btn btn-secondary" :disabled="editDialog.saving" @click="resetEditDialog">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </BaseDialog>
+
+    <!-- 删除用户二次确认对话框 -->
+    <ConfirmDialog
+      v-model="deleteDialog.open"
+      :title="deleteDialog.user ? `Delete user ${deleteDialog.user.username}` : 'Delete user'"
+      :message="
+        deleteDialog.user
+          ? `Permanently delete user ${deleteDialog.user.username} (#${deleteDialog.user.id}), unbind all their DN42 ASNs, and remove all their peers? This action cannot be undone.`
+          : ''
+      "
+      confirm-text="Delete user"
+      loading-text="Deleting..."
+      variant="danger"
+      :loading="deleteDialog.loading"
+      :confirm-disabled="isDeletingSelf && !deleteDialog.password"
+      :error="deleteDialog.error"
+      @confirm="executeDeleteUser"
+      @cancel="resetDeleteDialog"
+    >
+      <div v-if="isDeletingSelf" class="field">
+        <label class="field-label" for="um-del-pw">Current password (required to delete your own account)</label>
+        <input
+          id="um-del-pw"
+          v-model="deleteDialog.password"
+          type="password"
+          class="input"
+          autocomplete="current-password"
+          :disabled="deleteDialog.loading"
+          required
+          @keyup.enter="deleteDialog.password && !deleteDialog.loading && executeDeleteUser()"
+        />
+      </div>
+    </ConfirmDialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import BaseDialog from '../components/BaseDialog.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { userApi } from '../api/user.js'
+import { authState, clearSession, fetchCurrentUser } from '../utils/auth.js'
+import { pushToast } from '../utils/toast.js'
+
+const router = useRouter()
 
 const users = ref([])
 const loading = ref(false)
 const errorMessage = ref('')
 const searchQuery = ref('')
 const roleFilter = ref('')
+
+const editDialog = reactive({
+  open: false,
+  user: null,
+  saving: false,
+  error: ''
+})
+
+const editForm = reactive({
+  username: '',
+  email: '',
+  role: 'user',
+  emailVerified: false,
+  oldPassword: '',
+  newPassword: ''
+})
+
+const deleteDialog = reactive({
+  open: false,
+  user: null,
+  password: '',
+  loading: false,
+  error: ''
+})
+
+const isEditingSelf = computed(() => Boolean(editDialog.user && editDialog.user.id === authState.user?.userId))
+const isDeletingSelf = computed(() => Boolean(deleteDialog.user && deleteDialog.user.id === authState.user?.userId))
+
+function isSelf(u) {
+  return u.id === authState.user?.userId
+}
 
 const filteredUsers = computed(() => {
   const q = searchQuery.value.toLowerCase()
@@ -177,6 +380,138 @@ async function loadUsers() {
   }
 }
 
+function openEditDialog(u) {
+  editDialog.user = u
+  editDialog.error = ''
+  editDialog.saving = false
+  editForm.username = u.username || ''
+  editForm.email = u.email || ''
+  editForm.role = u.role || 'user'
+  editForm.emailVerified = Boolean(u.emailVerified)
+  editForm.oldPassword = ''
+  editForm.newPassword = ''
+  editDialog.open = true
+}
+
+function resetEditDialog() {
+  if (editDialog.saving) return
+  editDialog.open = false
+  editDialog.user = null
+  editDialog.error = ''
+  editForm.oldPassword = ''
+  editForm.newPassword = ''
+}
+
+async function submitEditUser() {
+  const target = editDialog.user
+  if (!target) return
+
+  editDialog.error = ''
+  const payload = { userId: target.id }
+  let hasChanges = false
+
+  if (editForm.username && editForm.username !== target.username) {
+    payload.username = editForm.username
+    hasChanges = true
+  }
+  if (!isEditingSelf.value && editForm.email && editForm.email.toLowerCase() !== (target.email || '').toLowerCase()) {
+    payload.email = editForm.email
+    hasChanges = true
+  }
+  if (editForm.role !== target.role) {
+    payload.role = editForm.role
+    hasChanges = true
+  }
+  if (editForm.emailVerified !== Boolean(target.emailVerified)) {
+    payload.emailVerified = editForm.emailVerified
+    hasChanges = true
+  }
+  if (editForm.newPassword) {
+    if (isEditingSelf.value && !editForm.oldPassword) {
+      editDialog.error = 'Current password is required to change your own password.'
+      return
+    }
+    payload.newPassword = editForm.newPassword
+    if (editForm.oldPassword) {
+      payload.oldPassword = editForm.oldPassword
+    }
+    hasChanges = true
+  }
+
+  if (!hasChanges) {
+    editDialog.error = 'No changes to save.'
+    return
+  }
+
+  const selfTokenRevoked = isEditingSelf.value && (Boolean(payload.newPassword) || Boolean(payload.role))
+
+  editDialog.saving = true
+  try {
+    await userApi.edit(payload)
+    editDialog.saving = false
+    resetEditDialog()
+    if (selfTokenRevoked) {
+      clearSession()
+      pushToast('Your credentials or role changed. Please sign in again.', 'ok', 4500)
+      await router.replace('/login')
+      return
+    }
+    pushToast(`Updated user ${payload.username || target.username}`, 'ok')
+    await loadUsers()
+    if (isSelf(target)) {
+      await fetchCurrentUser()
+    }
+  } catch (err) {
+    editDialog.error = err.message || 'Failed to update user'
+    editDialog.saving = false
+  }
+}
+
+function openDeleteDialog(u) {
+  deleteDialog.user = u
+  deleteDialog.password = ''
+  deleteDialog.error = ''
+  deleteDialog.loading = false
+  deleteDialog.open = true
+}
+
+function resetDeleteDialog() {
+  if (deleteDialog.loading) return
+  deleteDialog.open = false
+  deleteDialog.user = null
+  deleteDialog.password = ''
+  deleteDialog.error = ''
+}
+
+async function executeDeleteUser() {
+  const target = deleteDialog.user
+  if (!target) return
+
+  deleteDialog.loading = true
+  deleteDialog.error = ''
+  try {
+    const payload = { userId: target.id }
+    if (isDeletingSelf.value) {
+      payload.password = deleteDialog.password
+    }
+    await userApi.destroy(payload)
+    const deletedSelf = isDeletingSelf.value
+    deleteDialog.loading = false
+    resetDeleteDialog()
+    if (deletedSelf) {
+      clearSession()
+      pushToast('Account deleted', 'info', 4500)
+      await router.replace('/login')
+      return
+    }
+    pushToast(`Deleted user ${target.username}`, 'ok')
+    await loadUsers()
+  } catch (err) {
+    deleteDialog.error = err.message || 'Failed to delete user'
+    deleteDialog.loading = false
+  }
+}
+
 onMounted(loadUsers)
 </script>
 
@@ -226,6 +561,10 @@ onMounted(loadUsers)
   font-weight: 500;
 }
 
+.self-tag {
+  margin-left: 6px;
+}
+
 .time-cell {
   white-space: nowrap;
   font-size: 0.84rem;
@@ -243,6 +582,40 @@ onMounted(loadUsers)
   align-items: center;
   gap: 8px;
   font-size: 0.84rem;
+}
+
+.row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-compact {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 0.8rem;
+}
+
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 4px;
 }
 
 .badge-warn {

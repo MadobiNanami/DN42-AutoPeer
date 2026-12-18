@@ -1,4 +1,4 @@
-<!-- 本页面展示当前登录用户的账号摘要信息, 并提供带新邮箱验证码校验的联系邮箱修改功能. -->
+<!-- 本页面展示当前登录用户的账号摘要信息, 并提供用户名修改与带新邮箱验证码校验的联系邮箱修改功能. -->
 <template>
   <div class="page-stack">
     <section class="section-block">
@@ -48,6 +48,49 @@
           <dd class="mono">{{ formatExpire(authState.expireAt) }}</dd>
         </div>
       </dl>
+    </section>
+
+    <section class="section-block">
+      <div class="section-head">
+        <div>
+          <h2>Username</h2>
+          <p class="muted">
+            Change your login username. Must be 3–64 characters of letters, digits, '_', '.', or '-', starting with a letter or digit.
+          </p>
+        </div>
+      </div>
+
+      <div v-if="usernameError" class="notice notice-error block-gap" role="alert">
+        {{ usernameError }}
+      </div>
+
+      <form class="profile-form" @submit.prevent="submitUsernameChange">
+        <div class="field">
+          <label class="field-label" for="account-username">Username</label>
+          <input
+            id="account-username"
+            v-model.trim="username"
+            type="text"
+            class="input mono"
+            autocomplete="username"
+            minlength="3"
+            maxlength="64"
+            placeholder="your_username"
+            :disabled="savingUsername"
+            required
+          />
+        </div>
+
+        <div class="form-actions">
+          <button
+            type="submit"
+            class="btn btn-primary"
+            :disabled="savingUsername || !username || username === (authState.user?.username || '')"
+          >
+            {{ savingUsername ? 'Updating...' : 'Update username' }}
+          </button>
+        </div>
+      </form>
     </section>
 
     <section class="section-block">
@@ -152,6 +195,10 @@ import { userApi } from '../api/user.js'
 import { authState, fetchCurrentUser } from '../utils/auth.js'
 import { pushToast } from '../utils/toast.js'
 
+const username = ref(authState.user?.username || '')
+const savingUsername = ref(false)
+const usernameError = ref('')
+
 const email = ref(authState.user?.email || '')
 const sendingCode = ref(false)
 const saving = ref(false)
@@ -164,6 +211,15 @@ const pendingEmail = ref('')
 const verificationCode = ref('')
 const verifyError = ref('')
 const verifyInfo = ref('')
+
+watch(
+  () => authState.user?.username,
+  (val) => {
+    if (typeof val === 'string') {
+      username.value = val
+    }
+  }
+)
 
 watch(
   () => authState.user?.email,
@@ -192,6 +248,28 @@ async function reloadProfile() {
     pushToast(err.message || 'Failed to reload profile', 'error')
   } finally {
     reloading.value = false
+  }
+}
+
+// 提交新的用户名并刷新本地会话用户信息.
+async function submitUsernameChange() {
+  usernameError.value = ''
+  const target = (username.value || '').trim()
+  if (!target) return
+  if (target === (authState.user?.username || '').trim()) {
+    usernameError.value = 'New username must be different from your current username.'
+    return
+  }
+
+  savingUsername.value = true
+  try {
+    await userApi.edit({ username: target })
+    await fetchCurrentUser()
+    pushToast('Username updated', 'ok')
+  } catch (err) {
+    usernameError.value = err.message || 'Failed to update username'
+  } finally {
+    savingUsername.value = false
   }
 }
 

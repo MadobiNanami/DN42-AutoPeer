@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -782,5 +783,242 @@ func TestUserListAdminOnly(t *testing.T) {
 	asns := second["asns"].([]any)
 	if len(asns) != 1 {
 		t.Fatalf("expected 1 bound ASN in user.asns, got %+v", asns)
+	}
+}
+
+// TestAdminEditAndDestroyOtherUsers 验证管理员可通过 /user/edit 与 /user/destroy 管理任意用户, 普通用户越权被拒绝.
+func TestAdminEditAndDestroyOtherUsers(t *testing.T) {
+	srv := newTestServer(t, nil)
+	mailCap := &testMailCapture{}
+	srv.GetMailer().SetSendHook(mailCap.record)
+
+	registerAndVerifyUser(t, srv, mailCap, "bossadmin", "AdminPass123!", "bossadmin@dn42.example")
+	registerAndVerifyUser(t, srv, mailCap, "regularjoe", "MemberPass123!", "regularjoe@dn42.example")
+
+	_, adminLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "bossadmin",
+		"password": "AdminPass123!",
+	})
+	adminToken := adminLogin.Data.(map[string]any)["token"].(string)
+
+	_, memberLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "regularjoe",
+		"password": "MemberPass123!",
+	})
+	memberToken := memberLogin.Data.(map[string]any)["token"].(string)
+
+	adminUser, err := srv.db.GetUserByUsername("bossadmin")
+	if err != nil {
+		t.Fatalf("failed to load bossadmin: %v", err)
+	}
+	memberUser, err := srv.db.GetUserByUsername("regularjoe")
+	if err != nil {
+		t.Fatalf("failed to load regularjoe: %v", err)
+	}
+
+	// 1. 普通用户尝试编辑其他用户、修改自身角色或邮箱验证状态、删除其他用户均应返回 403.
+	code, _ := doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", memberToken, map[string]any{
+		"userId": adminUser.ID,
+		"email":  "hijack@dn42.example",
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("non-admin editing another user expected 403, got %d", code)
+	}
+
+	code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", memberToken, map[string]any{
+		"role": "admin",
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("non-admin escalating role expected 403, got %d", code)
+	}
+
+	code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", memberToken, map[string]any{
+		"emailVerified": false,
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("non-admin changing emailVerified expected 403, got %d", code)
+	}
+
+	code, _ = doJSONRequest(t, srv, http.MethodDelete, "/api/v1/user/destroy", memberToken, map[string]any{
+		"userId": adminUser.ID,
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("non-admin deleting another user expected 403, got %d", code)
+	}
+
+	// 2. 禁止降级系统内最后一名管理员.
+	code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", adminToken, map[string]any{
+		"userId": adminUser.ID,
+		"role":   "user",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("demoting last admin expected 400, got %d", code)
+	}
+
+	// 3. 管理员直接编辑其他用户的邮箱、密码、角色与邮箱验证状态 (无需 emailCode 与 oldPassword).
+	code, resp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", adminToken, map[string]any{
+		"userId":        memberUser.ID,
+		"email":         "joe.new@dn42.example",
+		"newPassword":   "ResetPass456!",
+		"role":          "admin",
+		"emailVerified": false,
+	})
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("admin editing another user failed: code=%d resp=%+v", code, resp)
+	}
+
+	// 修改密码/角色后目标用户旧 Token 必须失效.
+	code, _ = doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", memberToken, nil)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("revoked member token expected 401, got %d", code)
+	}
+
+	updatedMember, err := srv.db.GetUserByID(memberUser.ID)
+	if err != nil {
+		t.Fatalf("failed to reload updated member: %v", err)
+	}
+	if updatedMember.Email != "joe.new@dn42.example" || updatedMember.Role != "admin" || updatedMember.EmailVerified {
+		t.Fatalf("unexpected updated member state: %+v", updatedMember)
+	}
+
+	// 管理员恢复目标用户邮箱验证状态后, 目标用户可使用新密码登录.
+	code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", adminToken, map[string]any{
+		"userId":        memberUser.ID,
+		"emailVerified": true,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("admin re-verifying member email failed: code=%d", code)
+	}
+
+	code, newMemberLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "regularjoe",
+		"password": "ResetPass456!",
+	})
+	if code != http.StatusOK || !newMemberLogin.Success {
+		t.Fatalf("member login with admin-reset password failed: code=%d resp=%+v", code, newMemberLogin)
+	}
+	newMemberToken := newMemberLogin.Data.(map[string]any)["token"].(string)
+
+	// 4. 管理员无需目标用户密码即可删除其他用户, 且其 Token 立即失效.
+	code, resp = doJSONRequest(t, srv, http.MethodDelete, "/api/v1/user/destroy", adminToken, map[string]any{
+		"userId": memberUser.ID,
+	})
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("admin destroying another user failed: code=%d resp=%+v", code, resp)
+	}
+
+	code, _ = doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", newMemberToken, nil)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("destroyed user token expected 401, got %d", code)
+	}
+
+	if _, err := srv.db.GetUserByID(memberUser.ID); !errors.Is(err, database.ErrNotFound) {
+		t.Fatalf("destroyed user should not exist, got err=%v", err)
+	}
+}
+
+// TestUserEditUsername 验证普通用户与管理员均可修改自身用户名, 管理员可修改他人用户名, 且校验格式与唯一性.
+func TestUserEditUsername(t *testing.T) {
+	srv := newTestServer(t, nil)
+	mailCap := &testMailCapture{}
+	srv.GetMailer().SetSendHook(mailCap.record)
+
+	registerAndVerifyUser(t, srv, mailCap, "rootadmin", "AdminPass123!", "rootadmin@dn42.example")
+	registerAndVerifyUser(t, srv, mailCap, "plainuser", "MemberPass123!", "plainuser@dn42.example")
+
+	_, adminLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "rootadmin",
+		"password": "AdminPass123!",
+	})
+	adminToken := adminLogin.Data.(map[string]any)["token"].(string)
+
+	_, memberLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "plainuser",
+		"password": "MemberPass123!",
+	})
+	memberToken := memberLogin.Data.(map[string]any)["token"].(string)
+
+	memberUser, err := srv.db.GetUserByUsername("plainuser")
+	if err != nil {
+		t.Fatalf("failed to load plainuser: %v", err)
+	}
+
+	// 1. 非法用户名格式返回 400.
+	code, _ := doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", memberToken, map[string]any{
+		"username": "ab",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("too short username expected 400, got %d", code)
+	}
+
+	// 2. 与当前用户名相同时返回 400.
+	code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", memberToken, map[string]any{
+		"username": "plainuser",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("same username expected 400, got %d", code)
+	}
+
+	// 3. 冲突用户名 (含大小写不敏感碰撞) 返回 409.
+	code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", memberToken, map[string]any{
+		"username": "RootAdmin",
+	})
+	if code != http.StatusConflict {
+		t.Fatalf("conflicting username expected 409, got %d", code)
+	}
+
+	// 4. 普通用户修改自身用户名成功, 当前会话仍有效且 /user/getInfo 返回新用户名.
+	code, resp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", memberToken, map[string]any{
+		"username": "renamed_member",
+	})
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("member self username rename failed: code=%d resp=%+v", code, resp)
+	}
+
+	code, infoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", memberToken, nil)
+	if code != http.StatusOK || infoResp.Data.(map[string]any)["username"] != "renamed_member" {
+		t.Fatalf("expected updated username in /user/getInfo, got code=%d resp=%+v", code, infoResp)
+	}
+
+	// 旧用户名无法再登录, 新用户名可正常登录.
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "plainuser",
+		"password": "MemberPass123!",
+	})
+	if code != http.StatusUnauthorized {
+		t.Fatalf("login with old username expected 401, got %d", code)
+	}
+
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "renamed_member",
+		"password": "MemberPass123!",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("login with new username expected 200, got %d", code)
+	}
+
+	// 5. 管理员修改自身用户名成功.
+	code, resp = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", adminToken, map[string]any{
+		"username": "chief_admin",
+	})
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("admin self username rename failed: code=%d resp=%+v", code, resp)
+	}
+	code, adminInfo := doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", adminToken, nil)
+	if code != http.StatusOK || adminInfo.Data.(map[string]any)["username"] != "chief_admin" {
+		t.Fatalf("expected chief_admin in /user/getInfo, got code=%d resp=%+v", code, adminInfo)
+	}
+
+	// 6. 管理员可通过 userId 修改他人用户名.
+	code, resp = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", adminToken, map[string]any{
+		"userId":   memberUser.ID,
+		"username": "admin_renamed_user",
+	})
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("admin renaming another user failed: code=%d resp=%+v", code, resp)
+	}
+	reloaded, err := srv.db.GetUserByID(memberUser.ID)
+	if err != nil || reloaded.Username != "admin_renamed_user" {
+		t.Fatalf("expected admin_renamed_user in db, got user=%+v err=%v", reloaded, err)
 	}
 }

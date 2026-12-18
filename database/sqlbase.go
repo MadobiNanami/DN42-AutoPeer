@@ -281,6 +281,68 @@ func (b *BaseSQL) SetUserEmailVerified(id int64, verified bool) error {
 	return nil
 }
 
+// SetUserRole 更新指定用户的角色字段 (user / admin).
+func (b *BaseSQL) SetUserRole(id int64, role string) error {
+	now := time.Now().UTC()
+	res, err := b.DB.Exec(
+		`UPDATE users SET role = ?, updated_at = ? WHERE id = ?`,
+		strings.TrimSpace(role), now, id,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update user role: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err == nil && affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetUserUsername 在事务中校验唯一性 (大小写不敏感) 并更新指定用户的用户名.
+func (b *BaseSQL) SetUserUsername(id int64, username string) error {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return fmt.Errorf("username must not be empty")
+	}
+
+	tx, err := b.DB.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var existingCount int64
+	if err := tx.QueryRow(
+		`SELECT COUNT(*) FROM users WHERE LOWER(username) = LOWER(?) AND id != ?`,
+		username, id,
+	).Scan(&existingCount); err != nil {
+		return fmt.Errorf("failed to check existing username: %w", err)
+	}
+	if existingCount > 0 {
+		return ErrUsernameAlreadyExists
+	}
+
+	now := time.Now().UTC()
+	res, err := tx.Exec(
+		`UPDATE users SET username = ?, updated_at = ? WHERE id = ?`,
+		username, now, id,
+	)
+	if err != nil {
+		if b.IsDuplicateErr != nil && b.IsDuplicateErr(err) {
+			return ErrUsernameAlreadyExists
+		}
+		return fmt.Errorf("failed to update username: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err == nil && affected == 0 {
+		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit username update transaction: %w", err)
+	}
+	return nil
+}
+
 // UpdateUser 更新用户的邮箱和/或密码哈希 (为空的字段不修改; 更新邮箱时在事务中校验未被其他账号占用).
 func (b *BaseSQL) UpdateUser(id int64, email, passwordHash string) error {
 	email = strings.TrimSpace(email)

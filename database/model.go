@@ -11,6 +11,8 @@ var (
 	ErrNotFound = errors.New("record not found")
 	// ErrAlreadyExists 表示违反唯一约束导致记录冲突.
 	ErrAlreadyExists = errors.New("record already exists")
+	// ErrUsernameAlreadyExists 表示用户名已被其他账号占用.
+	ErrUsernameAlreadyExists = errors.New("username already exists")
 	// ErrEmailAlreadyExists 表示邮箱已被其他账号注册或占用.
 	ErrEmailAlreadyExists = errors.New("email address is already registered")
 	// ErrASNInUse 表示目标 ASN 仍关联有活跃 Peer, 禁止解绑.

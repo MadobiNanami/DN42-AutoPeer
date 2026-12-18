@@ -688,25 +688,107 @@ func (s *Server) handleUserEmailChangeChallenge(w http.ResponseWriter, r *http.R
 	})
 }
 
-// handleUserEdit 处理 PUT /api/v1/user/edit 请求, 修改当前用户邮箱或密码; 修改邮箱需先完成新邮箱验证码校验, 修改密码后自动吊销旧令牌.
+// handleUserEdit 处理 PUT /api/v1/user/edit 请求, 支持普通用户与管理员修改自身用户名、邮箱或密码, 也支持管理员按 userId 修改任意用户的用户名、邮箱、密码、角色与邮箱认证状态.
 func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
-	user := currentUser(r)
+	operator := currentUser(r)
 	var req struct {
-		Email       string `json:"email"`
-		EmailCode   string `json:"emailCode"`
-		OldPassword string `json:"oldPassword"`
-		NewPassword string `json:"newPassword"`
+		UserID        int64  `json:"userId"`
+		Username      string `json:"username"`
+		Email         string `json:"email"`
+		EmailCode     string `json:"emailCode"`
+		OldPassword   string `json:"oldPassword"`
+		NewPassword   string `json:"newPassword"`
+		Role          string `json:"role"`
+		EmailVerified *bool  `json:"emailVerified"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
+	isAdmin := auth.Role(operator.Role) == auth.RoleAdmin
+	targetUser := operator
+	isAdminOther := false
+	if req.UserID > 0 && req.UserID != operator.ID {
+		if !isAdmin {
+			writeError(w, http.StatusForbidden, "only administrators can edit other users")
+			return
+		}
+		loaded, err := s.db.GetUserByID(req.UserID)
+		if err != nil {
+			if errors.Is(err, database.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "target user not found")
+				return
+			}
+			postLog.Error(fmt.Sprintf("failed to load target user for edit (userId=%d): %v", req.UserID, err))
+			writeError(w, http.StatusInternalServerError, "failed to load target user")
+			return
+		}
+		targetUser = loaded
+		isAdminOther = true
+	}
+
+	req.Username = strings.TrimSpace(req.Username)
 	req.Email = strings.TrimSpace(req.Email)
 	req.EmailCode = strings.TrimSpace(req.EmailCode)
-	if req.Email == "" && req.NewPassword == "" {
-		writeError(w, http.StatusBadRequest, "at least one of email or newPassword must be provided")
+	req.Role = strings.ToLower(strings.TrimSpace(req.Role))
+
+	if !isAdmin && (req.Role != "" || req.EmailVerified != nil) {
+		writeError(w, http.StatusForbidden, "only administrators can change role or email verification status")
 		return
+	}
+	if req.Username == "" && req.Email == "" && req.NewPassword == "" && req.Role == "" && req.EmailVerified == nil {
+		writeError(w, http.StatusBadRequest, "at least one updatable field must be provided")
+		return
+	}
+
+	// 校验角色变更 (仅允许 user / admin, 且禁止降级系统内最后一名管理员).
+	roleToUpdate := ""
+	if req.Role != "" {
+		if req.Role != string(auth.RoleUser) && req.Role != string(auth.RoleAdmin) {
+			writeError(w, http.StatusBadRequest, "invalid role (allowed: user, admin)")
+			return
+		}
+		if req.Role != targetUser.Role {
+			if targetUser.Role == string(auth.RoleAdmin) && req.Role != string(auth.RoleAdmin) {
+				allUsers, listErr := s.db.ListUsers()
+				if listErr != nil {
+					writeError(w, http.StatusInternalServerError, "failed to verify remaining administrators")
+					return
+				}
+				otherAdmins := 0
+				for _, u := range allUsers {
+					if u.ID != targetUser.ID && u.Role == string(auth.RoleAdmin) {
+						otherAdmins++
+					}
+				}
+				if otherAdmins == 0 {
+					writeError(w, http.StatusBadRequest, "cannot demote the last remaining administrator")
+					return
+				}
+			}
+			roleToUpdate = req.Role
+		}
+	}
+
+	// 校验用户名变更 (普通用户与管理员均可修改自身用户名, 管理员亦可修改任意用户用户名).
+	usernameToUpdate := ""
+	if req.Username != "" {
+		if err := security.ValidateUsername(req.Username); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if req.Username != targetUser.Username {
+			if existing, err := s.db.GetUserByUsername(req.Username); err == nil && existing.ID != targetUser.ID {
+				writeError(w, http.StatusConflict, "username already exists")
+				return
+			} else if err != nil && !errors.Is(err, database.ErrNotFound) {
+				postLog.Error(fmt.Sprintf("failed to check username availability (userId=%d): %v", targetUser.ID, err))
+				writeError(w, http.StatusInternalServerError, "failed to check username availability")
+				return
+			}
+			usernameToUpdate = req.Username
+		}
 	}
 
 	emailToUpdate := ""
@@ -715,21 +797,16 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if strings.EqualFold(req.Email, strings.TrimSpace(user.Email)) {
-			if req.NewPassword == "" {
-				writeError(w, http.StatusBadRequest, "new email must be different from current email")
-				return
-			}
-		} else {
-			if req.EmailCode == "" {
+		if !strings.EqualFold(req.Email, strings.TrimSpace(targetUser.Email)) {
+			if !isAdminOther && req.EmailCode == "" {
 				writeError(w, http.StatusBadRequest, "email verification code is required when changing email")
 				return
 			}
-			if existing, err := s.db.GetUserByEmail(req.Email); err == nil && existing.ID != user.ID {
+			if existing, err := s.db.GetUserByEmail(req.Email); err == nil && existing.ID != targetUser.ID {
 				writeError(w, http.StatusConflict, "email is already registered")
 				return
 			} else if err != nil && !errors.Is(err, database.ErrNotFound) {
-				postLog.Error(fmt.Sprintf("failed to check email availability (userId=%d): %v", user.ID, err))
+				postLog.Error(fmt.Sprintf("failed to check email availability (userId=%d): %v", targetUser.ID, err))
 				writeError(w, http.StatusInternalServerError, "failed to check email availability")
 				return
 			}
@@ -737,16 +814,30 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if usernameToUpdate == "" && emailToUpdate == "" && req.NewPassword == "" && roleToUpdate == "" && req.EmailVerified == nil {
+		switch {
+		case req.Username != "" && req.Email == "":
+			writeError(w, http.StatusBadRequest, "new username must be different from current username")
+		case req.Email != "":
+			writeError(w, http.StatusBadRequest, "new email must be different from current email")
+		default:
+			writeError(w, http.StatusBadRequest, "no changes detected")
+		}
+		return
+	}
+
 	var newHash string
 	if req.NewPassword != "" {
-		if req.OldPassword == "" {
-			writeError(w, http.StatusBadRequest, "oldPassword is required when changing password")
-			return
-		}
-		if !auth.VerifyPassword(user.PasswordHash, req.OldPassword) {
-			s.recordAudit(user.ID, "user.edit", "user", user.ID, false, "old password mismatch")
-			writeError(w, http.StatusUnauthorized, "old password is incorrect")
-			return
+		if !isAdminOther {
+			if req.OldPassword == "" {
+				writeError(w, http.StatusBadRequest, "oldPassword is required when changing password")
+				return
+			}
+			if !auth.VerifyPassword(targetUser.PasswordHash, req.OldPassword) {
+				s.recordAudit(operator.ID, "user.edit", "user", targetUser.ID, false, "old password mismatch")
+				writeError(w, http.StatusUnauthorized, "old password is incorrect")
+				return
+			}
 		}
 		if err := security.ValidatePassword(req.NewPassword); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -754,16 +845,16 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 		}
 		hashed, err := auth.HashPassword(req.NewPassword)
 		if err != nil {
-			postLog.Error(fmt.Sprintf("failed to hash new password (userId=%d): %v", user.ID, err))
+			postLog.Error(fmt.Sprintf("failed to hash new password (userId=%d): %v", targetUser.ID, err))
 			writeError(w, http.StatusInternalServerError, "failed to hash password")
 			return
 		}
 		newHash = hashed
 	}
 
-	if emailToUpdate != "" {
-		if err := s.challenges.VerifyEmailChangeCode(user.ID, emailToUpdate, req.EmailCode); err != nil {
-			s.recordAudit(user.ID, "user.edit", "user", user.ID, false, fmt.Sprintf("email verification failed: %v", err))
+	if emailToUpdate != "" && !isAdminOther {
+		if err := s.challenges.VerifyEmailChangeCode(targetUser.ID, emailToUpdate, req.EmailCode); err != nil {
+			s.recordAudit(operator.ID, "user.edit", "user", targetUser.ID, false, fmt.Sprintf("email verification failed: %v", err))
 			switch {
 			case errors.Is(err, auth.ErrChallengeLocked):
 				writeError(w, http.StatusTooManyRequests, err.Error())
@@ -776,22 +867,58 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := s.db.UpdateUser(user.ID, emailToUpdate, newHash); err != nil {
-		if errors.Is(err, database.ErrEmailAlreadyExists) {
-			writeError(w, http.StatusConflict, "email is already registered")
+	if usernameToUpdate != "" {
+		if err := s.db.SetUserUsername(targetUser.ID, usernameToUpdate); err != nil {
+			if errors.Is(err, database.ErrUsernameAlreadyExists) {
+				writeError(w, http.StatusConflict, "username already exists")
+				return
+			}
+			postLog.Error(fmt.Sprintf("failed to update username (userId=%d): %v", targetUser.ID, err))
+			writeError(w, http.StatusInternalServerError, "failed to update username")
 			return
 		}
-		postLog.Error(fmt.Sprintf("failed to update user profile (userId=%d): %v", user.ID, err))
-		writeError(w, http.StatusInternalServerError, "failed to update user profile")
-		return
 	}
 
-	if newHash != "" {
-		s.tokens.RevokeAllForUser(user.ID)
+	if emailToUpdate != "" || newHash != "" {
+		if err := s.db.UpdateUser(targetUser.ID, emailToUpdate, newHash); err != nil {
+			if errors.Is(err, database.ErrEmailAlreadyExists) {
+				writeError(w, http.StatusConflict, "email is already registered")
+				return
+			}
+			postLog.Error(fmt.Sprintf("failed to update user profile (userId=%d): %v", targetUser.ID, err))
+			writeError(w, http.StatusInternalServerError, "failed to update user profile")
+			return
+		}
 	}
 
-	s.recordAudit(user.ID, "user.edit", "user", user.ID, true, fmt.Sprintf("emailUpdated=%t passwordUpdated=%t", emailToUpdate != "", newHash != ""))
-	postLog.Info(fmt.Sprintf("user profile updated: id=%d username=%s", user.ID, user.Username))
+	if roleToUpdate != "" {
+		if err := s.db.SetUserRole(targetUser.ID, roleToUpdate); err != nil {
+			postLog.Error(fmt.Sprintf("failed to update user role (userId=%d role=%s): %v", targetUser.ID, roleToUpdate, err))
+			writeError(w, http.StatusInternalServerError, "failed to update user role")
+			return
+		}
+	}
+
+	if req.EmailVerified != nil {
+		if err := s.db.SetUserEmailVerified(targetUser.ID, *req.EmailVerified); err != nil {
+			postLog.Error(fmt.Sprintf("failed to update user email_verified (userId=%d): %v", targetUser.ID, err))
+			writeError(w, http.StatusInternalServerError, "failed to update email verification status")
+			return
+		}
+	}
+
+	if newHash != "" || roleToUpdate != "" {
+		s.tokens.RevokeAllForUser(targetUser.ID)
+	}
+
+	finalUsername := targetUser.Username
+	if usernameToUpdate != "" {
+		finalUsername = usernameToUpdate
+	}
+	s.recordAudit(operator.ID, "user.edit", "user", targetUser.ID, true,
+		fmt.Sprintf("usernameUpdated=%t emailUpdated=%t passwordUpdated=%t roleUpdated=%t emailVerifiedSet=%t",
+			usernameToUpdate != "", emailToUpdate != "", newHash != "", roleToUpdate != "", req.EmailVerified != nil))
+	postLog.Info(fmt.Sprintf("user profile updated: operator=%d targetId=%d username=%s", operator.ID, targetUser.ID, finalUsername))
 
 	writeSuccess(w, "profile updated", nil)
 }
@@ -1232,10 +1359,11 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleUserDestroy 处理 DELETE /api/v1/user/destroy 请求, 校验密码后注销账号并清理名下所有 Peer 与 ASN 数据.
+// handleUserDestroy 处理 DELETE /api/v1/user/destroy 请求, 支持用户校验密码注销自身账号, 以及管理员按 userId 注销任意账号并清理其名下所有 Peer 与 ASN 数据.
 func (s *Server) handleUserDestroy(w http.ResponseWriter, r *http.Request) {
-	user := currentUser(r)
+	operator := currentUser(r)
 	var req struct {
+		UserID   int64  `json:"userId"`
 		Password string `json:"password"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
@@ -1243,28 +1371,52 @@ func (s *Server) handleUserDestroy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Password == "" || !auth.VerifyPassword(user.PasswordHash, req.Password) {
-		s.recordAudit(user.ID, "user.destroy", "user", user.ID, false, "invalid password")
-		writeError(w, http.StatusUnauthorized, "invalid password")
-		return
+	isAdmin := auth.Role(operator.Role) == auth.RoleAdmin
+	targetUser := operator
+	isAdminOther := false
+	if req.UserID > 0 && req.UserID != operator.ID {
+		if !isAdmin {
+			writeError(w, http.StatusForbidden, "only administrators can delete other users")
+			return
+		}
+		loaded, err := s.db.GetUserByID(req.UserID)
+		if err != nil {
+			if errors.Is(err, database.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "target user not found")
+				return
+			}
+			postLog.Error(fmt.Sprintf("failed to load target user for destroy (userId=%d): %v", req.UserID, err))
+			writeError(w, http.StatusInternalServerError, "failed to load target user")
+			return
+		}
+		targetUser = loaded
+		isAdminOther = true
 	}
 
-	deletedPeers, err := s.db.DeleteUserAndRelatedData(user.ID)
+	if !isAdminOther {
+		if req.Password == "" || !auth.VerifyPassword(operator.PasswordHash, req.Password) {
+			s.recordAudit(operator.ID, "user.destroy", "user", targetUser.ID, false, "invalid password")
+			writeError(w, http.StatusUnauthorized, "invalid password")
+			return
+		}
+	}
+
+	deletedPeers, err := s.db.DeleteUserAndRelatedData(targetUser.ID)
 	if err != nil {
-		postLog.Error(fmt.Sprintf("failed to destroy user account (userId=%d): %v", user.ID, err))
+		postLog.Error(fmt.Sprintf("failed to destroy user account (userId=%d): %v", targetUser.ID, err))
 		writeError(w, http.StatusInternalServerError, "failed to destroy account")
 		return
 	}
 
 	if s.peerCleanup != nil && len(deletedPeers) > 0 {
 		if hookErr := s.peerCleanup(r.Context(), deletedPeers); hookErr != nil {
-			postLog.Warning(fmt.Sprintf("remote peer cleanup hook failed after user deletion (userId=%d): %v", user.ID, hookErr))
+			postLog.Warning(fmt.Sprintf("remote peer cleanup hook failed after user deletion (userId=%d): %v", targetUser.ID, hookErr))
 		}
 	}
 
-	s.tokens.RevokeAllForUser(user.ID)
-	s.recordAudit(user.ID, "user.destroy", "user", user.ID, true, fmt.Sprintf("removed_peers=%d", len(deletedPeers)))
-	postLog.Info(fmt.Sprintf("user account destroyed: id=%d username=%s removedPeers=%d", user.ID, user.Username, len(deletedPeers)))
+	s.tokens.RevokeAllForUser(targetUser.ID)
+	s.recordAudit(operator.ID, "user.destroy", "user", targetUser.ID, true, fmt.Sprintf("username=%s removed_peers=%d", targetUser.Username, len(deletedPeers)))
+	postLog.Info(fmt.Sprintf("user account destroyed: operator=%d targetId=%d username=%s removedPeers=%d", operator.ID, targetUser.ID, targetUser.Username, len(deletedPeers)))
 
 	writeSuccess(w, "account destroyed", nil)
 }
