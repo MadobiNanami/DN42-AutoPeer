@@ -122,6 +122,11 @@ func (c *Controller) GetUserByOAuth(provider, sub string) (*User, error) {
 	return c.db.GetUserByOAuth(provider, sub)
 }
 
+// ListUsers 按 ID 升序查询全部系统用户列表.
+func (c *Controller) ListUsers() ([]User, error) {
+	return c.db.ListUsers()
+}
+
 // UpdateUser 校验输入安全性后更新用户邮箱或密码哈希 (为空的字段保持不变).
 func (c *Controller) UpdateUser(id int64, email, passwordHash string) error {
 	if id <= 0 {
@@ -157,6 +162,11 @@ func (c *Controller) ListUserASNs(userID int64) ([]UserASN, error) {
 		return nil, ErrNotFound
 	}
 	return c.db.ListUserASNs(userID)
+}
+
+// ListAllUserASNs 查询全部用户的 DN42 ASN 绑定记录.
+func (c *Controller) ListAllUserASNs() ([]UserASN, error) {
+	return c.db.ListAllUserASNs()
 }
 
 // GetUserASNByASN 根据 DN42 ASN 查询归属绑定信息.

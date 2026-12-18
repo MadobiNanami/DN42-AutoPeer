@@ -35,6 +35,7 @@ var permissionManifest = map[string]Role{
 	"user/edit":                 RoleUser,
 	"user/emailChangeChallenge": RoleUser,
 	"user/getInfo":              RoleUser,
+	"user/list":                 RoleAdmin,
 	"user/bindAsn":           RoleUser,
 	"user/asnMethods":        RoleUser,
 	"user/asnChallenge":      RoleUser,

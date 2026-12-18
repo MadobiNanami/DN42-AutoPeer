@@ -39,6 +39,14 @@
           </router-link>
           <router-link
             v-if="isAdmin"
+            to="/users"
+            class="rail-link"
+            active-class="active"
+          >
+            User Manager
+          </router-link>
+          <router-link
+            v-if="isAdmin"
             to="/system"
             class="rail-link"
             active-class="active"

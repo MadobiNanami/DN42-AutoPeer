@@ -569,6 +569,61 @@ func (s *Server) handleUserGetInfo(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleUserList 处理 GET /api/v1/user/list 请求 (仅管理员), 返回全部用户及其已绑定的 DN42 ASN/Maintainer/验证来源信息.
+func (s *Server) handleUserList(w http.ResponseWriter, _ *http.Request) {
+	users, err := s.db.ListUsers()
+	if err != nil {
+		postLog.Error(fmt.Sprintf("failed to list users: %v", err))
+		writeError(w, http.StatusInternalServerError, "failed to load users")
+		return
+	}
+
+	allASNs, err := s.db.ListAllUserASNs()
+	if err != nil {
+		postLog.Error(fmt.Sprintf("failed to list all user ASNs: %v", err))
+		writeError(w, http.StatusInternalServerError, "failed to load user ASNs")
+		return
+	}
+
+	asnByUser := make(map[int64][]database.UserASN)
+	for _, item := range allASNs {
+		asnByUser[item.UserID] = append(asnByUser[item.UserID], item)
+	}
+
+	items := make([]map[string]any, 0, len(users))
+	for _, u := range users {
+		asnViews := buildUserASNViews(asnByUser[u.ID])
+		var (
+			primaryASN        int64
+			primaryMntner     string
+			primaryVerifiedBy string
+		)
+		if len(asnViews) > 0 {
+			primaryASN = asnViews[0].ASN
+			primaryMntner = asnViews[0].Mntner
+			primaryVerifiedBy = asnViews[0].VerifiedBy
+		}
+		items = append(items, map[string]any{
+			"id":            u.ID,
+			"username":      u.Username,
+			"email":         u.Email,
+			"emailVerified": u.EmailVerified,
+			"role":          u.Role,
+			"oauthProvider": u.OAuthProvider,
+			"creator":       u.Creator,
+			"createdAt":     u.CreatedAt.UTC().Format(time.RFC3339),
+			"asn":           primaryASN,
+			"mntner":        primaryMntner,
+			"verifiedBy":    primaryVerifiedBy,
+			"asns":          asnViews,
+		})
+	}
+
+	writeSuccess(w, "", map[string]any{
+		"users": items,
+	})
+}
+
 // handleUserEmailChangeChallenge 处理 POST /api/v1/user/emailChangeChallenge 请求, 校验新邮箱唯一性并向新邮箱发送 6 位验证码.
 func (s *Server) handleUserEmailChangeChallenge(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)

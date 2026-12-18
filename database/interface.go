@@ -23,11 +23,13 @@ type Database interface {
 	GetUserByUsername(username string) (*User, error)
 	GetUserByEmail(email string) (*User, error)
 	GetUserByOAuth(provider, sub string) (*User, error)
+	ListUsers() ([]User, error)
 	UpdateUser(id int64, email, passwordHash string) error
 	SetUserEmailVerified(id int64, verified bool) error
 	DeleteUserAndRelatedData(userID int64) ([]Peer, error)
 
 	ListUserASNs(userID int64) ([]UserASN, error)
+	ListAllUserASNs() ([]UserASN, error)
 	GetUserASNByASN(asn int64) (*UserASN, error)
 	HasUserASN(userID, asn int64) (bool, error)
 	UpsertUserASN(item *UserASN) error

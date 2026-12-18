@@ -23,6 +23,9 @@ export const userApi = {
   // 获取当前登录用户信息及已绑定 ASN 列表.
   getInfo: () => api.get('/user/getInfo'),
 
+  // 获取全部系统用户及绑定 ASN 列表 (仅管理员).
+  list: () => api.get('/user/list'),
+
   // 修改当前用户邮箱或密码 (修改邮箱需附带 emailCode).
   edit: (payload) => api.put('/user/edit', payload),
 

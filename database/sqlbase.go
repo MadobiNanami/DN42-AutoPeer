@@ -235,6 +235,35 @@ func (b *BaseSQL) GetUserByOAuth(provider, sub string) (*User, error) {
 	return scanUserRow(row)
 }
 
+// ListUsers 按 ID 升序查询全部系统用户记录.
+func (b *BaseSQL) ListUsers() ([]User, error) {
+	rows, err := b.DB.Query(
+		`SELECT id, username, password_hash, email, email_verified, role, oauth_provider, oauth_sub, creator, created_at, updated_at
+		 FROM users ORDER BY id ASC`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list users: %w", err)
+	}
+	defer rows.Close()
+
+	users := make([]User, 0)
+	for rows.Next() {
+		var u User
+		if err := rows.Scan(
+			&u.ID, &u.Username, &u.PasswordHash, &u.Email, &u.EmailVerified,
+			&u.Role, &u.OAuthProvider, &u.OAuthSub, &u.Creator,
+			&u.CreatedAt, &u.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("failed to scan user row: %w", err)
+		}
+		users = append(users, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate user rows: %w", err)
+	}
+	return users, nil
+}
+
 // SetUserEmailVerified 更新指定用户的 email_verified 状态字段.
 func (b *BaseSQL) SetUserEmailVerified(id int64, verified bool) error {
 	now := time.Now().UTC()
@@ -389,6 +418,31 @@ func (b *BaseSQL) ListUserASNs(userID int64) ([]UserASN, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to iterate user ASN rows: %w", err)
+	}
+	return result, nil
+}
+
+// ListAllUserASNs 按用户 ID 与 ASN 升序查询全表所有 ASN 绑定记录.
+func (b *BaseSQL) ListAllUserASNs() ([]UserASN, error) {
+	rows, err := b.DB.Query(
+		`SELECT id, user_id, asn, mntner, verified_by, created_at
+		 FROM user_asns ORDER BY user_id ASC, asn ASC`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list all user ASNs: %w", err)
+	}
+	defer rows.Close()
+
+	result := make([]UserASN, 0)
+	for rows.Next() {
+		var item UserASN
+		if err := rows.Scan(&item.ID, &item.UserID, &item.ASN, &item.Mntner, &item.VerifiedBy, &item.CreatedAt); err != nil {
+			return nil, fmt.Errorf("failed to scan user ASN row: %w", err)
+		}
+		result = append(result, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate all user ASN rows: %w", err)
 	}
 	return result, nil
 }

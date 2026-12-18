@@ -710,3 +710,77 @@ func TestOAuthReplayAndMultiASNManagement(t *testing.T) {
 		t.Fatalf("rate limit exceeded expected 429, got %d", code)
 	}
 }
+
+// TestUserListAdminOnly 验证 /api/v1/user/list 仅管理员可访问并返回完整用户及绑定 ASN 字段.
+func TestUserListAdminOnly(t *testing.T) {
+	srv := newTestServer(t, nil)
+	mailCap := &testMailCapture{}
+	srv.GetMailer().SetSendHook(mailCap.record)
+
+	registerAndVerifyUser(t, srv, mailCap, "listadmin", "AdminPass123!", "listadmin@dn42.example")
+	registerAndVerifyUser(t, srv, mailCap, "listmember", "MemberPass123!", "listmember@dn42.example")
+
+	_, adminLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "listadmin",
+		"password": "AdminPass123!",
+	})
+	adminToken := adminLogin.Data.(map[string]any)["token"].(string)
+
+	_, memberLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "listmember",
+		"password": "MemberPass123!",
+	})
+	memberToken := memberLogin.Data.(map[string]any)["token"].(string)
+
+	// 为普通用户绑定一个 ASN 以验证关联字段展示.
+	memberUser, err := srv.db.GetUserByUsername("listmember")
+	if err != nil {
+		t.Fatalf("failed to load listmember: %v", err)
+	}
+	if err := srv.db.UpsertUserASN(&database.UserASN{
+		UserID:     memberUser.ID,
+		ASN:        4242423456,
+		Mntner:     "MEMBER-MNT",
+		VerifiedBy: "registry_email",
+	}); err != nil {
+		t.Fatalf("failed to bind ASN for listmember: %v", err)
+	}
+
+	// 1. 未登录返回 401.
+	code, _ := doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/list", "", nil)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /user/list expected 401, got %d", code)
+	}
+
+	// 2. 普通用户返回 403.
+	code, _ = doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/list", memberToken, nil)
+	if code != http.StatusForbidden {
+		t.Fatalf("non-admin /user/list expected 403, got %d", code)
+	}
+
+	// 3. 管理员返回 200 并包含所有预期字段 (不含 passwordHash).
+	code, resp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/list", adminToken, nil)
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("admin /user/list failed: code=%d resp=%+v", code, resp)
+	}
+	usersList := resp.Data.(map[string]any)["users"].([]any)
+	if len(usersList) != 2 {
+		t.Fatalf("expected 2 users, got %d: %+v", len(usersList), usersList)
+	}
+
+	second := usersList[1].(map[string]any)
+	if second["username"] != "listmember" || second["email"] != "listmember@dn42.example" ||
+		second["emailVerified"] != true || second["role"] != "user" ||
+		second["creator"] != "register" || second["createdAt"] == "" ||
+		int64(second["asn"].(float64)) != 4242423456 || second["mntner"] != "MEMBER-MNT" ||
+		second["verifiedBy"] != "registry_email" {
+		t.Fatalf("unexpected user list item: %+v", second)
+	}
+	if _, leaked := second["passwordHash"]; leaked {
+		t.Fatalf("passwordHash must not be present in /user/list response")
+	}
+	asns := second["asns"].([]any)
+	if len(asns) != 1 {
+		t.Fatalf("expected 1 bound ASN in user.asns, got %+v", asns)
+	}
+}

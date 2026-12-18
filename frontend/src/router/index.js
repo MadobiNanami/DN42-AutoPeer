@@ -10,6 +10,7 @@ import WireGuardView from '../views/WireGuardView.vue'
 import SystemView from '../views/SystemView.vue'
 import AsnView from '../views/AsnView.vue'
 import SshKeysView from '../views/SshKeysView.vue'
+import UserManagerView from '../views/UserManagerView.vue'
 import AccountView from '../views/AccountView.vue'
 import SecurityView from '../views/SecurityView.vue'
 import { authState, fetchCurrentUser } from '../utils/auth.js'
@@ -68,6 +69,12 @@ const routes = [
         path: 'ssh-keys',
         name: 'ssh-keys',
         component: SshKeysView,
+        meta: { requiresAdmin: true }
+      },
+      {
+        path: 'users',
+        name: 'users',
+        component: UserManagerView,
         meta: { requiresAdmin: true }
       },
       {
