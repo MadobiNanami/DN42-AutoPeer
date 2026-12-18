@@ -102,30 +102,13 @@
                     Edit
                   </button>
                   <button
-                    v-if="isAdmin && pendingDeleteId !== node.id"
+                    v-if="isAdmin"
                     type="button"
                     class="btn btn-ghost-danger"
-                    @click="pendingDeleteId = node.id"
+                    @click="openDeleteConfirm(node)"
                   >
                     Delete
                   </button>
-                  <template v-if="isAdmin && pendingDeleteId === node.id">
-                    <button
-                      type="button"
-                      class="btn btn-danger btn-compact"
-                      :disabled="deletingId === node.id"
-                      @click="confirmDelete(node.id)"
-                    >
-                      {{ deletingId === node.id ? 'Deleting...' : 'Confirm' }}
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-secondary btn-compact"
-                      @click="pendingDeleteId = null"
-                    >
-                      Cancel
-                    </button>
-                  </template>
                 </div>
               </td>
             </tr>
@@ -325,12 +308,27 @@
         </div>
       </template>
     </BaseDialog>
+
+    <!-- 删除节点二次确认对话框 -->
+    <ConfirmDialog
+      v-model="deleteDialog.open"
+      :title="deleteDialog.node ? `Delete node ${deleteDialog.node.name}` : 'Delete node'"
+      :message="deleteDialog.node ? `Permanently delete edge node ${deleteDialog.node.name} (${deleteDialog.node.region}) and its local BIRD configuration mirror? Managed SSH keys remain stored in SSH Key Configuration.` : ''"
+      confirm-text="Delete node"
+      loading-text="Deleting..."
+      variant="danger"
+      :loading="deleteDialog.loading"
+      :error="deleteDialog.error"
+      @confirm="executeDeleteNode"
+      @cancel="resetDeleteDialog"
+    />
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import BaseDialog from '../components/BaseDialog.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import NodeAddWizard from '../components/NodeAddWizard.vue'
 import NodeFormPanel from '../components/NodeFormPanel.vue'
 import { nodesApi } from '../api/nodes.js'
@@ -346,8 +344,13 @@ const addWizardVisible = ref(false)
 const wizardCreatedNodeId = ref(0)
 const formVisible = ref(false)
 const editingNode = ref(null)
-const pendingDeleteId = ref(null)
-const deletingId = ref(null)
+
+const deleteDialog = reactive({
+  open: false,
+  node: null,
+  loading: false,
+  error: ''
+})
 
 const testingSsh = ref(false)
 const initializingBird = ref(false)
@@ -460,40 +463,29 @@ async function openEditForm(nodeId) {
   }
 }
 
-// 关闭新增/编辑表单.
+// 关闭编辑表单.
 function closeForm() {
   formVisible.value = false
   editingNode.value = null
 }
 
-// 保存节点后刷新列表, 若新增或编辑触发了 BIRD 检查或同步结果则展示详情.
+// 保存节点编辑后刷新列表, 若触发了 BIRD 同步结果则在详情弹窗中展示.
 async function handleFormSaved(saveData) {
   closeForm()
   await loadNodes()
-  if (saveData?.isEdit) {
-    const targetId = saveData.nodeId || selectedNode.value?.id
-    if (targetId) {
-      await inspectNode(targetId)
-    }
-    if (saveData.birdSyncError) {
+  const targetId = saveData?.nodeId || selectedNode.value?.id
+  if (targetId && (saveData?.birdSyncError || saveData?.birdSynced || selectedNode.value)) {
+    await inspectNode(targetId)
+    if (saveData?.birdSyncError) {
       opTitle.value = 'BIRD 2 config sync failed (rolled back)'
       opOutput.value = saveData.birdSyncError
       opError.value = true
-    } else if (saveData.birdSynced) {
+    } else if (saveData?.birdSynced) {
       const files = Array.isArray(saveData.updatedFiles) ? saveData.updatedFiles.join(', ') : ''
       opTitle.value = 'BIRD 2 configuration synced'
       opOutput.value = `Updated files: ${files || 'none'}\nPre-check: ${saveData.birdCheckOutput || 'passed'}`
       opError.value = false
     }
-  } else if (saveData?.nodeId) {
-    await inspectNode(saveData.nodeId)
-    if (saveData.birdCheckOutput) {
-      opTitle.value = saveData.birdInitialized ? 'BIRD 2 auto-init output' : 'BIRD 2 auto-init warning'
-      opOutput.value = saveData.birdCheckOutput
-      opError.value = !saveData.birdInitialized
-    }
-  } else if (selectedNode.value) {
-    await inspectNode(selectedNode.value.id)
   }
 }
 
@@ -554,21 +546,38 @@ async function runInitBird(nodeId) {
   }
 }
 
-// 删除节点记录并清理其托管 SSH 私钥文件.
-async function confirmDelete(nodeId) {
-  deletingId.value = nodeId
+function openDeleteConfirm(node) {
+  deleteDialog.node = node
+  deleteDialog.error = ''
+  deleteDialog.loading = false
+  deleteDialog.open = true
+}
+
+function resetDeleteDialog() {
+  if (deleteDialog.loading) return
+  deleteDialog.open = false
+  deleteDialog.node = null
+  deleteDialog.error = ''
+}
+
+// 删除节点记录并清理其本地 BIRD 镜像.
+async function executeDeleteNode() {
+  const target = deleteDialog.node
+  if (!target) return
+  deleteDialog.loading = true
+  deleteDialog.error = ''
   try {
-    await nodesApi.remove(nodeId)
-    pendingDeleteId.value = null
-    if (selectedNode.value?.id === nodeId) {
+    await nodesApi.remove(target.id)
+    if (selectedNode.value?.id === target.id) {
       selectedNode.value = null
     }
     pushToast('Node deleted', 'ok')
     await loadNodes()
+    deleteDialog.loading = false
+    resetDeleteDialog()
   } catch (err) {
-    pushToast(err.message || 'Failed to delete node', 'error')
-  } finally {
-    deletingId.value = null
+    deleteDialog.error = err.message || 'Failed to delete node'
+    deleteDialog.loading = false
   }
 }
 </script>

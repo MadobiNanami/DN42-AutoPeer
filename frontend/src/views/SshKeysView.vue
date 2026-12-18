@@ -73,36 +73,12 @@
                     Copy public key
                   </button>
                   <button
-                    v-if="pendingDeleteId !== item.sshKeyId"
                     type="button"
                     class="btn btn-ghost-danger"
-                    @click="pendingDeleteId = item.sshKeyId"
+                    @click="openDeleteConfirm(item)"
                   >
                     Delete
                   </button>
-                  <template v-else>
-                    <button
-                      type="button"
-                      class="btn btn-danger btn-compact"
-                      :disabled="deletingId === item.sshKeyId"
-                      @click="confirmDelete(item.sshKeyId)"
-                    >
-                      {{
-                        deletingId === item.sshKeyId
-                          ? 'Deleting...'
-                          : item.nodeNames?.length > 0
-                            ? `Confirm (clear ${item.nodeNames.length} node)`
-                            : 'Confirm'
-                      }}
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-secondary btn-compact"
-                      @click="pendingDeleteId = null"
-                    >
-                      Cancel
-                    </button>
-                  </template>
                 </div>
               </td>
             </tr>
@@ -278,11 +254,32 @@
         </template>
       </div>
     </section>
+
+    <!-- 删除托管 SSH 密钥二次确认对话框 -->
+    <ConfirmDialog
+      v-model="deleteDialog.open"
+      title="Delete managed SSH key"
+      :message="deleteDialog.key ? `Permanently delete SSH key ${deleteDialog.key.comment || deleteDialog.key.sshKeyId} (${deleteDialog.key.algorithm}) from the server?` : ''"
+      confirm-text="Delete key"
+      loading-text="Deleting..."
+      variant="danger"
+      :loading="deleteDialog.loading"
+      :error="deleteDialog.error"
+      @confirm="executeDeleteKey"
+      @cancel="resetDeleteDialog"
+    >
+      <div v-if="deleteDialog.key?.nodeNames?.length > 0" class="notice notice-warn">
+        This key is currently referenced by {{ deleteDialog.key.nodeNames.length }} node(s):
+        <span class="mono">{{ deleteDialog.key.nodeNames.join(', ') }}</span>.
+        Deleting it will clear the SSH key configuration on those nodes while keeping the node records intact.
+      </div>
+    </ConfirmDialog>
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { sshKeyApi } from '../api/utils.js'
 import { pushToast } from '../utils/toast.js'
 
@@ -295,8 +292,12 @@ const tableError = ref('')
 const formError = ref('')
 const activeTab = ref('generate')
 
-const pendingDeleteId = ref(null)
-const deletingId = ref(null)
+const deleteDialog = reactive({
+  open: false,
+  key: null,
+  loading: false,
+  error: ''
+})
 const validatedPreview = ref(null)
 const lastResult = ref(null)
 
@@ -454,13 +455,29 @@ async function submitImport() {
   }
 }
 
+function openDeleteConfirm(item) {
+  deleteDialog.key = item
+  deleteDialog.error = ''
+  deleteDialog.loading = false
+  deleteDialog.open = true
+}
+
+function resetDeleteDialog() {
+  if (deleteDialog.loading) return
+  deleteDialog.open = false
+  deleteDialog.key = null
+  deleteDialog.error = ''
+}
+
 // 删除托管 SSH 密钥 (若正被节点引用, 后端会自动清空对应节点的 SSH Key 配置而保留节点本身).
-async function confirmDelete(sshKeyId) {
+async function executeDeleteKey() {
+  const target = deleteDialog.key
+  if (!target) return
+  deleteDialog.loading = true
+  deleteDialog.error = ''
   tableError.value = ''
-  deletingId.value = sshKeyId
   try {
-    const res = await sshKeyApi.remove(sshKeyId)
-    pendingDeleteId.value = null
+    const res = await sshKeyApi.remove(target.sshKeyId)
     const detached = Number(res.data?.detachedNodes || 0)
     pushToast(
       detached > 0
@@ -469,10 +486,11 @@ async function confirmDelete(sshKeyId) {
       'ok'
     )
     await loadKeys()
+    deleteDialog.loading = false
+    resetDeleteDialog()
   } catch (err) {
-    tableError.value = err.message || 'Failed to delete SSH key'
-  } finally {
-    deletingId.value = null
+    deleteDialog.error = err.message || 'Failed to delete SSH key'
+    deleteDialog.loading = false
   }
 }
 </script>

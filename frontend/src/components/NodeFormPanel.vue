@@ -1,9 +1,9 @@
-<!-- 本组件实现管理员新增与编辑边缘节点的表单面板, 直接从 SSH Key Configuration 中选择已有托管 SSH 密钥. -->
+<!-- 本组件实现管理员编辑边缘节点的表单面板, 直接从 SSH Key Configuration 中选择已有托管 SSH 密钥. -->
 <template>
   <form class="node-form" :class="{ 'in-dialog': inDialog }" @submit.prevent="handleSubmit">
     <div v-if="!inDialog" class="form-top">
       <div>
-        <h2>{{ isEdit ? `Edit node: ${initialNode.name}` : 'Add edge node' }}</h2>
+        <h2>Edit node: {{ initialNode.name }}</h2>
         <p class="muted">
           SSH connections use public-key authentication only. Select a managed key configured in SSH Key Configuration.
         </p>
@@ -29,7 +29,7 @@
           <label class="field-label" for="nf-region">Region code</label>
           <input id="nf-region" v-model.trim="form.region" class="input mono" placeholder="AP-HK" required />
         </div>
-        <div v-if="isEdit" class="field">
+        <div class="field">
           <label class="field-label" for="nf-status">Status</label>
           <select id="nf-status" v-model="form.status" class="input">
             <option value="online">online</option>
@@ -54,28 +54,21 @@
         </div>
       </div>
 
-      <div v-if="isEdit && !props.initialNode?.sshPublicKey" class="notice notice-warn">
+      <div v-if="!props.initialNode?.sshPublicKey" class="notice notice-warn">
         This node currently has no SSH key configured (its previous key was removed). Select a managed SSH key below to restore SSH connectivity.
       </div>
 
       <div class="field">
         <label class="field-label" for="nf-ssh-key">
-          Managed SSH key {{ isEdit ? '(optional, leave unchanged to keep current key)' : '' }}
+          Managed SSH key (optional, leave unchanged to keep current key)
         </label>
         <select
           id="nf-ssh-key"
           v-model="form.sshKeyId"
           class="input mono"
-          :required="!isEdit"
         >
           <option value="">
-            {{
-              isEdit
-                ? props.initialNode?.sshPublicKey
-                  ? 'Keep current SSH key'
-                  : 'Select a managed SSH key'
-                : 'Select a managed SSH key'
-            }}
+            {{ props.initialNode?.sshPublicKey ? 'Keep current SSH key' : 'Select a managed SSH key' }}
           </option>
           <option v-for="k in availableKeys" :key="k.sshKeyId" :value="k.sshKeyId">
             {{ formatKeyOption(k) }}
@@ -176,7 +169,7 @@
         </div>
         <div class="field">
           <label class="field-label" for="nf-wg-priv">
-            Node WireGuard private key {{ isEdit ? '(leave blank to keep current)' : '' }}
+            Node WireGuard private key (leave blank to keep current)
           </label>
           <input
             id="nf-wg-priv"
@@ -184,7 +177,6 @@
             type="password"
             class="input mono"
             placeholder="44-char base64 private key"
-            :required="!isEdit"
           />
         </div>
       </div>
@@ -203,16 +195,11 @@
           <input id="nf-max-peers" v-model.number="form.maxPeers" type="number" min="1" max="10000" class="input mono" required />
         </div>
       </div>
-
-      <label v-if="!isEdit" class="check-row">
-        <input v-model="form.autoInitBird" type="checkbox" />
-        <span>Initialize BIRD 2 configuration immediately after creating the node</span>
-      </label>
     </div>
 
     <div class="form-footer">
       <button type="submit" class="btn btn-primary" :disabled="submitting">
-        {{ submitting ? 'Saving...' : isEdit ? 'Save node changes' : 'Add node' }}
+        {{ submitting ? 'Saving...' : 'Save node changes' }}
       </button>
       <button type="button" class="btn btn-secondary" :disabled="submitting" @click="$emit('cancel')">
         Cancel
@@ -240,7 +227,6 @@ const props = defineProps({
 
 const emit = defineEmits(['saved', 'cancel'])
 
-const isEdit = computed(() => Boolean(props.initialNode))
 const submitting = ref(false)
 const errorMessage = ref('')
 const managedKeys = ref([])
@@ -270,8 +256,7 @@ const form = reactive({
   wgPrivKey: '',
   portRangeStart: n.portRangeStart || 20000,
   portRangeEnd: n.portRangeEnd || 29999,
-  maxPeers: n.maxPeers || 100,
-  autoInitBird: true
+  maxPeers: n.maxPeers || 100
 })
 
 // SSH Key 与节点完全解耦, 全部托管密钥均可供任意节点选用.
@@ -315,17 +300,15 @@ async function copyPublicKey(text) {
   }
 }
 
-// 提交新增或编辑边缘节点请求.
+// 提交编辑边缘节点请求.
 async function handleSubmit() {
   errorMessage.value = ''
-  if (!isEdit.value && !form.sshKeyId) {
-    errorMessage.value = 'Select a managed SSH key before adding the node.'
-    return
-  }
 
   const payload = {
+    nodeId: props.initialNode.id,
     name: form.name,
     region: form.region,
+    status: form.status,
     sshHost: form.sshHost,
     sshPort: Number(form.sshPort),
     sshUser: form.sshUser,
@@ -350,37 +333,22 @@ async function handleSubmit() {
   if (form.sshKeyId) {
     payload.sshKeyId = form.sshKeyId
   }
+  if (form.wgPrivKey) {
+    payload.wgPrivKey = form.wgPrivKey
+  }
 
   submitting.value = true
   try {
-    if (isEdit.value) {
-      payload.nodeId = props.initialNode.id
-      payload.status = form.status
-      if (form.wgPrivKey) {
-        payload.wgPrivKey = form.wgPrivKey
-      }
-      const res = await nodesApi.edit(payload)
-      const data = res.data || {}
-      if (data.birdSyncError) {
-        pushToast('Node saved, but BIRD 2 config sync failed. Check node details.', 'error', 5000)
-      } else if (data.birdSynced) {
-        pushToast('Node changes saved and BIRD 2 synced', 'ok')
-      } else {
-        pushToast('Node changes saved', 'ok')
-      }
-      emit('saved', { ...data, isEdit: true })
+    const res = await nodesApi.edit(payload)
+    const data = res.data || {}
+    if (data.birdSyncError) {
+      pushToast('Node saved, but BIRD 2 config sync failed. Check node details.', 'error', 5000)
+    } else if (data.birdSynced) {
+      pushToast('Node changes saved and BIRD 2 synced', 'ok')
     } else {
-      payload.wgPrivKey = form.wgPrivKey
-      payload.autoInitBird = form.autoInitBird
-      const res = await nodesApi.add(payload)
-      const data = res.data || {}
-      if (form.autoInitBird && !data.birdInitialized) {
-        pushToast('Node added, but automatic BIRD 2 init failed. Check node details.', 'error', 5000)
-      } else {
-        pushToast('Node added', 'ok')
-      }
-      emit('saved', data)
+      pushToast('Node changes saved', 'ok')
     }
+    emit('saved', { ...data, nodeId: props.initialNode.id })
   } catch (err) {
     errorMessage.value = err.message || 'Failed to save node'
   } finally {
@@ -459,14 +427,6 @@ async function handleSubmit() {
   word-break: break-all;
   font-size: 0.78rem;
   color: var(--ink);
-}
-
-.check-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.9rem;
-  cursor: pointer;
 }
 
 .btn-compact {

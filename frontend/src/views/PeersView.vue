@@ -147,46 +147,25 @@
                     v-if="peer.status !== 'suspended'"
                     type="button"
                     class="btn btn-secondary btn-compact"
-                    :disabled="busyPeerId === peer.id"
-                    @click="syncPeer(peer)"
+                    @click="openPeerActionConfirm('sync', peer)"
                   >
-                    {{ busyPeerId === peer.id && busyAction === 'sync' ? 'Syncing...' : 'Sync' }}
+                    Sync
                   </button>
                   <button
                     v-if="isAdmin"
                     type="button"
                     class="btn btn-secondary btn-compact"
-                    :disabled="busyPeerId === peer.id"
-                    @click="togglePeer(peer)"
+                    @click="openPeerActionConfirm(peer.status === 'suspended' ? 'resume' : 'suspend', peer)"
                   >
                     {{ peer.status === 'suspended' ? 'Resume' : 'Suspend' }}
                   </button>
-                  <template v-if="pendingDeleteId !== peer.id">
-                    <button
-                      type="button"
-                      class="btn btn-ghost-danger"
-                      @click="pendingDeleteId = peer.id"
-                    >
-                      Delete
-                    </button>
-                  </template>
-                  <template v-else>
-                    <button
-                      type="button"
-                      class="btn btn-danger btn-compact"
-                      :disabled="busyPeerId === peer.id"
-                      @click="confirmDelete(peer)"
-                    >
-                      {{ busyPeerId === peer.id && busyAction === 'delete' ? 'Deleting...' : 'Confirm' }}
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-secondary btn-compact"
-                      @click="pendingDeleteId = null"
-                    >
-                      Cancel
-                    </button>
-                  </template>
+                  <button
+                    type="button"
+                    class="btn btn-ghost-danger"
+                    @click="openPeerActionConfirm('delete', peer)"
+                  >
+                    Delete
+                  </button>
                 </div>
               </td>
             </tr>
@@ -466,12 +445,27 @@
         </div>
       </div>
     </BaseDialog>
+
+    <!-- Peer 同步 / 挂起恢复 / 删除二次确认对话框 -->
+    <ConfirmDialog
+      v-model="confirmDialog.open"
+      :title="confirmDialog.title"
+      :message="confirmDialog.message"
+      :confirm-text="confirmDialog.confirmText"
+      :loading-text="confirmDialog.loadingText"
+      :variant="confirmDialog.variant"
+      :loading="confirmDialog.loading"
+      :error="confirmDialog.error"
+      @confirm="executePeerAction"
+      @cancel="resetPeerConfirm"
+    />
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import BaseDialog from '../components/BaseDialog.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { nodesApi } from '../api/nodes.js'
 import { peersApi } from '../api/peers.js'
 import { authState, isAdmin } from '../utils/auth.js'
@@ -515,9 +509,18 @@ const form = reactive({
   extendedNextHop: true
 })
 
-const busyPeerId = ref(null)
-const busyAction = ref('')
-const pendingDeleteId = ref(null)
+const confirmDialog = reactive({
+  open: false,
+  action: '',
+  peer: null,
+  title: '',
+  message: '',
+  confirmText: 'Confirm',
+  loadingText: 'Processing...',
+  variant: 'primary',
+  loading: false,
+  error: ''
+})
 
 const configPeer = ref(null)
 const routerType = ref('bird2')
@@ -711,65 +714,90 @@ async function submitPeerForm() {
   }
 }
 
-async function syncPeer(peer) {
-  busyPeerId.value = peer.id
-  busyAction.value = 'sync'
-  deployNotice.value = null
-  try {
-    const res = await peersApi.sync(peer.id)
-    deployNotice.value = {
-      type: 'ok',
-      title: `Synced ${peer.ifName} to edge node.`,
-      output: res.data?.birdCheckOutput || ''
-    }
-    pushToast('Peer synced', 'ok')
-    await loadPeers()
-  } catch (err) {
-    tableError.value = err.message || 'Failed to sync peer'
-  } finally {
-    busyPeerId.value = null
-    busyAction.value = ''
+function openPeerActionConfirm(action, peer) {
+  confirmDialog.action = action
+  confirmDialog.peer = peer
+  confirmDialog.error = ''
+  confirmDialog.loading = false
+
+  const nodeLabel = peer.nodeName || `Node #${peer.nodeId}`
+  if (action === 'sync') {
+    confirmDialog.title = `Sync peer AS${peer.asn}`
+    confirmDialog.message = `Re-push the WireGuard and BIRD 2 configuration for ${peer.ifName} to ${nodeLabel} and reload the remote services?`
+    confirmDialog.confirmText = 'Sync peer'
+    confirmDialog.loadingText = 'Syncing...'
+    confirmDialog.variant = 'primary'
+  } else if (action === 'suspend') {
+    confirmDialog.title = `Suspend peer AS${peer.asn}`
+    confirmDialog.message = `Suspend ${peer.ifName} on ${nodeLabel}? This tears down the remote WireGuard tunnel and BGP session and releases its UDP port.`
+    confirmDialog.confirmText = 'Suspend peer'
+    confirmDialog.loadingText = 'Suspending...'
+    confirmDialog.variant = 'danger'
+  } else if (action === 'resume') {
+    confirmDialog.title = `Resume peer AS${peer.asn}`
+    confirmDialog.message = `Resume ${peer.ifName} on ${nodeLabel}? A new UDP port will be allocated and the WireGuard and BGP configuration will be re-deployed.`
+    confirmDialog.confirmText = 'Resume peer'
+    confirmDialog.loadingText = 'Resuming...'
+    confirmDialog.variant = 'primary'
+  } else {
+    confirmDialog.title = `Delete peer AS${peer.asn}`
+    confirmDialog.message = `Permanently delete ${peer.ifName} on ${nodeLabel} and remove its remote WireGuard and BIRD 2 configuration? This action cannot be undone.`
+    confirmDialog.confirmText = 'Delete peer'
+    confirmDialog.loadingText = 'Deleting...'
+    confirmDialog.variant = 'danger'
   }
+  confirmDialog.open = true
 }
 
-async function togglePeer(peer) {
-  const nextAction = peer.status === 'suspended' ? 'active' : 'suspended'
-  busyPeerId.value = peer.id
-  busyAction.value = 'toggle'
-  tableError.value = ''
-  try {
-    const res = await peersApi.toggle(peer.id, nextAction)
-    const port = res.data?.allocatedPort
-    pushToast(
-      nextAction === 'suspended' ? 'Peer suspended' : `Peer resumed on UDP ${port}`,
-      'ok'
-    )
-    await loadAll()
-  } catch (err) {
-    tableError.value = err.message || 'Failed to update peer status'
-  } finally {
-    busyPeerId.value = null
-    busyAction.value = ''
-  }
+function resetPeerConfirm() {
+  if (confirmDialog.loading) return
+  confirmDialog.open = false
+  confirmDialog.action = ''
+  confirmDialog.peer = null
+  confirmDialog.error = ''
 }
 
-async function confirmDelete(peer) {
-  busyPeerId.value = peer.id
-  busyAction.value = 'delete'
+async function executePeerAction() {
+  const peer = confirmDialog.peer
+  const action = confirmDialog.action
+  if (!peer || !action) return
+
+  confirmDialog.loading = true
+  confirmDialog.error = ''
   tableError.value = ''
   try {
-    await peersApi.remove(peer.id)
-    pendingDeleteId.value = null
-    if (configPeer.value?.id === peer.id) {
-      configPeer.value = null
+    if (action === 'sync') {
+      deployNotice.value = null
+      const res = await peersApi.sync(peer.id)
+      deployNotice.value = {
+        type: 'ok',
+        title: `Synced ${peer.ifName} to edge node.`,
+        output: res.data?.birdCheckOutput || ''
+      }
+      pushToast('Peer synced', 'ok')
+      await loadPeers()
+    } else if (action === 'suspend' || action === 'resume') {
+      const nextAction = action === 'suspend' ? 'suspended' : 'active'
+      const res = await peersApi.toggle(peer.id, nextAction)
+      const port = res.data?.allocatedPort
+      pushToast(
+        nextAction === 'suspended' ? 'Peer suspended' : `Peer resumed on UDP ${port}`,
+        'ok'
+      )
+      await loadAll()
+    } else if (action === 'delete') {
+      await peersApi.remove(peer.id)
+      if (configPeer.value?.id === peer.id) {
+        configPeer.value = null
+      }
+      pushToast('Peer deleted', 'ok')
+      await loadAll()
     }
-    pushToast('Peer deleted', 'ok')
-    await loadAll()
+    confirmDialog.loading = false
+    resetPeerConfirm()
   } catch (err) {
-    tableError.value = err.message || 'Failed to delete peer'
-  } finally {
-    busyPeerId.value = null
-    busyAction.value = ''
+    confirmDialog.error = err.message || 'Peer operation failed'
+    confirmDialog.loading = false
   }
 }
 

@@ -1,4 +1,4 @@
-<!-- 本页面提供密码轮换 (自动吊销所有旧会话) 以及带双重确认的账号永久注销功能. -->
+<!-- 本页面提供带弹窗二次确认的密码轮换 (自动吊销所有旧会话) 以及账号永久注销功能. -->
 <template>
   <div class="page-stack">
     <section class="section-block">
@@ -20,7 +20,7 @@
         {{ pwError }}
       </div>
 
-      <form class="sec-form" @submit.prevent="submitPasswordChange">
+      <form class="sec-form" @submit.prevent="openPasswordConfirm">
         <div class="field">
           <label class="field-label" for="sec-old-pw">Current password</label>
           <input
@@ -61,8 +61,8 @@
         </div>
 
         <div class="form-actions">
-          <button type="submit" class="btn btn-primary" :disabled="savingPw">
-            {{ savingPw ? 'Updating password...' : 'Update password' }}
+          <button type="submit" class="btn btn-primary" :disabled="pwDialog.loading">
+            Update password
           </button>
         </div>
       </form>
@@ -78,11 +78,46 @@
         </div>
       </div>
 
-      <div v-if="destroyError" class="notice notice-error block-gap" role="alert">
-        {{ destroyError }}
+      <div class="form-actions">
+        <button
+          type="button"
+          class="btn btn-danger"
+          @click="openDestroyConfirm"
+        >
+          Delete account
+        </button>
       </div>
+    </section>
 
-      <form class="sec-form" @submit.prevent="submitDestroy">
+    <!-- 修改密码二次确认对话框 -->
+    <ConfirmDialog
+      v-model="pwDialog.open"
+      title="Confirm password update"
+      message="Updating your password will immediately revoke all active tokens for this account and sign you out. Continue?"
+      confirm-text="Update password"
+      loading-text="Updating password..."
+      variant="primary"
+      :loading="pwDialog.loading"
+      :error="pwDialog.error"
+      @confirm="executePasswordChange"
+      @cancel="resetPasswordDialog"
+    />
+
+    <!-- 注销账号二次确认对话框 -->
+    <ConfirmDialog
+      v-model="destroyDialog.open"
+      title="Delete account"
+      subtitle="This permanently deletes your account, unbinds all ASNs, and removes all owned peers."
+      confirm-text="Delete account"
+      loading-text="Deleting account..."
+      variant="danger"
+      :loading="destroyDialog.loading"
+      :confirm-disabled="!canDestroy"
+      :error="destroyDialog.error"
+      @confirm="executeDestroy"
+      @cancel="resetDestroyDialog"
+    >
+      <div class="dialog-fields">
         <div class="field">
           <label class="field-label" for="destroy-username">
             Type <span class="mono">{{ authState.user?.username }}</span> to confirm
@@ -93,6 +128,7 @@
             type="text"
             class="input mono"
             autocomplete="off"
+            :disabled="destroyDialog.loading"
             required
           />
         </div>
@@ -105,34 +141,26 @@
             type="password"
             class="input"
             autocomplete="current-password"
+            :disabled="destroyDialog.loading"
             required
+            @keyup.enter="canDestroy && !destroyDialog.loading && executeDestroy()"
           />
         </div>
-
-        <div class="form-actions">
-          <button
-            type="submit"
-            class="btn btn-danger"
-            :disabled="destroying || !canDestroy"
-          >
-            {{ destroying ? 'Deleting account...' : 'Delete account' }}
-          </button>
-        </div>
-      </form>
-    </section>
+      </div>
+    </ConfirmDialog>
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, computed } from 'vue'
 import { useRouter } from 'vue-router'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { userApi } from '../api/user.js'
 import { authState, clearSession } from '../utils/auth.js'
 import { pushToast } from '../utils/toast.js'
 
 const router = useRouter()
 
-const savingPw = ref(false)
 const pwError = ref('')
 const pwForm = reactive({
   oldPassword: '',
@@ -140,11 +168,21 @@ const pwForm = reactive({
   confirmPassword: ''
 })
 
-const destroying = ref(false)
-const destroyError = ref('')
+const pwDialog = reactive({
+  open: false,
+  loading: false,
+  error: ''
+})
+
 const destroyForm = reactive({
   confirmUsername: '',
   password: ''
+})
+
+const destroyDialog = reactive({
+  open: false,
+  loading: false,
+  error: ''
 })
 
 const canDestroy = computed(() => {
@@ -155,46 +193,77 @@ const canDestroy = computed(() => {
   )
 })
 
-// 修改密码后清空当前已失效的会话并引导重新登录.
-async function submitPasswordChange() {
+function openPasswordConfirm() {
   pwError.value = ''
   if (pwForm.newPassword !== pwForm.confirmPassword) {
     pwError.value = 'New password and confirmation do not match.'
     return
   }
-  savingPw.value = true
+  pwDialog.error = ''
+  pwDialog.loading = false
+  pwDialog.open = true
+}
+
+function resetPasswordDialog() {
+  if (pwDialog.loading) return
+  pwDialog.open = false
+  pwDialog.error = ''
+}
+
+// 确认后执行密码修改, 成功后清空会话并跳转登录页.
+async function executePasswordChange() {
+  pwDialog.loading = true
+  pwDialog.error = ''
   try {
     await userApi.edit({
       oldPassword: pwForm.oldPassword,
       newPassword: pwForm.newPassword
     })
+    pwDialog.loading = false
+    pwDialog.open = false
     clearSession()
     pushToast('Password updated. Sign in with your new password.', 'ok', 4500)
     await router.replace('/login')
   } catch (err) {
-    pwError.value = err.message || 'Failed to update password'
-  } finally {
-    savingPw.value = false
+    pwDialog.error = err.message || 'Failed to update password'
+    pwDialog.loading = false
   }
 }
 
-// 校验密码并永久注销当前账号.
-async function submitDestroy() {
-  destroyError.value = ''
+function openDestroyConfirm() {
+  destroyForm.confirmUsername = ''
+  destroyForm.password = ''
+  destroyDialog.error = ''
+  destroyDialog.loading = false
+  destroyDialog.open = true
+}
+
+function resetDestroyDialog() {
+  if (destroyDialog.loading) return
+  destroyDialog.open = false
+  destroyDialog.error = ''
+  destroyForm.confirmUsername = ''
+  destroyForm.password = ''
+}
+
+// 校验用户名与当前密码后永久注销账号.
+async function executeDestroy() {
+  destroyDialog.error = ''
   if (!canDestroy.value) {
-    destroyError.value = 'Enter your exact username and password to continue.'
+    destroyDialog.error = 'Enter your exact username and password to continue.'
     return
   }
-  destroying.value = true
+  destroyDialog.loading = true
   try {
     await userApi.destroy({ password: destroyForm.password })
+    destroyDialog.loading = false
+    destroyDialog.open = false
     clearSession()
     pushToast('Account deleted', 'info', 4500)
     await router.replace('/login')
   } catch (err) {
-    destroyError.value = err.message || 'Failed to delete account'
-  } finally {
-    destroying.value = false
+    destroyDialog.error = err.message || 'Failed to delete account'
+    destroyDialog.loading = false
   }
 }
 </script>
@@ -213,6 +282,12 @@ async function submitDestroy() {
   flex-direction: column;
   gap: 16px;
   max-width: 440px;
+}
+
+.dialog-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .form-actions {

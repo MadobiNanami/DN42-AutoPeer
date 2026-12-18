@@ -105,37 +105,17 @@
                   <button
                     type="button"
                     class="btn btn-secondary btn-compact"
-                    :disabled="busyIf === iface.ifName"
-                    @click="reloadInterface(iface.ifName)"
+                    @click="openWgActionConfirm('reload', iface.ifName)"
                   >
-                    {{ busyIf === iface.ifName && busyAction === 'reload' ? 'Reloading...' : 'Reload' }}
+                    Reload
                   </button>
-                  <template v-if="pendingDeleteIf !== iface.ifName">
-                    <button
-                      type="button"
-                      class="btn btn-ghost-danger"
-                      @click="pendingDeleteIf = iface.ifName"
-                    >
-                      Delete
-                    </button>
-                  </template>
-                  <template v-else>
-                    <button
-                      type="button"
-                      class="btn btn-danger btn-compact"
-                      :disabled="busyIf === iface.ifName"
-                      @click="confirmDelete(iface.ifName)"
-                    >
-                      {{ busyIf === iface.ifName && busyAction === 'delete' ? 'Deleting...' : 'Confirm' }}
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-secondary btn-compact"
-                      @click="pendingDeleteIf = null"
-                    >
-                      Cancel
-                    </button>
-                  </template>
+                  <button
+                    type="button"
+                    class="btn btn-ghost-danger"
+                    @click="openWgActionConfirm('delete', iface.ifName)"
+                  >
+                    Delete
+                  </button>
                 </div>
               </td>
             </tr>
@@ -269,10 +249,9 @@
         <button
           type="button"
           class="btn btn-secondary btn-compact"
-          :disabled="busyIf === inspectIfName"
-          @click="reloadInterface(inspectIfName)"
+          @click="openWgActionConfirm('reload', inspectIfName)"
         >
-          {{ busyIf === inspectIfName && busyAction === 'reload' ? 'Reloading...' : 'Reload interface' }}
+          Reload interface
         </button>
       </div>
 
@@ -291,12 +270,27 @@
         </div>
       </div>
     </BaseDialog>
+
+    <!-- WireGuard 接口热重载 / 删除二次确认对话框 -->
+    <ConfirmDialog
+      v-model="confirmDialog.open"
+      :title="confirmDialog.title"
+      :message="confirmDialog.message"
+      :confirm-text="confirmDialog.confirmText"
+      :loading-text="confirmDialog.loadingText"
+      :variant="confirmDialog.variant"
+      :loading="confirmDialog.loading"
+      :error="confirmDialog.error"
+      @confirm="executeWgAction"
+      @cancel="resetWgConfirm"
+    />
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import BaseDialog from '../components/BaseDialog.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { nodesApi } from '../api/nodes.js'
 import { wgApi } from '../api/wg.js'
 import { pushToast } from '../utils/toast.js'
@@ -321,9 +315,18 @@ const form = reactive({
   allowedIps: '10.0.0.0/8, 172.20.0.0/14, fd00::/8, fe80::/64'
 })
 
-const busyIf = ref('')
-const busyAction = ref('')
-const pendingDeleteIf = ref(null)
+const confirmDialog = reactive({
+  open: false,
+  action: '',
+  ifName: '',
+  title: '',
+  message: '',
+  confirmText: 'Confirm',
+  loadingText: 'Processing...',
+  variant: 'primary',
+  loading: false,
+  error: ''
+})
 
 const inspectIfName = ref('')
 const inspectLoading = ref(false)
@@ -455,41 +458,66 @@ function handleInspectDialogChange(open) {
   }
 }
 
-async function reloadInterface(ifName) {
-  busyIf.value = ifName
-  busyAction.value = 'reload'
-  tableError.value = ''
-  try {
-    await wgApi.reload(selectedNodeId.value, ifName)
-    pushToast(`Reloaded ${ifName}`, 'ok')
-    if (inspectIfName.value === ifName) {
-      await inspectInterface(ifName)
-    }
-  } catch (err) {
-    tableError.value = err.message || 'Failed to reload interface'
-  } finally {
-    busyIf.value = ''
-    busyAction.value = ''
+function openWgActionConfirm(action, ifName) {
+  confirmDialog.action = action
+  confirmDialog.ifName = ifName
+  confirmDialog.error = ''
+  confirmDialog.loading = false
+
+  const nodeDesc = selectedNodeLabel.value || `Node #${selectedNodeId.value}`
+  if (action === 'reload') {
+    confirmDialog.title = `Reload interface ${ifName}`
+    confirmDialog.message = `Hot-reload WireGuard interface ${ifName} on ${nodeDesc} using wg syncconf?`
+    confirmDialog.confirmText = 'Reload interface'
+    confirmDialog.loadingText = 'Reloading...'
+    confirmDialog.variant = 'primary'
+  } else {
+    confirmDialog.title = `Delete interface ${ifName}`
+    confirmDialog.message = `Bring down and permanently remove /etc/wireguard/${ifName}.conf on ${nodeDesc}? This action cannot be undone.`
+    confirmDialog.confirmText = 'Delete interface'
+    confirmDialog.loadingText = 'Deleting...'
+    confirmDialog.variant = 'danger'
   }
+  confirmDialog.open = true
 }
 
-async function confirmDelete(ifName) {
-  busyIf.value = ifName
-  busyAction.value = 'delete'
+function resetWgConfirm() {
+  if (confirmDialog.loading) return
+  confirmDialog.open = false
+  confirmDialog.action = ''
+  confirmDialog.ifName = ''
+  confirmDialog.error = ''
+}
+
+async function executeWgAction() {
+  const ifName = confirmDialog.ifName
+  const action = confirmDialog.action
+  if (!ifName || !action) return
+
+  confirmDialog.loading = true
+  confirmDialog.error = ''
   tableError.value = ''
   try {
-    await wgApi.remove(selectedNodeId.value, ifName)
-    pendingDeleteIf.value = null
-    if (inspectIfName.value === ifName) {
-      inspectIfName.value = ''
+    if (action === 'reload') {
+      await wgApi.reload(selectedNodeId.value, ifName)
+      pushToast(`Reloaded ${ifName}`, 'ok')
+      if (inspectIfName.value === ifName) {
+        await inspectInterface(ifName)
+      }
+    } else if (action === 'delete') {
+      await wgApi.remove(selectedNodeId.value, ifName)
+      if (inspectIfName.value === ifName) {
+        inspectIfName.value = ''
+        inspectDetail.value = null
+      }
+      pushToast(`Deleted ${ifName}`, 'ok')
+      await loadInterfaces()
     }
-    pushToast(`Deleted ${ifName}`, 'ok')
-    await loadInterfaces()
+    confirmDialog.loading = false
+    resetWgConfirm()
   } catch (err) {
-    tableError.value = err.message || 'Failed to delete interface'
-  } finally {
-    busyIf.value = ''
-    busyAction.value = ''
+    confirmDialog.error = err.message || 'WireGuard operation failed'
+    confirmDialog.loading = false
   }
 }
 

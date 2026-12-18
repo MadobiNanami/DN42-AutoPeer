@@ -331,18 +331,18 @@
           <button
             type="button"
             class="btn btn-secondary"
-            :disabled="cleanupRunning"
-            @click="runCleanup(true)"
+            :disabled="dryScanRunning || suspendDialog.loading"
+            @click="runDryScan"
           >
-            {{ cleanupRunning && cleanupDry ? 'Scanning...' : 'Run dry scan' }}
+            {{ dryScanRunning ? 'Scanning...' : 'Run dry scan' }}
           </button>
           <button
             type="button"
             class="btn btn-danger"
-            :disabled="cleanupRunning"
-            @click="runCleanup(false)"
+            :disabled="dryScanRunning || suspendDialog.loading"
+            @click="openSuspendConfirm"
           >
-            {{ cleanupRunning && !cleanupDry ? 'Cleaning...' : 'Suspend stale peers' }}
+            Suspend stale peers
           </button>
         </div>
       </div>
@@ -480,11 +480,30 @@
         </div>
       </div>
     </section>
+
+    <!-- 僵尸 Peer 挂起二次确认对话框 -->
+    <ConfirmDialog
+      v-model="suspendDialog.open"
+      title="Suspend stale peers"
+      :message="`Suspend all active peers that have been inactive for more than ${settingsForm.zombieDays} days? Their remote WireGuard tunnels and BIRD 2 configs will be removed and their UDP ports released.`"
+      confirm-text="Suspend stale peers"
+      loading-text="Suspending..."
+      variant="danger"
+      :loading="suspendDialog.loading"
+      :error="suspendDialog.error"
+      @confirm="executeSuspendStalePeers"
+      @cancel="resetSuspendConfirm"
+    >
+      <div v-if="cleanupResult && cleanupResult.dryRun" class="notice notice-warn">
+        Last dry scan matched {{ cleanupResult.affectedCount }} stale peer(s) (threshold: {{ cleanupResult.thresholdDays }} days).
+      </div>
+    </ConfirmDialog>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { systemApi } from '../api/system.js'
 import { setSiteName } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
@@ -534,10 +553,14 @@ const settingsForm = reactive({
   kioubitUserInfoUrl: ''
 })
 
-const cleanupRunning = ref(false)
-const cleanupDry = ref(true)
+const dryScanRunning = ref(false)
 const cleanupError = ref('')
 const cleanupResult = ref(null)
+const suspendDialog = reactive({
+  open: false,
+  loading: false,
+  error: ''
+})
 
 const loadingAudit = ref(false)
 const auditError = ref('')
@@ -743,21 +766,46 @@ async function saveWgDefaults() {
   }
 }
 
-async function runCleanup(dryRun) {
-  cleanupRunning.value = true
-  cleanupDry.value = dryRun
+async function runDryScan() {
+  dryScanRunning.value = true
   cleanupError.value = ''
   try {
-    const res = await systemApi.cleanupZombies(dryRun)
+    const res = await systemApi.cleanupZombies(true)
     cleanupResult.value = res.data
-    pushToast(dryRun ? 'Dry scan completed' : 'Stale peers suspended', 'ok')
-    if (!dryRun) {
-      await loadAuditLogs()
-    }
+    pushToast('Dry scan completed', 'ok')
   } catch (err) {
-    cleanupError.value = err.message || 'Zombie cleanup failed'
+    cleanupError.value = err.message || 'Zombie cleanup dry scan failed'
   } finally {
-    cleanupRunning.value = false
+    dryScanRunning.value = false
+  }
+}
+
+function openSuspendConfirm() {
+  suspendDialog.error = ''
+  suspendDialog.loading = false
+  suspendDialog.open = true
+}
+
+function resetSuspendConfirm() {
+  if (suspendDialog.loading) return
+  suspendDialog.open = false
+  suspendDialog.error = ''
+}
+
+async function executeSuspendStalePeers() {
+  suspendDialog.loading = true
+  suspendDialog.error = ''
+  cleanupError.value = ''
+  try {
+    const res = await systemApi.cleanupZombies(false)
+    cleanupResult.value = res.data
+    pushToast('Stale peers suspended', 'ok')
+    await loadAuditLogs()
+    suspendDialog.loading = false
+    resetSuspendConfirm()
+  } catch (err) {
+    suspendDialog.error = err.message || 'Zombie cleanup failed'
+    suspendDialog.loading = false
   }
 }
 
