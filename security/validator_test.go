@@ -86,7 +86,19 @@ func TestValidateFields(t *testing.T) {
 	if err := ValidateOAuthParam("code", "valid_oauth_code_12345"); err != nil {
 		t.Errorf("合法 OAuth 参数被拒绝: %v", err)
 	}
+	if err := ValidateOAuthParam("code", "base64url--token--with--double-dash"); err != nil {
+		t.Errorf("含双连字符的合法 OAuth 令牌被拒绝: %v", err)
+	}
 	if err := ValidateOAuthParam("state", "bad state"); err == nil {
 		t.Errorf("含空格的 OAuth 参数应被拒绝")
+	}
+	if err := ValidateOAuthSubject("oauth_sub", "kioubit--sub--001"); err != nil {
+		t.Errorf("含双连字符的合法 oauth_sub 被拒绝: %v", err)
+	}
+	if err := ValidateOAuthSubject("oauth_sub", "<script>alert(1)</script>"); err == nil {
+		t.Errorf("含 XSS 载荷的 oauth_sub 应被拒绝")
+	}
+	if err := ValidateOAuthSubject("oauth_sub", "sub\x00bad"); err == nil {
+		t.Errorf("含空字节的 oauth_sub 应被拒绝")
 	}
 }

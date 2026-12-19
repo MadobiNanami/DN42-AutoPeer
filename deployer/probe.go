@@ -190,9 +190,10 @@ func ParseBirdProtocolsAll(raw string) map[string]BirdBGPStatus {
 				f := strings.Fields(strings.TrimSpace(p))
 				if len(f) >= 2 {
 					n, _ := strconv.Atoi(f[0])
-					if f[1] == "imported" {
+					switch f[1] {
+					case "imported":
 						current.Imported += n
-					} else if f[1] == "exported" {
+					case "exported":
 						current.Exported += n
 					}
 				}

@@ -136,10 +136,11 @@ func ValidateMntner(mntner string) error {
 	return nil
 }
 
-// ValidateOAuthParam 校验 OAuth 回调参数 (如 code、state) 的长度、空白与注入安全性.
+// ValidateOAuthParam 校验 OAuth 回调参数 (如 code、state、accessToken) 的长度、空白、控制字符与 XSS 安全性.
+// 不套用 SQL 注释符正则, 避免误杀合法 Base64URL 令牌中的 "--".
 func ValidateOAuthParam(field, value string) error {
-	if value == "" || len(value) > 512 {
-		return fmt.Errorf("parameter %s is required and must be at most 512 characters", field)
+	if value == "" || len(value) > 2048 {
+		return fmt.Errorf("parameter %s is required and must be at most 2048 characters", field)
 	}
 	if strings.ContainsAny(value, " \t\r\n") {
 		return fmt.Errorf("parameter %s must not contain whitespace", field)
@@ -149,5 +150,22 @@ func ValidateOAuthParam(field, value string) error {
 			return fmt.Errorf("parameter %s contains illegal control characters", field)
 		}
 	}
-	return CheckSafeInput(field, value)
+	return CheckXSS(field, value)
+}
+
+// ValidateOAuthSubject 校验外部 OAuth 用户唯一标识 (oauth_sub) 的长度与字符安全性.
+// 数据库层全程使用参数化占位符, 允许合法 OIDC sub 中的 "--" 等 URL 安全字符, 仅拦截空字节、控制字符、空白及 HTML/XSS 载荷.
+func ValidateOAuthSubject(field, value string) error {
+	if value == "" || len(value) > 255 {
+		return fmt.Errorf("field %s must be between 1 and 255 characters", field)
+	}
+	if strings.ContainsAny(value, " \t\r\n") {
+		return fmt.Errorf("field %s must not contain whitespace", field)
+	}
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("field %s contains illegal control characters", field)
+		}
+	}
+	return CheckXSS(field, value)
 }

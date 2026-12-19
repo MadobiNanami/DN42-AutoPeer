@@ -106,3 +106,47 @@ func TestKioubitOAuthExchangeAndFetch(t *testing.T) {
 		t.Fatalf("unexpected DN42 ASN list: %+v", info.ASNs)
 	}
 }
+
+// TestKioubitOAuthIDTokenSubPriority 验证 userinfo 缺少 sub 时优先使用 id_token 的 sub 而非提前回退至 mntner.
+func TestKioubitOAuthIDTokenSubPriority(t *testing.T) {
+	idPayload, _ := json.Marshal(map[string]any{
+		"sub": "oidc--sub--from--idtoken",
+	})
+	mockIDToken := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString(idPayload) + ".sig"
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/oauth/token", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "tok_1",
+			"id_token":     mockIDToken,
+			"token_type":   "Bearer",
+		})
+	})
+	mux.HandleFunc("/oauth/userinfo", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"mntner": "FALLBACK-MNT",
+			"asns":   []any{"AS4242423456"},
+		})
+	})
+
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	client := NewKioubitClient(config.KioubitOAuthConfig{
+		ClientID:     "cid",
+		ClientSecret: "csecret",
+		AuthURL:      ts.URL + "/oauth/authorize",
+		TokenURL:     ts.URL + "/oauth/token",
+		UserInfoURL:  ts.URL + "/oauth/userinfo",
+	}, "https://autopeer.example/oauth/callback", ts.Client())
+
+	info, err := client.ExchangeAndFetch(context.Background(), "code_1")
+	if err != nil {
+		t.Fatalf("ExchangeAndFetch failed: %v", err)
+	}
+	if info.Sub != "oidc--sub--from--idtoken" {
+		t.Fatalf("expected sub from id_token, got %q", info.Sub)
+	}
+}

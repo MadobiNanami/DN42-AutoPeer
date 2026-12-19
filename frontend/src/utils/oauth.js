@@ -1,9 +1,31 @@
-// 本文件封装 Kioubit DN42 OAuth2 授权跳转 URL 构造与回调状态 (sessionStorage) 管理, 供登录页与 ASN 绑定页复用.
+// 本文件封装 Kioubit DN42 OAuth2 授权跳转 URL 构造与回调状态 (sessionStorage + localStorage 双重回退) 管理, 供登录页与 ASN 绑定页复用.
 import { siteState } from './site.js'
 
 const FLOW_STORAGE_KEY = 'dn42_oauth_flow'
 const LEGACY_STATE_KEY = 'dn42_oauth_state'
+const FLOW_TTL_MS = 15 * 60 * 1000
 const DEFAULT_KIOUBIT_AUTH_URL = 'https://auth.kioubit.dn42/oauth/authorize'
+
+// 解析并校验存储中的 OAuth 跳转意图对象 (过滤过期记录).
+function parseStoredFlow(raw, legacyState = '') {
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return null
+    if (typeof parsed.createdAt === 'number' && Date.now() - parsed.createdAt > FLOW_TTL_MS) {
+      return null
+    }
+    return {
+      mode: parsed.mode === 'bind_asn' ? 'bind_asn' : 'login',
+      state: typeof parsed.state === 'string' ? parsed.state : legacyState,
+      asn: typeof parsed.asn === 'string' ? parsed.asn : '',
+      mntner: typeof parsed.mntner === 'string' ? parsed.mntner : '',
+      returnTo: typeof parsed.returnTo === 'string' ? parsed.returnTo : ''
+    }
+  } catch {
+    return null
+  }
+}
 
 // 生成用于防 CSRF 的随机 OAuth2 state 参数.
 function generateOAuthState() {
@@ -58,8 +80,14 @@ export function startKioubitOAuth({ mode = 'login', asn = '', mntner = '', retur
     createdAt: Date.now()
   }
 
-  sessionStorage.setItem(FLOW_STORAGE_KEY, JSON.stringify(flow))
+  const serialized = JSON.stringify(flow)
+  sessionStorage.setItem(FLOW_STORAGE_KEY, serialized)
   sessionStorage.setItem(LEGACY_STATE_KEY, state)
+  try {
+    localStorage.setItem(FLOW_STORAGE_KEY, serialized)
+  } catch {
+    // 忽略无痕模式下 localStorage 不可用错误.
+  }
 
   const params = new URLSearchParams({
     client_id: cfg.clientId,
@@ -72,28 +100,36 @@ export function startKioubitOAuth({ mode = 'login', asn = '', mntner = '', retur
   window.location.assign(`${cfg.authUrl}?${params.toString()}`)
 }
 
-// 读取并清理本次 OAuth 跳转保存的意图与 state 信息 (兼容旧版单键 storage).
-export function consumeOAuthFlowState() {
-  const raw = sessionStorage.getItem(FLOW_STORAGE_KEY)
+// 读取并清理本次 OAuth 跳转保存的意图与 state 信息 (优先 sessionStorage, 缺失时回退 localStorage 并校验 state/TTL).
+export function consumeOAuthFlowState(expectedState = '') {
+  const sessionRaw = sessionStorage.getItem(FLOW_STORAGE_KEY)
   const legacyState = sessionStorage.getItem(LEGACY_STATE_KEY) || ''
   sessionStorage.removeItem(FLOW_STORAGE_KEY)
   sessionStorage.removeItem(LEGACY_STATE_KEY)
 
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw)
-      if (parsed && typeof parsed === 'object') {
-        return {
-          mode: parsed.mode === 'bind_asn' ? 'bind_asn' : 'login',
-          state: typeof parsed.state === 'string' ? parsed.state : legacyState,
-          asn: typeof parsed.asn === 'string' ? parsed.asn : '',
-          mntner: typeof parsed.mntner === 'string' ? parsed.mntner : '',
-          returnTo: typeof parsed.returnTo === 'string' ? parsed.returnTo : ''
-        }
-      }
-    } catch {
-      // 解析失败时回退至 legacyState.
-    }
+  let localRaw = null
+  try {
+    localRaw = localStorage.getItem(FLOW_STORAGE_KEY)
+    localStorage.removeItem(FLOW_STORAGE_KEY)
+  } catch {
+    // 忽略 localStorage 访问异常.
+  }
+
+  const fromSession = parseStoredFlow(sessionRaw, legacyState)
+  if (fromSession && (!expectedState || !fromSession.state || fromSession.state === expectedState)) {
+    return fromSession
+  }
+
+  const fromLocal = parseStoredFlow(localRaw)
+  if (fromLocal && (!expectedState || !fromLocal.state || fromLocal.state === expectedState)) {
+    return fromLocal
+  }
+
+  if (fromSession) {
+    return fromSession
+  }
+  if (fromLocal) {
+    return fromLocal
   }
 
   if (legacyState) {

@@ -81,8 +81,10 @@ func (c *Controller) CreateOAuthUser(user *User) (*User, error) {
 	if err := security.CheckSQLInjection("oauth_provider", user.OAuthProvider); err != nil {
 		return nil, err
 	}
-	if err := security.CheckSQLInjection("oauth_sub", user.OAuthSub); err != nil {
-		return nil, err
+	if user.OAuthSub != "" {
+		if err := security.ValidateOAuthSubject("oauth_sub", user.OAuthSub); err != nil {
+			return nil, err
+		}
 	}
 	return c.db.CreateOAuthUser(user)
 }
@@ -116,7 +118,7 @@ func (c *Controller) GetUserByOAuth(provider, sub string) (*User, error) {
 	if err := security.CheckSQLInjection("oauth_provider", provider); err != nil {
 		return nil, err
 	}
-	if err := security.CheckSQLInjection("oauth_sub", sub); err != nil {
+	if err := security.ValidateOAuthSubject("oauth_sub", sub); err != nil {
 		return nil, err
 	}
 	return c.db.GetUserByOAuth(provider, sub)
@@ -167,7 +169,7 @@ func (c *Controller) SetUserOAuth(id int64, provider, sub string) error {
 	if err := security.CheckSQLInjection("oauth_provider", provider); err != nil {
 		return err
 	}
-	if err := security.CheckSQLInjection("oauth_sub", sub); err != nil {
+	if err := security.ValidateOAuthSubject("oauth_sub", sub); err != nil {
 		return err
 	}
 	return c.db.SetUserOAuth(id, provider, sub)

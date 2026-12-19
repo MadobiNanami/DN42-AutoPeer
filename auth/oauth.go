@@ -199,19 +199,22 @@ func (c *KioubitClient) ExchangeAndFetch(ctx context.Context, code string) (*OAu
 		return nil, errors.New("oauth token response missing access_token")
 	}
 
-	info, err := c.fetchUserInfoWithClient(oauthCtx, c.oauthCfg.Client(oauthCtx, tok))
+	rawUserInfo, err := c.fetchUserInfoClaims(oauthCtx, c.oauthCfg.Client(oauthCtx, tok))
 	if err != nil {
 		return nil, err
 	}
 
-	// 若令牌响应同时包含 OIDC id_token, 补充解析其中的邮箱、用户名与 ASN 声明.
+	info := &OAuthUserInfo{Provider: ProviderKioubit}
+	mergeOAuthClaims(info, rawUserInfo)
+
+	// 若令牌响应同时包含 OIDC id_token, 在执行回退兜底前先合并其中的 sub、邮箱、用户名与 ASN 声明.
 	if rawIDToken, ok := tok.Extra("id_token").(string); ok && rawIDToken != "" {
 		if idClaims := decodeJWTPayload(rawIDToken); idClaims != nil {
 			mergeOAuthClaims(info, idClaims)
 		}
 	}
 
-	return info, nil
+	return finalizeOAuthUserInfo(info)
 }
 
 // FetchUserInfo 使用 OAuth2 访问令牌拉取并解析用户的 Maintainer 及名下有效 DN42 ASN 列表.
@@ -222,11 +225,17 @@ func (c *KioubitClient) FetchUserInfo(ctx context.Context, accessToken string) (
 		TokenType:   "Bearer",
 	}
 	client := oauth2.NewClient(oauthCtx, oauth2.StaticTokenSource(tok))
-	return c.fetchUserInfoWithClient(oauthCtx, client)
+	rawUserInfo, err := c.fetchUserInfoClaims(oauthCtx, client)
+	if err != nil {
+		return nil, err
+	}
+	info := &OAuthUserInfo{Provider: ProviderKioubit}
+	mergeOAuthClaims(info, rawUserInfo)
+	return finalizeOAuthUserInfo(info)
 }
 
-// fetchUserInfoWithClient 使用已绑定 OAuth2 令牌的 HTTP 客户端请求 UserInfo 端点并解析标准化用户数据.
-func (c *KioubitClient) fetchUserInfoWithClient(ctx context.Context, client *http.Client) (*OAuthUserInfo, error) {
+// fetchUserInfoClaims 使用已绑定 OAuth2 令牌的 HTTP 客户端请求 UserInfo 端点并返回原始 JSON 声明映射.
+func (c *KioubitClient) fetchUserInfoClaims(ctx context.Context, client *http.Client) (map[string]any, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.userInfoURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build oauth userinfo request: %w", err)
@@ -251,10 +260,11 @@ func (c *KioubitClient) fetchUserInfoWithClient(ctx context.Context, client *htt
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse oauth userinfo response: %w", err)
 	}
+	return raw, nil
+}
 
-	info := &OAuthUserInfo{Provider: ProviderKioubit}
-	mergeOAuthClaims(info, raw)
-
+// finalizeOAuthUserInfo 在完成所有声明来源合并后, 执行 sub 与 username 的回退补全及必填校验.
+func finalizeOAuthUserInfo(info *OAuthUserInfo) (*OAuthUserInfo, error) {
 	if info.Sub == "" {
 		info.Sub = info.Mntner
 	}
@@ -270,7 +280,6 @@ func (c *KioubitClient) fetchUserInfoWithClient(ctx context.Context, client *htt
 			info.Username = info.Username[:48]
 		}
 	}
-
 	return info, nil
 }
 

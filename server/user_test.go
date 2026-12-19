@@ -1156,3 +1156,137 @@ func TestOAuthSystemInfoAndCodeBindASN(t *testing.T) {
 		t.Fatalf("expected 2 synced ASNs, got %+v", syncedASNs)
 	}
 }
+
+// TestManualUserOAuthBindAndDirectLogin 验证手动注册用户通过 Kioubit OAuth 绑定 ASN 后自动关联 oauth_provider/oauth_sub 并支持 OAuth 直登,
+// 以及历史已绑定 ASN 但尚未写入 oauth_provider 的手动注册账号在 OAuth 登录时自动关联原账号而不重复建号.
+func TestManualUserOAuthBindAndDirectLogin(t *testing.T) {
+	stub := &stubCodeOAuthProvider{
+		info: &auth.OAuthUserInfo{
+			Provider: auth.ProviderKioubit,
+			Sub:      "kioubit--sub--double-dash-01",
+			Username: "kioubit_sync_user",
+			Email:    "sync@dn42.example",
+			Mntner:   "SYNC-MNT",
+			ASNs:     []int64{4242423101},
+		},
+	}
+	srv := newTestServer(t, stub)
+	mailCap := &testMailCapture{}
+	srv.GetMailer().SetSendHook(mailCap.record)
+
+	// 1. 手动注册本地账号 (首用户为 admin) 并通过 OAuth 全量同步 (asn=0) 绑定 ASN, 且 sub/code 均含 "--".
+	registerAndVerifyUser(t, srv, mailCap, "manual_owner", "Password123!", "manual@dn42.example")
+	_, loginResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "manual_owner",
+		"password": "Password123!",
+	})
+	adminToken := loginResp.Data.(map[string]any)["token"].(string)
+
+	code, bindResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/bindAsn", adminToken, map[string]any{
+		"method": "oauth",
+		"code":   "oauth--code--sync--01",
+		"state":  "oauth--state--01",
+	})
+	if code != http.StatusOK || !bindResp.Success {
+		t.Fatalf("full oauth bind failed: code=%d resp=%+v", code, bindResp)
+	}
+	bindData := bindResp.Data.(map[string]any)
+	if bindData["oauthLinked"] != true || bindData["oauthProvider"] != auth.ProviderKioubit {
+		t.Fatalf("expected oauthLinked=true and oauthProvider=kioubit, got %+v", bindData)
+	}
+
+	manualUser, err := srv.db.GetUserByUsername("manual_owner")
+	if err != nil || manualUser.OAuthProvider != auth.ProviderKioubit || manualUser.OAuthSub != "kioubit--sub--double-dash-01" {
+		t.Fatalf("expected manual_owner linked in db, got user=%+v err=%v", manualUser, err)
+	}
+
+	// 直接使用 Kioubit OAuth 登录应落入同一手动注册账号, 且不会重复建号.
+	code, oauthLoginResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/oauthLogin", "", map[string]any{
+		"code":  "oauth--login--code--01",
+		"state": "oauth--login--state--01",
+	})
+	if code != http.StatusOK || !oauthLoginResp.Success {
+		t.Fatalf("oauthLogin for manual_owner failed: code=%d resp=%+v", code, oauthLoginResp)
+	}
+	oauthToken := oauthLoginResp.Data.(map[string]any)["token"].(string)
+	code, infoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", oauthToken, nil)
+	if code != http.StatusOK || int64(infoResp.Data.(map[string]any)["userId"].(float64)) != manualUser.ID ||
+		infoResp.Data.(map[string]any)["oauthProvider"] != auth.ProviderKioubit {
+		t.Fatalf("expected oauthLogin to authenticate manual_owner (id=%d), got code=%d resp=%+v", manualUser.ID, code, infoResp)
+	}
+
+	// 2. 历史手动注册账号已通过 Kioubit OAuth 绑定 ASN 但 users.oauth_provider 仍为空时, 直接 OAuth 登录应自动关联原账号而不新建重复用户.
+	registerAndVerifyUser(t, srv, mailCap, "legacy_manual", "Password123!", "legacy@dn42.example")
+	legacyUser, err := srv.db.GetUserByUsername("legacy_manual")
+	if err != nil {
+		t.Fatalf("failed to load legacy_manual: %v", err)
+	}
+	if err := srv.db.UpsertUserASN(&database.UserASN{
+		UserID:     legacyUser.ID,
+		ASN:        4242423202,
+		Mntner:     "LEGACY-MNT",
+		VerifiedBy: "kioubit_oauth",
+	}); err != nil {
+		t.Fatalf("failed to seed legacy ASN binding: %v", err)
+	}
+
+	stub.info = &auth.OAuthUserInfo{
+		Provider: auth.ProviderKioubit,
+		Sub:      "kioubit--legacy--sub-02",
+		Username: "legacy_oauth_name",
+		Email:    "legacy-oauth@dn42.example",
+		Mntner:   "LEGACY-MNT",
+		ASNs:     []int64{4242423202},
+	}
+
+	usersBefore, _ := srv.db.ListUsers()
+	code, legacyOAuthResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/oauthLogin", "", map[string]any{
+		"code":  "oauth--login--legacy--02",
+		"state": "oauth--state--legacy--02",
+	})
+	if code != http.StatusOK || !legacyOAuthResp.Success {
+		t.Fatalf("oauthLogin for legacy_manual failed: code=%d resp=%+v", code, legacyOAuthResp)
+	}
+	usersAfter, _ := srv.db.ListUsers()
+	if len(usersAfter) != len(usersBefore) {
+		t.Fatalf("expected no duplicate user created, before=%d after=%d", len(usersBefore), len(usersAfter))
+	}
+
+	reloadedLegacy, err := srv.db.GetUserByID(legacyUser.ID)
+	if err != nil || reloadedLegacy.OAuthProvider != auth.ProviderKioubit || reloadedLegacy.OAuthSub != "kioubit--legacy--sub-02" {
+		t.Fatalf("expected legacy_manual auto-linked to kioubit oauth, got user=%+v err=%v", reloadedLegacy, err)
+	}
+	legacyToken := legacyOAuthResp.Data.(map[string]any)["token"].(string)
+	code, legacyInfoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", legacyToken, nil)
+	if code != http.StatusOK || int64(legacyInfoResp.Data.(map[string]any)["userId"].(float64)) != legacyUser.ID {
+		t.Fatalf("expected oauthLogin token to belong to legacy_manual (id=%d), got code=%d resp=%+v", legacyUser.ID, code, legacyInfoResp)
+	}
+
+	// 3. 若某个 OAuth 令牌返回的多个 ASN 分属两个不同本地用户, 则不得错误合并到其中任意一个账号.
+	registerAndVerifyUser(t, srv, mailCap, "split_owner_a", "Password123!", "splita@dn42.example")
+	registerAndVerifyUser(t, srv, mailCap, "split_owner_b", "Password123!", "splitb@dn42.example")
+	splitA, _ := srv.db.GetUserByUsername("split_owner_a")
+	splitB, _ := srv.db.GetUserByUsername("split_owner_b")
+	_ = srv.db.UpsertUserASN(&database.UserASN{UserID: splitA.ID, ASN: 4242423301, Mntner: "SPLIT-MNT", VerifiedBy: "email"})
+	_ = srv.db.UpsertUserASN(&database.UserASN{UserID: splitB.ID, ASN: 4242423302, Mntner: "SPLIT-MNT", VerifiedBy: "email"})
+
+	stub.info = &auth.OAuthUserInfo{
+		Provider: auth.ProviderKioubit,
+		Sub:      "kioubit--split--sub-03",
+		Username: "split_oauth_user",
+		Mntner:   "SPLIT-MNT",
+		ASNs:     []int64{4242423301, 4242423302},
+	}
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/oauthLogin", "", map[string]any{
+		"code":  "oauth--login--split--03",
+		"state": "oauth--state--split--03",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("expected ambiguous split oauthLogin to succeed without hijacking, got %d", code)
+	}
+	splitAReloaded, _ := srv.db.GetUserByID(splitA.ID)
+	splitBReloaded, _ := srv.db.GetUserByID(splitB.ID)
+	if splitAReloaded.OAuthProvider != "" || splitBReloaded.OAuthProvider != "" {
+		t.Fatalf("ambiguous multi-owner ASNs must not auto-link either user: a=%+v b=%+v", splitAReloaded, splitBReloaded)
+	}
+}

@@ -436,6 +436,7 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	providerName := provider.GetName()
+	normalizedASNs := auth.NormalizeDN42ASNs(oauthInfo.ASNs)
 	user, err := s.db.GetUserByOAuth(providerName, oauthInfo.Sub)
 	if err != nil {
 		if !errors.Is(err, database.ErrNotFound) {
@@ -444,6 +445,19 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// 若该外部 OAuth 身份尚未直连账号, 先检查是否已有唯一的未绑定 OAuth 的本地账号持有本次验证的 DN42 ASN;
+		// 若唯一匹配则直接关联 oauth_provider/oauth_sub 并登录到该既有账号, 避免重复建号导致 ASN 冲突.
+		matchedUser, matched, matchErr := s.findAndLinkUserByOAuthASNs(providerName, oauthInfo.Sub, normalizedASNs)
+		if matchErr != nil {
+			postLog.Error(fmt.Sprintf("failed to match existing user by oauth ASNs (provider=%s sub=%s): %v", providerName, oauthInfo.Sub, matchErr))
+			writeError(w, http.StatusInternalServerError, "failed to query user")
+			return
+		}
+		if matched && matchedUser != nil {
+			user = matchedUser
+		}
+	}
+	if user == nil {
 		placeholderHash, hashErr := auth.GenerateRandomPlaceholderHash()
 		if hashErr != nil {
 			postLog.Error(fmt.Sprintf("failed to generate oauth placeholder password: %v", hashErr))
@@ -510,7 +524,6 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if security.ValidateMntner(mntner) != nil {
 		mntner = ""
 	}
-	normalizedASNs := auth.NormalizeDN42ASNs(oauthInfo.ASNs)
 	verifiedBy := providerName + "_oauth"
 
 	syncRes, err := s.db.SyncOAuthASNs(user.ID, mntner, verifiedBy, normalizedASNs)
@@ -544,9 +557,10 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 		user.ID, user.Username, providerName, len(asns)))
 
 	writeSuccess(w, "oauth login successful", map[string]any{
-		"token":    token,
-		"expireAt": expireAt.UTC().Format(time.RFC3339),
-		"asns":     buildUserASNViews(asns),
+		"token":         token,
+		"expireAt":      expireAt.UTC().Format(time.RFC3339),
+		"oauthProvider": user.OAuthProvider,
+		"asns":          buildUserASNViews(asns),
 	})
 }
 
@@ -1156,31 +1170,94 @@ func (s *Server) resolveOAuthBindInfo(r *http.Request, providerName, code, state
 	return nil, "", http.StatusBadRequest, "oauth authorization code (or oauthAccessToken) is required for OAuth ASN verification"
 }
 
+// findAndLinkUserByOAuthASNs 在外部 OAuth 身份尚未绑定任何账号时, 检索本次 OAuth 返回的 DN42 ASN 是否已唯一归属于某个未绑定 OAuth 的本地账号;
+// 若唯一匹配则自动关联 (oauth_provider, oauth_sub) 并返回该账号, 以便手动注册后已绑定 ASN 的用户可直接通过 OAuth 登录.
+func (s *Server) findAndLinkUserByOAuthASNs(providerName, sub string, normalizedASNs []int64) (*database.User, bool, error) {
+	providerName = strings.TrimSpace(providerName)
+	sub = strings.TrimSpace(sub)
+	if providerName == "" || sub == "" || len(normalizedASNs) == 0 {
+		return nil, false, nil
+	}
+
+	var matchedOwnerID int64
+	for _, asn := range normalizedASNs {
+		binding, err := s.db.GetUserASNByASN(asn)
+		if err != nil {
+			if errors.Is(err, database.ErrNotFound) {
+				continue
+			}
+			return nil, false, err
+		}
+		if strings.TrimSpace(binding.VerifiedBy) == "" {
+			continue
+		}
+		if matchedOwnerID == 0 {
+			matchedOwnerID = binding.UserID
+		} else if matchedOwnerID != binding.UserID {
+			// 多个 ASN 分属不同本地账号时存在归属歧义, 不自动关联.
+			return nil, false, nil
+		}
+	}
+	if matchedOwnerID == 0 {
+		return nil, false, nil
+	}
+
+	existing, err := s.db.GetUserByID(matchedOwnerID)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	// 仅对尚未关联 OAuth (或仅残留同 provider 空 sub) 的本地账号执行自动关联, 不覆盖已有其他 OAuth 绑定.
+	if existing.OAuthSub != "" {
+		return nil, false, nil
+	}
+	if existing.OAuthProvider != "" && existing.OAuthProvider != providerName {
+		return nil, false, nil
+	}
+	if err := s.db.SetUserOAuth(existing.ID, providerName, sub); err != nil {
+		if errors.Is(err, database.ErrAlreadyExists) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	existing.OAuthProvider = providerName
+	existing.OAuthSub = sub
+	postLog.Info(fmt.Sprintf("linked oauth identity to existing account via verified ASN ownership: userId=%d username=%s provider=%s",
+		existing.ID, existing.Username, providerName))
+	return existing, true, nil
+}
+
 // tryLinkUserOAuth 在目标账号尚未绑定第三方 OAuth 身份且外部 sub 未被其他账号占用时, 自动关联 oauth_provider 与 oauth_sub.
-func (s *Server) tryLinkUserOAuth(targetUser *database.User, providerName, sub string) bool {
+// 返回值 linked 表示目标账号当前已与该外部 OAuth 身份完成关联, warning 为冲突或失败时的可读提示.
+func (s *Server) tryLinkUserOAuth(targetUser *database.User, providerName, sub string) (bool, string) {
 	if targetUser == nil {
-		return false
+		return false, ""
 	}
 	providerName = strings.TrimSpace(providerName)
 	sub = strings.TrimSpace(sub)
 	if providerName == "" || sub == "" {
-		return false
+		return false, ""
 	}
-	if targetUser.OAuthProvider != "" || targetUser.OAuthSub != "" {
-		return false
+	if targetUser.OAuthProvider == providerName && targetUser.OAuthSub == sub {
+		return true, ""
+	}
+	if targetUser.OAuthSub != "" || (targetUser.OAuthProvider != "" && targetUser.OAuthProvider != providerName) {
+		return false, "account is already linked to a different OAuth identity"
 	}
 	if err := s.db.SetUserOAuth(targetUser.ID, providerName, sub); err != nil {
 		if errors.Is(err, database.ErrAlreadyExists) {
 			postLog.Warning(fmt.Sprintf("skipped linking oauth identity (provider=%s sub=%s) to userId=%d: already linked to another account", providerName, sub, targetUser.ID))
-		} else {
-			postLog.Warning(fmt.Sprintf("failed to link oauth identity (provider=%s) to userId=%d: %v", providerName, targetUser.ID, err))
+			return false, "this OAuth identity is already linked to another account"
 		}
-		return false
+		postLog.Warning(fmt.Sprintf("failed to link oauth identity (provider=%s) to userId=%d: %v", providerName, targetUser.ID, err))
+		return false, "failed to link OAuth identity to your account"
 	}
 	targetUser.OAuthProvider = providerName
 	targetUser.OAuthSub = sub
 	postLog.Info(fmt.Sprintf("linked oauth identity to existing account: userId=%d username=%s provider=%s", targetUser.ID, targetUser.Username, providerName))
-	return true
+	return true, ""
 }
 
 // handleUserBindASN 处理 POST /api/v1/user/bindAsn 请求, 无论管理员还是普通用户, 绑定 ASN 均强制要求通过 Kioubit OAuth、DN42 Registry E-Mail 或 PGP 签名验证.
@@ -1316,7 +1393,7 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to refresh ASN list")
 			return
 		}
-		oauthLinked := s.tryLinkUserOAuth(targetUser, providerName, oauthInfo.Sub)
+		oauthLinked, oauthLinkWarning := s.tryLinkUserOAuth(targetUser, providerName, oauthInfo.Sub)
 		asns, err := s.db.ListUserASNs(targetUserID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to load ASN list")
@@ -1324,10 +1401,15 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 		}
 		s.recordAudit(user.ID, "user.refresh_asns", "user", targetUserID, true,
 			fmt.Sprintf("provider=%s added=%d updated=%d removed=%d oauthLinked=%t", providerName, len(syncRes.Added), len(syncRes.Updated), len(syncRes.Removed), oauthLinked))
-		writeSuccess(w, "ASN list refreshed successfully", map[string]any{
-			"asns":        buildUserASNViews(asns),
-			"oauthLinked": oauthLinked,
-		})
+		respData := map[string]any{
+			"asns":          buildUserASNViews(asns),
+			"oauthLinked":   oauthLinked,
+			"oauthProvider": targetUser.OAuthProvider,
+		}
+		if oauthLinkWarning != "" {
+			respData["oauthLinkWarning"] = oauthLinkWarning
+		}
+		writeSuccess(w, "ASN list refreshed successfully", respData)
 		return
 	}
 
@@ -1441,8 +1523,9 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 	}
 
 	oauthLinked := false
+	oauthLinkWarning := ""
 	if linkProviderName != "" && linkOAuthSub != "" {
-		oauthLinked = s.tryLinkUserOAuth(targetUser, linkProviderName, linkOAuthSub)
+		oauthLinked, oauthLinkWarning = s.tryLinkUserOAuth(targetUser, linkProviderName, linkOAuthSub)
 	}
 
 	asns, err := s.db.ListUserASNs(targetUserID)
@@ -1455,10 +1538,15 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 	s.recordAudit(user.ID, "user.bind_asn", "user", targetUserID, true, fmt.Sprintf("asn=%d verifiedBy=%s oauthLinked=%t", asn, verifiedBy, oauthLinked))
 	postLog.Info(fmt.Sprintf("ASN bound: operator=%d targetUser=%d asn=%d verifiedBy=%s oauthLinked=%t", user.ID, targetUserID, asn, verifiedBy, oauthLinked))
 
-	writeSuccess(w, "ASN bound successfully", map[string]any{
-		"asns":        buildUserASNViews(asns),
-		"oauthLinked": oauthLinked,
-	})
+	respData := map[string]any{
+		"asns":          buildUserASNViews(asns),
+		"oauthLinked":   oauthLinked,
+		"oauthProvider": targetUser.OAuthProvider,
+	}
+	if oauthLinkWarning != "" {
+		respData["oauthLinkWarning"] = oauthLinkWarning
+	}
+	writeSuccess(w, "ASN bound successfully", respData)
 }
 
 // handleUserDestroy 处理 DELETE /api/v1/user/destroy 请求, 支持用户校验密码注销自身账号, 以及管理员按 userId 注销任意账号并清理其名下所有 Peer 与 ASN 数据.

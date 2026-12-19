@@ -58,15 +58,19 @@ const processingText = computed(() =>
 )
 
 onMounted(async () => {
-  const flow = consumeOAuthFlowState()
+  const oauthError = typeof route.query.error === 'string' ? route.query.error.trim() : ''
+  const oauthErrorDesc =
+    typeof route.query.error_description === 'string' ? route.query.error_description.trim() : ''
+  const code = typeof route.query.code === 'string' ? route.query.code.trim() : ''
+  const state = typeof route.query.state === 'string' ? route.query.state.trim() : ''
+  const provider = typeof route.query.provider === 'string' ? route.query.provider.trim() : ''
+
+  const flow = consumeOAuthFlowState(state)
   if (flow?.mode === 'bind_asn') {
     isBindFlow.value = true
     returnPath.value = flow.returnTo || '/asns'
   }
 
-  const oauthError = typeof route.query.error === 'string' ? route.query.error.trim() : ''
-  const oauthErrorDesc =
-    typeof route.query.error_description === 'string' ? route.query.error_description.trim() : ''
   if (oauthError) {
     processing.value = false
     errorMessage.value = oauthErrorDesc
@@ -74,10 +78,6 @@ onMounted(async () => {
       : `Kioubit OAuth authorization failed: ${oauthError}`
     return
   }
-
-  const code = typeof route.query.code === 'string' ? route.query.code.trim() : ''
-  const state = typeof route.query.state === 'string' ? route.query.state.trim() : ''
-  const provider = typeof route.query.provider === 'string' ? route.query.provider.trim() : ''
 
   if (!code || !state) {
     processing.value = false
@@ -113,12 +113,22 @@ onMounted(async () => {
       const asns = Array.isArray(res.data?.asns) ? res.data.asns : []
       updateBoundAsns(asns)
       await fetchCurrentUser()
-      pushToast(
-        flow?.asn
-          ? `ASN verified and bound via Kioubit OAuth`
-          : `Synced ${asns.length} ASN(s) via Kioubit OAuth`,
-        'ok'
-      )
+      const linkWarning = typeof res.data?.oauthLinkWarning === 'string' ? res.data.oauthLinkWarning.trim() : ''
+      if (linkWarning) {
+        pushToast(
+          flow?.asn
+            ? `ASN bound, but OAuth login was not linked: ${linkWarning}`
+            : `Synced ${asns.length} ASN(s), but OAuth login was not linked: ${linkWarning}`,
+          'warn'
+        )
+      } else {
+        pushToast(
+          flow?.asn
+            ? 'ASN verified and bound via Kioubit OAuth'
+            : `Synced ${asns.length} ASN(s) via Kioubit OAuth`,
+          'ok'
+        )
+      }
       await router.replace(flow?.returnTo || '/asns')
     } catch (err) {
       errorMessage.value = err.message || 'OAuth ASN verification failed.'
