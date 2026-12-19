@@ -1,0 +1,344 @@
+# 手动发版工作流 (Gitea Actions 镜像，内容与 .github/workflows/release.yml 完全一致):
+# 手动触发后提取 global/softwareInfo.go 中的 Version / BuildType 与短提交哈希，
+# 按 Ver.{Version}.{BuildType}.{CommitHash} 标题与上次发版以来的 What's Changed 变更日志，
+# 构建 { Windows, Linux }.{ x86_64, x86, armv7, aarch64 } 全部产物并自动发布 Release.
+name: Build and Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: "Create release as draft"
+        required: false
+        default: false
+        type: boolean
+      tag_override:
+        description: "Optional Git tag override (default: Ver.<Version> from global/softwareInfo.go)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  BINARY_NAME: dn42-autopeer
+  DIST_DIR: dist-release
+
+jobs:
+  release:
+    name: Build Multi-Arch & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Resolve release metadata and generate What's Changed notes
+        id: meta
+        env:
+          INPUT_TAG_OVERRIDE: ${{ inputs.tag_override }}
+        run: |
+          set -euo pipefail
+
+          git fetch --tags --force 2>/dev/null || true
+          git config --local core.abbrev 7
+
+          VERSION="$(sed -nE 's/^[[:space:]]*Version:[[:space:]]*"([^"]+)".*/\1/p' global/softwareInfo.go | head -n 1)"
+          BUILD_TYPE="$(sed -nE 's/^[[:space:]]*BuildType:[[:space:]]*"([^"]+)".*/\1/p' global/softwareInfo.go | head -n 1)"
+          COMMIT_HASH="$(git rev-parse --short=7 HEAD)"
+          BUILD_TIME="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          if [[ -z "${VERSION}" ]]; then
+            echo "::error::Failed to parse Version from global/softwareInfo.go"
+            exit 1
+          fi
+          if [[ -z "${BUILD_TYPE}" ]]; then
+            BUILD_TYPE="release"
+          fi
+
+          TAG_NAME="${INPUT_TAG_OVERRIDE:-Ver.${VERSION}}"
+          RELEASE_TITLE="Ver.${VERSION}.${BUILD_TYPE}.${COMMIT_HASH}"
+
+          IS_PRERELEASE="true"
+          if [[ "${BUILD_TYPE}" == "release" ]]; then
+            IS_PRERELEASE="false"
+          fi
+
+          # 查找当前提交之前最近一次发版标签，用于生成自上次发版以来的 What's Changed 列表.
+          PREV_TAG="$(git describe --tags --abbrev=0 --exclude="${TAG_NAME}" HEAD 2>/dev/null || true)"
+          if [[ -z "${PREV_TAG}" ]]; then
+            PREV_TAG="$(git tag --merged HEAD --sort=-creatordate | grep -v -Fx "${TAG_NAME}" | head -n 1 || true)"
+          fi
+
+          if [[ -n "${PREV_TAG}" ]]; then
+            echo "Generating changelog from ${PREV_TAG}..HEAD"
+            CHANGES="$(git log --no-merges --pretty=format:'* %s (%h) - %an' "${PREV_TAG}..HEAD")"
+            if [[ -z "${CHANGES}" ]]; then
+              CHANGES="$(git log --pretty=format:'* %s (%h) - %an' "${PREV_TAG}..HEAD")"
+            fi
+          else
+            echo "No previous release tag found; generating changelog from initial commit to HEAD"
+            CHANGES="$(git log --no-merges --pretty=format:'* %s (%h) - %an' HEAD)"
+            if [[ -z "${CHANGES}" ]]; then
+              CHANGES="$(git log --pretty=format:'* %s (%h) - %an' HEAD)"
+            fi
+          fi
+
+          if [[ -z "${CHANGES}" ]]; then
+            CHANGES="* No changes recorded since previous release."
+          fi
+
+          {
+            printf "## What's Changed\n\n"
+            printf '%s\n' "${CHANGES}"
+          } > release_notes.md
+
+          echo "========================================"
+          echo "Tag:        ${TAG_NAME}"
+          echo "Title:      ${RELEASE_TITLE}"
+          echo "Prerelease: ${IS_PRERELEASE}"
+          echo "========================================"
+          cat release_notes.md
+
+          {
+            echo "version=${VERSION}"
+            echo "build_type=${BUILD_TYPE}"
+            echo "commit_hash=${COMMIT_HASH}"
+            echo "build_time=${BUILD_TIME}"
+            echo "tag_name=${TAG_NAME}"
+            echo "release_title=${RELEASE_TITLE}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Build Vue3 frontend and stage into web/dist
+        run: |
+          set -euo pipefail
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+          test -d frontend/dist
+          rm -rf web/dist
+          mv frontend/dist web/dist
+
+      - name: Run Go vet and unit tests
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Cross-compile and package target architectures
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          COMMIT_HASH: ${{ steps.meta.outputs.commit_hash }}
+          BUILD_TIME: ${{ steps.meta.outputs.build_time }}
+        run: |
+          set -euo pipefail
+
+          if ! command -v zip >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq zip
+          fi
+
+          LDFLAGS="-s -w -X main.BuildTime=${BUILD_TIME} -X main.CommitHash=${COMMIT_HASH}"
+          SUPPORTED_PLATFORMS="$(go tool dist list)"
+
+          rm -rf "${DIST_DIR}"
+          mkdir -p "${DIST_DIR}"
+
+          # 目标矩阵: OS_LABEL|ARCH_LABEL|GOOS|GOARCH|GOARM|EXT|ARCHIVE_EXT
+          TARGETS=(
+            "Linux|x86_64|linux|amd64|||.tar.gz"
+            "Linux|x86|linux|386|||.tar.gz"
+            "Linux|armv7|linux|arm|7||.tar.gz"
+            "Linux|aarch64|linux|arm64|||.tar.gz"
+            "Windows|x86_64|windows|amd64||.exe|.zip"
+            "Windows|x86|windows|386||.exe|.zip"
+            "Windows|armv7|windows|arm|7|.exe|.zip"
+            "Windows|aarch64|windows|arm64||.exe|.zip"
+          )
+
+          for entry in "${TARGETS[@]}"; do
+            IFS='|' read -r OS_LABEL ARCH_LABEL TARGET_GOOS TARGET_GOARCH TARGET_GOARM BIN_EXT ARCHIVE_EXT <<< "${entry}"
+            PLATFORM_KEY="${TARGET_GOOS}/${TARGET_GOARCH}"
+
+            if ! printf '%s\n' "${SUPPORTED_PLATFORMS}" | grep -qx "${PLATFORM_KEY}"; then
+              echo "::warning::Skipping ${OS_LABEL}.${ARCH_LABEL} (${PLATFORM_KEY}): unsupported by $(go version)."
+              continue
+            fi
+
+            STAGE_DIR="out/${OS_LABEL}/${ARCH_LABEL}"
+            rm -rf "${STAGE_DIR}"
+            mkdir -p "${STAGE_DIR}"
+
+            echo "==> Building ${OS_LABEL}.${ARCH_LABEL} (${PLATFORM_KEY}${TARGET_GOARM:+/v${TARGET_GOARM}})..."
+            if [[ -n "${TARGET_GOARM}" ]]; then
+              CGO_ENABLED=0 GOOS="${TARGET_GOOS}" GOARCH="${TARGET_GOARCH}" GOARM="${TARGET_GOARM}" \
+                go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/${BINARY_NAME}${BIN_EXT}" .
+            else
+              CGO_ENABLED=0 GOOS="${TARGET_GOOS}" GOARCH="${TARGET_GOARCH}" \
+                go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/${BINARY_NAME}${BIN_EXT}" .
+            fi
+
+            if [[ -f config.example.json ]]; then
+              cp config.example.json "${STAGE_DIR}/config.example.json"
+            fi
+            if [[ -d template ]]; then
+              cp -R template "${STAGE_DIR}/template"
+            fi
+
+            ARCHIVE_FILE="${DIST_DIR}/${BINARY_NAME}-Ver.${VERSION}-${OS_LABEL}-${ARCH_LABEL}${ARCHIVE_EXT}"
+            if [[ "${ARCHIVE_EXT}" == ".zip" ]]; then
+              (cd "${STAGE_DIR}" && zip -q -r "${OLDPWD}/${ARCHIVE_FILE}" .)
+            else
+              chmod +x "${STAGE_DIR}/${BINARY_NAME}${BIN_EXT}"
+              tar -czf "${ARCHIVE_FILE}" -C "${STAGE_DIR}" .
+            fi
+          done
+
+          (cd "${DIST_DIR}" && sha256sum * > SHA256SUMS.txt)
+          ls -lh "${DIST_DIR}"
+          cat "${DIST_DIR}/SHA256SUMS.txt"
+
+      - name: Publish Release and upload assets (GitHub & Gitea compatible)
+        env:
+          API_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          RELEASE_TITLE: ${{ steps.meta.outputs.release_title }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          IS_DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+
+          if ! command -v jq >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq jq curl
+          fi
+
+          API_URL="${GITHUB_API_URL%/}"
+          REPO="${GITHUB_REPOSITORY}"
+          IS_GITHUB=false
+          if [[ "${API_URL}" == "https://api.github.com" ]] || [[ "${GITHUB_SERVER_URL:-}" == "https://github.com" ]]; then
+            IS_GITHUB=true
+          fi
+
+          AUTH_HEADER="Authorization: token ${API_TOKEN}"
+          ACCEPT_HEADER="Accept: application/json"
+          EXTRA_HEADERS=()
+          if [[ "${IS_GITHUB}" == "true" ]]; then
+            AUTH_HEADER="Authorization: Bearer ${API_TOKEN}"
+            ACCEPT_HEADER="Accept: application/vnd.github+json"
+            EXTRA_HEADERS=(-H "X-GitHub-Api-Version: 2022-11-28")
+          fi
+
+          DRAFT_BOOL="false"
+          if [[ "${IS_DRAFT}" == "true" ]]; then
+            DRAFT_BOOL="true"
+          fi
+          PRERELEASE_BOOL="false"
+          if [[ "${IS_PRERELEASE}" == "true" ]]; then
+            PRERELEASE_BOOL="true"
+          fi
+
+          PAYLOAD="$(jq -n \
+            --arg tag_name "${TAG_NAME}" \
+            --arg target_commitish "${GITHUB_SHA}" \
+            --arg name "${RELEASE_TITLE}" \
+            --rawfile body release_notes.md \
+            --argjson draft "${DRAFT_BOOL}" \
+            --argjson prerelease "${PRERELEASE_BOOL}" \
+            '{
+              tag_name: $tag_name,
+              target_commitish: $target_commitish,
+              name: $name,
+              body: $body,
+              draft: $draft,
+              prerelease: $prerelease
+            }')"
+
+          # 检查该 tag 是否已存在 Release: 若已存在则更新并替换同名资产，否则创建新 Release.
+          EXISTING_RESP="$(mktemp)"
+          HTTP_CODE="$(curl -sS -o "${EXISTING_RESP}" -w '%{http_code}' \
+            -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
+            "${API_URL}/repos/${REPO}/releases/tags/${TAG_NAME}")"
+
+          RELEASE_RESP="$(mktemp)"
+          trap 'rm -f "${EXISTING_RESP}" "${RELEASE_RESP}"' EXIT
+
+          if [[ "${HTTP_CODE}" == "200" ]]; then
+            RELEASE_ID="$(jq -r '.id' "${EXISTING_RESP}")"
+            echo "==> Release for tag ${TAG_NAME} already exists (id=${RELEASE_ID}); updating metadata..."
+            curl -fsSL -X PATCH \
+              -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" -H "Content-Type: application/json" "${EXTRA_HEADERS[@]}" \
+              -d "${PAYLOAD}" \
+              "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}" \
+              -o "${RELEASE_RESP}"
+          else
+            echo "==> Creating new release ${RELEASE_TITLE} (tag=${TAG_NAME})..."
+            curl -fsSL -X POST \
+              -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" -H "Content-Type: application/json" "${EXTRA_HEADERS[@]}" \
+              -d "${PAYLOAD}" \
+              "${API_URL}/repos/${REPO}/releases" \
+              -o "${RELEASE_RESP}"
+          fi
+
+          RELEASE_ID="$(jq -r '.id' "${RELEASE_RESP}")"
+          if [[ -z "${RELEASE_ID}" || "${RELEASE_ID}" == "null" ]]; then
+            echo "::error::Failed to obtain release ID from API response:"
+            cat "${RELEASE_RESP}"
+            exit 1
+          fi
+
+          # 读取当前 Release 已有资产列表，避免同名文件重复上传冲突.
+          ASSETS_JSON="$(curl -fsSL \
+            -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
+            "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets")"
+
+          UPLOAD_URL_RAW="$(jq -r '.upload_url // empty' "${RELEASE_RESP}")"
+          UPLOAD_BASE="${UPLOAD_URL_RAW%%\{*}"
+
+          for FILE in "${DIST_DIR}"/*; do
+            [[ -f "${FILE}" ]] || continue
+            FILENAME="$(basename "${FILE}")"
+
+            OLD_ASSET_ID="$(printf '%s' "${ASSETS_JSON}" | jq -r --arg name "${FILENAME}" '.[] | select(.name == $name) | .id' | head -n 1 || true)"
+            if [[ -n "${OLD_ASSET_ID}" && "${OLD_ASSET_ID}" != "null" ]]; then
+              echo "==> Removing existing asset ${FILENAME} (id=${OLD_ASSET_ID})..."
+              if [[ "${IS_GITHUB}" == "true" ]]; then
+                curl -fsSL -X DELETE \
+                  -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
+                  "${API_URL}/repos/${REPO}/releases/assets/${OLD_ASSET_ID}" >/dev/null
+              else
+                curl -fsSL -X DELETE \
+                  -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" \
+                  "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets/${OLD_ASSET_ID}" >/dev/null
+              fi
+            fi
+
+            echo "==> Uploading release asset ${FILENAME}..."
+            if [[ "${IS_GITHUB}" == "true" ]]; then
+              curl -fsSL -X POST \
+                -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" -H "Content-Type: application/octet-stream" "${EXTRA_HEADERS[@]}" \
+                --data-binary "@${FILE}" \
+                "${UPLOAD_BASE}?name=${FILENAME}" >/dev/null
+            else
+              curl -fsSL -X POST \
+                -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" \
+                -F "attachment=@${FILE}" \
+                "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets?name=${FILENAME}" >/dev/null
+            fi
+          done
+
+          HTML_URL="$(jq -r '.html_url // empty' "${RELEASE_RESP}")"
+          echo "==> Release published successfully: ${RELEASE_TITLE} (${HTML_URL})"

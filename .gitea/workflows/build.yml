@@ -1,0 +1,131 @@
+# 多平台自动构建工作流 (Gitea Actions 镜像):
+# 因仓库存在 .gitea/workflows, Gitea 会忽略 .github/workflows, 故同步维护本文件并使用 Gitea 兼容的 upload-artifact@v3.
+name: Build Multi-Arch
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  BINARY_NAME: dn42-autopeer
+  DIST_DIR: dist-artifacts
+
+jobs:
+  build:
+    name: Build & Package All Targets
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Vue3 frontend and stage into web/dist
+        run: |
+          set -euo pipefail
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+          test -d frontend/dist
+          rm -rf web/dist
+          mv frontend/dist web/dist
+
+      - name: Run Go vet and unit tests
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Cross-compile and package target architectures
+        run: |
+          set -euo pipefail
+
+          if ! command -v zip >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq zip
+          fi
+
+          COMMIT_HASH="$(git rev-parse --short=7 HEAD 2>/dev/null || echo "unknown")"
+          BUILD_TIME="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          LDFLAGS="-s -w -X main.BuildTime=${BUILD_TIME} -X main.CommitHash=${COMMIT_HASH}"
+          SUPPORTED_PLATFORMS="$(go tool dist list)"
+
+          rm -rf "${DIST_DIR}"
+          mkdir -p "${DIST_DIR}"
+
+          # 目标矩阵: OS_LABEL|ARCH_LABEL|GOOS|GOARCH|GOARM|EXT|ARCHIVE_EXT
+          TARGETS=(
+            "Linux|x86_64|linux|amd64|||.tar.gz"
+            "Linux|x86|linux|386|||.tar.gz"
+            "Linux|armv7|linux|arm|7||.tar.gz"
+            "Linux|aarch64|linux|arm64|||.tar.gz"
+            "Windows|x86_64|windows|amd64||.exe|.zip"
+            "Windows|x86|windows|386||.exe|.zip"
+            "Windows|armv7|windows|arm|7|.exe|.zip"
+            "Windows|aarch64|windows|arm64||.exe|.zip"
+          )
+
+          for entry in "${TARGETS[@]}"; do
+            IFS='|' read -r OS_LABEL ARCH_LABEL TARGET_GOOS TARGET_GOARCH TARGET_GOARM BIN_EXT ARCHIVE_EXT <<< "${entry}"
+            PLATFORM_KEY="${TARGET_GOOS}/${TARGET_GOARCH}"
+
+            if ! printf '%s\n' "${SUPPORTED_PLATFORMS}" | grep -qx "${PLATFORM_KEY}"; then
+              echo "::warning::Skipping ${OS_LABEL}.${ARCH_LABEL} (${PLATFORM_KEY}): unsupported by $(go version)."
+              continue
+            fi
+
+            STAGE_DIR="out/${OS_LABEL}/${ARCH_LABEL}"
+            rm -rf "${STAGE_DIR}"
+            mkdir -p "${STAGE_DIR}"
+
+            echo "==> Building ${OS_LABEL}.${ARCH_LABEL} (${PLATFORM_KEY}${TARGET_GOARM:+/v${TARGET_GOARM}})..."
+            if [[ -n "${TARGET_GOARM}" ]]; then
+              CGO_ENABLED=0 GOOS="${TARGET_GOOS}" GOARCH="${TARGET_GOARCH}" GOARM="${TARGET_GOARM}" \
+                go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/${BINARY_NAME}${BIN_EXT}" .
+            else
+              CGO_ENABLED=0 GOOS="${TARGET_GOOS}" GOARCH="${TARGET_GOARCH}" \
+                go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/${BINARY_NAME}${BIN_EXT}" .
+            fi
+
+            if [[ -f config.example.json ]]; then
+              cp config.example.json "${STAGE_DIR}/config.example.json"
+            fi
+            if [[ -d template ]]; then
+              cp -R template "${STAGE_DIR}/template"
+            fi
+
+            ARCHIVE_FILE="${DIST_DIR}/${BINARY_NAME}-${OS_LABEL}-${ARCH_LABEL}${ARCHIVE_EXT}"
+            if [[ "${ARCHIVE_EXT}" == ".zip" ]]; then
+              (cd "${STAGE_DIR}" && zip -q -r "${OLDPWD}/${ARCHIVE_FILE}" .)
+            else
+              chmod +x "${STAGE_DIR}/${BINARY_NAME}${BIN_EXT}"
+              tar -czf "${ARCHIVE_FILE}" -C "${STAGE_DIR}" .
+            fi
+          done
+
+          (cd "${DIST_DIR}" && sha256sum * > SHA256SUMS.txt)
+          ls -lh "${DIST_DIR}"
+          cat "${DIST_DIR}/SHA256SUMS.txt"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: dn42-autopeer-multi-arch
+          path: ${{ env.DIST_DIR }}/*
+          retention-days: 14
