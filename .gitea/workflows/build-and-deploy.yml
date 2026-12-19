@@ -1,0 +1,199 @@
+# Gitea Actions CI/CD 工作流: 完整编译打包 DN42-AutoPeer (前端 + Linux amd64 后端),
+# 通过 SFTP 上传至 gitaction@dn42.infra.homelab:/opt/autopeer 解压部署, 重启服务并执行健康检查.
+name: Build and Deploy DN42-AutoPeer
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-dn42-autopeer
+  cancel-in-progress: false
+
+env:
+  REMOTE_USER: gitaction
+  REMOTE_HOST: dn42.infra.homelab
+  REMOTE_DIR: /opt/autopeer
+  SERVICE_NAME: autopeer-dn42
+  BINARY_NAME: dn42-autopeer
+  ARCHIVE_NAME: dn42-autopeer-linux-amd64.tar.gz
+
+jobs:
+  build-and-deploy:
+    name: Build, Package & Deploy (Gitea)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Build project (frontend + Linux x86-64 binary)
+        run: bash ./build_Linux_x86-64.sh
+
+      - name: Run Go vet and unit tests
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Package release archive
+        run: |
+          set -euo pipefail
+          OUT_DIR="out/Linux/x86_64"
+          test -f "${OUT_DIR}/${BINARY_NAME}"
+          chmod +x "${OUT_DIR}/${BINARY_NAME}"
+          tar -czf "${ARCHIVE_NAME}" -C "${OUT_DIR}" .
+          ls -lh "${ARCHIVE_NAME}"
+          tar -tzf "${ARCHIVE_NAME}"
+
+      - name: Deploy via SFTP, restart service, and verify health
+        env:
+          SSHPRIV_GITACTIONS: ${{ secrets.SSHPRIV_GITACTIONS || vars.SSHPRIV_GITACTIONS }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${SSHPRIV_GITACTIONS:-}" ]]; then
+            echo "::error::Missing SSHPRIV_GITACTIONS secret/variable."
+            exit 1
+          fi
+
+          if ! command -v sftp >/dev/null 2>&1 || ! command -v ssh >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq openssh-client
+          fi
+
+          SSH_KEY_FILE="$(mktemp)"
+          trap 'rm -f "${SSH_KEY_FILE}"' EXIT
+
+          # 写入私钥 (兼容 CRLF 与缺失尾部换行符) 并收紧权限.
+          printf '%s\n' "${SSHPRIV_GITACTIONS}" | tr -d '\r' > "${SSH_KEY_FILE}"
+          chmod 600 "${SSH_KEY_FILE}"
+
+          SSH_OPTS="-i ${SSH_KEY_FILE} -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15"
+          REMOTE_TARGET="${REMOTE_USER}@${REMOTE_HOST}"
+
+          echo "==> Ensuring remote directory ${REMOTE_DIR} exists..."
+          ssh ${SSH_OPTS} "${REMOTE_TARGET}" "mkdir -p '${REMOTE_DIR}'"
+
+          echo "==> Uploading ${ARCHIVE_NAME} via SFTP to ${REMOTE_TARGET}:${REMOTE_DIR}..."
+          sftp ${SSH_OPTS} -b - "${REMOTE_TARGET}" <<EOF
+          cd ${REMOTE_DIR}
+          put ${ARCHIVE_NAME} ${ARCHIVE_NAME}
+          EOF
+
+          echo "==> Extracting archive, setting executable permission, restarting ${SERVICE_NAME}, and verifying..."
+          ssh ${SSH_OPTS} "${REMOTE_TARGET}" bash -s -- "${REMOTE_DIR}" "${ARCHIVE_NAME}" "${BINARY_NAME}" "${SERVICE_NAME}" <<'REMOTE_EOF'
+          set -euo pipefail
+
+          REMOTE_DIR="$1"
+          ARCHIVE_NAME="$2"
+          BINARY_NAME="$3"
+          SERVICE_NAME="$4"
+
+          cd "${REMOTE_DIR}"
+
+          # 使用 --unlink-first 避免覆盖正在运行的二进制时出现 Text file busy.
+          tar --unlink-first -xzf "${ARCHIVE_NAME}" -C "${REMOTE_DIR}"
+          rm -f "${ARCHIVE_NAME}"
+
+          chmod +x "./${BINARY_NAME}"
+
+          echo "==> Restarting systemd service ${SERVICE_NAME}..."
+          if systemctl --no-ask-password restart "${SERVICE_NAME}" 2>/dev/null; then
+            true
+          else
+            sudo -n systemctl restart "${SERVICE_NAME}"
+          fi
+
+          echo "==> Checking systemd service status..."
+          ACTIVE_OK=false
+          for i in $(seq 1 15); do
+            if systemctl is-active --quiet "${SERVICE_NAME}"; then
+              SUB_STATE="$(systemctl show -p SubState --value "${SERVICE_NAME}" 2>/dev/null || true)"
+              MAIN_PID="$(systemctl show -p MainPID --value "${SERVICE_NAME}" 2>/dev/null || echo 0)"
+              if [[ "${SUB_STATE}" == "running" && "${MAIN_PID}" != "0" ]]; then
+                echo "Service ${SERVICE_NAME} is active (SubState=${SUB_STATE}, MainPID=${MAIN_PID})."
+                ACTIVE_OK=true
+                break
+              fi
+            fi
+            sleep 1
+          done
+
+          if [[ "${ACTIVE_OK}" != "true" ]]; then
+            echo "ERROR: Service ${SERVICE_NAME} failed to reach running state!" >&2
+            systemctl status "${SERVICE_NAME}" --no-pager || true
+            journalctl -u "${SERVICE_NAME}" -n 50 --no-pager || sudo -n journalctl -u "${SERVICE_NAME}" -n 50 --no-pager || true
+            exit 1
+          fi
+
+          # 解析 config.json 中的 server.port (默认 8080) 并校验 /api/v1/health 接口返回成功.
+          HEALTH_PORT="8080"
+          if [[ -f "${REMOTE_DIR}/config.json" ]]; then
+            PARSED_PORT=""
+            if command -v jq >/dev/null 2>&1; then
+              PARSED_PORT="$(jq -r '.server.port // empty' "${REMOTE_DIR}/config.json" 2>/dev/null || true)"
+            elif command -v python3 >/dev/null 2>&1; then
+              PARSED_PORT="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); p=d.get("server",{}).get("port"); print(p if isinstance(p,int) and p>0 else "")' "${REMOTE_DIR}/config.json" 2>/dev/null || true)"
+            else
+              PARSED_PORT="$(grep -E '"port"[[:space:]]*:[[:space:]]*[0-9]+' "${REMOTE_DIR}/config.json" | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/' || true)"
+            fi
+            if [[ "${PARSED_PORT}" =~ ^[0-9]+$ ]]; then
+              HEALTH_PORT="${PARSED_PORT}"
+            fi
+          fi
+
+          if command -v curl >/dev/null 2>&1; then
+            echo "==> Probing HTTP health endpoint http://127.0.0.1:${HEALTH_PORT}/api/v1/health ..."
+            HEALTH_OK=false
+            HEALTH_BODY=""
+            for i in $(seq 1 15); do
+              if HEALTH_BODY="$(curl -fsS --max-time 3 "http://127.0.0.1:${HEALTH_PORT}/api/v1/health" 2>/dev/null)"; then
+                if printf '%s' "${HEALTH_BODY}" | grep -q '"success"[[:space:]]*:[[:space:]]*true'; then
+                  echo "Health check passed: ${HEALTH_BODY}"
+                  HEALTH_OK=true
+                  break
+                fi
+              fi
+              sleep 1
+            done
+
+            if [[ "${HEALTH_OK}" != "true" ]]; then
+              echo "ERROR: /api/v1/health did not return healthy response on port ${HEALTH_PORT}!" >&2
+              systemctl status "${SERVICE_NAME}" --no-pager || true
+              journalctl -u "${SERVICE_NAME}" -n 50 --no-pager || sudo -n journalctl -u "${SERVICE_NAME}" -n 50 --no-pager || true
+              exit 1
+            fi
+          else
+            echo "curl not installed on target host; skipping HTTP /api/v1/health probe (systemd active check passed)."
+          fi
+
+          # 再次确认服务在健康检查后仍保持稳定运行 (未发生启动后秒退).
+          sleep 2
+          if ! systemctl is-active --quiet "${SERVICE_NAME}"; then
+            echo "ERROR: Service ${SERVICE_NAME} exited unexpectedly shortly after startup!" >&2
+            systemctl status "${SERVICE_NAME}" --no-pager || true
+            journalctl -u "${SERVICE_NAME}" -n 50 --no-pager || sudo -n journalctl -u "${SERVICE_NAME}" -n 50 --no-pager || true
+            exit 1
+          fi
+
+          echo "==> Deployment and health verification succeeded."
+          REMOTE_EOF
