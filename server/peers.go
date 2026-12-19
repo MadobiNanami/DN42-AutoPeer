@@ -32,6 +32,7 @@ func peerView(p database.Peer, node *database.Node, username string) map[string]
 		"ipv6":                p.PeerIPv6,
 		"linkLocalIpv6":       p.PeerLinkLocal,
 		"persistentKeepalive": p.PersistentKeepalive,
+		"mtu":                 p.MTU,
 		"mpBgp":               p.MPBGP,
 		"extendedNextHop":     p.ExtendedNextHop,
 		"isPassed":            p.IsPassed,
@@ -209,6 +210,7 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 		IPv6                string       `json:"ipv6"`
 		LinkLocalIPv6       string       `json:"linkLocalIpv6"`
 		PersistentKeepalive *int         `json:"persistentKeepalive"`
+		MTU                 *int         `json:"mtu"`
 		MPBGP               *bool        `json:"mpBgp"`
 		ExtendedNextHop     *bool        `json:"extendedNextHop"`
 	}
@@ -292,6 +294,15 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 		persistentKeepalive = *req.PersistentKeepalive
 	}
 
+	mtu := 1420
+	if req.MTU != nil {
+		if err := security.ValidateWGMTU(*req.MTU); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		mtu = *req.MTU
+	}
+
 	mpBGP := true
 	if req.MPBGP != nil {
 		mpBGP = *req.MPBGP
@@ -331,6 +342,7 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 		PeerIPv6:            req.IPv6,
 		PeerLinkLocal:       req.LinkLocalIPv6,
 		PersistentKeepalive: persistentKeepalive,
+		MTU:                 mtu,
 		MPBGP:               mpBGP,
 		ExtendedNextHop:     extNextHop,
 		IsPassed:            isAdmin,
@@ -447,6 +459,7 @@ func (s *Server) handlePeersEdit(w http.ResponseWriter, r *http.Request) {
 		IPv6                *string `json:"ipv6"`
 		LinkLocalIPv6       *string `json:"linkLocalIpv6"`
 		PersistentKeepalive *int    `json:"persistentKeepalive"`
+		MTU                 *int    `json:"mtu"`
 		MPBGP               *bool   `json:"mpBgp"`
 		ExtendedNextHop     *bool   `json:"extendedNextHop"`
 	}
@@ -531,6 +544,13 @@ func (s *Server) handlePeersEdit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		updated.PersistentKeepalive = *req.PersistentKeepalive
+	}
+	if req.MTU != nil {
+		if err := security.ValidateWGMTU(*req.MTU); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		updated.MTU = *req.MTU
 	}
 	if req.MPBGP != nil {
 		updated.MPBGP = *req.MPBGP

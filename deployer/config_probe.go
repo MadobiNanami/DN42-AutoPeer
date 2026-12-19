@@ -27,6 +27,7 @@ type DetectedBirdPeer struct {
 	PeerIPv6            string `json:"peerIpv6"`
 	PeerLinkLocal       string `json:"peerLinkLocal"`
 	PersistentKeepalive int    `json:"persistentKeepalive"`
+	MTU                 int    `json:"mtu"`
 	MPBGP               bool   `json:"mpBgp"`
 	ExtendedNextHop     bool   `json:"extendedNextHop"`
 	HasWGConfig         bool   `json:"hasWgConfig"`
@@ -558,6 +559,10 @@ func enrichPeerFromWGConfig(peer *DetectedBirdPeer, rawWG string) (string, strin
 			case "listenport":
 				if port, err := strconv.Atoi(val); err == nil && port > 0 && port <= 65535 {
 					peer.LocalWGPort = port
+				}
+			case "mtu":
+				if mtu, err := strconv.Atoi(val); err == nil && security.ValidateWGMTU(mtu) == nil {
+					peer.MTU = mtu
 				}
 			case "postup":
 				if peer.PeerIPv4 == "" {

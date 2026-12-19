@@ -113,6 +113,7 @@ func (s *Server) handleWGCreate(w http.ResponseWriter, r *http.Request) {
 		NodeID       int64  `json:"nodeId"`
 		IfName       string `json:"ifName"`
 		ListenPort   int    `json:"listenPort"`
+		MTU          int    `json:"mtu"`
 		PrivateKey   string `json:"privateKey"`
 		Address      string `json:"address"`
 		PeerPubKey   string `json:"peerPubKey"`
@@ -145,6 +146,10 @@ func (s *Server) handleWGCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "listenPort must be between 1 and 65535")
 		return
 	}
+	if err := security.ValidateWGMTU(req.MTU); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := security.ValidateWGKey("privateKey", req.PrivateKey); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -171,6 +176,7 @@ func (s *Server) handleWGCreate(w http.ResponseWriter, r *http.Request) {
 	err := s.deployer.CreateWGInterface(ctx, sshCfg, deployer.WGCreateParams{
 		IfName:       req.IfName,
 		ListenPort:   req.ListenPort,
+		MTU:          req.MTU,
 		PrivateKey:   strings.TrimSpace(req.PrivateKey),
 		Address:      req.Address,
 		PeerPubKey:   strings.TrimSpace(req.PeerPubKey),
@@ -196,6 +202,7 @@ func (s *Server) handleWGEdit(w http.ResponseWriter, r *http.Request) {
 		NodeID       int64  `json:"nodeId"`
 		IfName       string `json:"ifName"`
 		ListenPort   int    `json:"listenPort"`
+		MTU          int    `json:"mtu"`
 		PeerEndpoint string `json:"peerEndpoint"`
 		AllowedIPs   string `json:"allowedIps"`
 	}
@@ -218,6 +225,10 @@ func (s *Server) handleWGEdit(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "listenPort must be between 1 and 65535")
 			return
 		}
+	}
+	if err := security.ValidateWGMTU(req.MTU); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	selfIPs := []string{node.DefaultPublicAddress, node.PublicIPv4, node.PublicIPv6, node.SSHHost}
 	if err := security.ValidateWGEndpoint(req.PeerEndpoint, selfIPs); err != nil {
@@ -242,7 +253,7 @@ func (s *Server) handleWGEdit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-	err := s.deployer.EditWGInterface(ctx, sshCfg, req.IfName, req.ListenPort, strings.TrimSpace(req.PeerEndpoint), strings.TrimSpace(req.AllowedIPs))
+	err := s.deployer.EditWGInterface(ctx, sshCfg, req.IfName, req.ListenPort, req.MTU, strings.TrimSpace(req.PeerEndpoint), strings.TrimSpace(req.AllowedIPs))
 	cancel()
 	if err != nil {
 		s.recordAudit(user.ID, "wg.edit", "wg", node.ID, false, err.Error())
@@ -265,11 +276,17 @@ func (s *Server) handleWGEdit(w http.ResponseWriter, r *http.Request) {
 		}
 		peerPortSynced = synced
 	}
+	if req.MTU > 0 {
+		if _, syncErr := s.db.UpdatePeerMTUByNodeAndIfName(node.ID, req.IfName, req.MTU); syncErr != nil {
+			postLog.Warning(fmt.Sprintf("failed to sync peer mtu in database after wg edit (nodeId=%d if=%s mtu=%d): %v", node.ID, req.IfName, req.MTU, syncErr))
+		}
+	}
 
-	s.recordAudit(user.ID, "wg.edit", "wg", node.ID, true, fmt.Sprintf("if=%s port=%d peerPortSynced=%t", req.IfName, req.ListenPort, peerPortSynced))
+	s.recordAudit(user.ID, "wg.edit", "wg", node.ID, true, fmt.Sprintf("if=%s port=%d mtu=%d peerPortSynced=%t", req.IfName, req.ListenPort, req.MTU, peerPortSynced))
 	writeSuccess(w, "WireGuard interface updated", map[string]any{
 		"peerPortSynced": peerPortSynced,
 		"listenPort":     req.ListenPort,
+		"mtu":            req.MTU,
 	})
 }
 

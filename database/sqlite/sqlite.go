@@ -153,6 +153,7 @@ func (d *Driver) InitSchema() error {
 			peer_ipv6 VARCHAR(64) NOT NULL DEFAULT '',
 			peer_link_local VARCHAR(64) NOT NULL DEFAULT '',
 			persistent_keepalive INT NOT NULL DEFAULT 25,
+			mtu INT NOT NULL DEFAULT 1420,
 			mp_bgp BOOLEAN NOT NULL DEFAULT TRUE,
 			extended_next_hop BOOLEAN NOT NULL DEFAULT TRUE,
 			is_passed BOOLEAN NOT NULL DEFAULT FALSE,
@@ -285,6 +286,7 @@ func (d *Driver) ensureColumnMigrations() error {
 		return fmt.Errorf("failed to inspect sqlite peers columns: %w", err)
 	}
 	hasKeepalive := false
+	hasMTU := false
 	hasIsPassed := false
 	for peerRows.Next() {
 		var (
@@ -299,6 +301,9 @@ func (d *Driver) ensureColumnMigrations() error {
 			if strings.EqualFold(name, "persistent_keepalive") {
 				hasKeepalive = true
 			}
+			if strings.EqualFold(name, "mtu") {
+				hasMTU = true
+			}
 			if strings.EqualFold(name, "is_passed") {
 				hasIsPassed = true
 			}
@@ -309,6 +314,11 @@ func (d *Driver) ensureColumnMigrations() error {
 	if !hasKeepalive {
 		if _, err := d.DB.Exec(`ALTER TABLE peers ADD COLUMN persistent_keepalive INT NOT NULL DEFAULT 25`); err != nil {
 			return fmt.Errorf("failed to migrate peers.persistent_keepalive column in sqlite: %w", err)
+		}
+	}
+	if !hasMTU {
+		if _, err := d.DB.Exec(`ALTER TABLE peers ADD COLUMN mtu INT NOT NULL DEFAULT 1420`); err != nil {
+			return fmt.Errorf("failed to migrate peers.mtu column in sqlite: %w", err)
 		}
 	}
 	if !hasIsPassed {

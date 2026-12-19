@@ -279,7 +279,18 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		t.Fatalf("cleanup admin custom-port peer failed: code=%d", code)
 	}
 
-	// 1c. 普通用户申请 Peer (自定义 persistentKeepalive=30): 应进入待审核状态 (isPassed=false), 不得写入节点配置文件.
+	// 1c. 普通用户申请 Peer (非法 MTU 被拒 400; 自定义 persistentKeepalive=30 与 mtu=1380 应进入待审核状态, 不得写入节点配置文件).
+	code, _ = doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{
+		"nodeId":        nodeID,
+		"asn":           "AS4242422001",
+		"wgPubKey":      peerPub,
+		"mtu":           1200,
+		"linkLocalIpv6": "fe80::2001",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid mtu=1200, got %d", code)
+	}
+
 	filesBeforePeerAdd := len(mockSSH.writtenFiles)
 	code, addPeerResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{
 		"nodeId":              nodeID,
@@ -287,6 +298,7 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		"wgEndpoint":          "198.51.100.20:51820",
 		"wgPubKey":            peerPub,
 		"persistentKeepalive": 30,
+		"mtu":                 1380,
 		"ipv4":                "172.22.200.1",
 		"ipv6":                "fd42:2001::1",
 		"linkLocalIpv6":       "fe80::2001",
@@ -396,9 +408,17 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		"peerId":              peerID,
 		"wgEndpoint":          "198.51.100.25:51821",
 		"persistentKeepalive": 45,
+		"mtu":                 1400,
 	})
 	if code != http.StatusOK || !editPeerResp.Success {
 		t.Fatalf("peers/edit failed: code=%d resp=%+v", code, editPeerResp)
+	}
+	code, adminEditMTUResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/peers/edit", adminToken, map[string]any{
+		"peerId": peerID,
+		"mtu":    1440,
+	})
+	if code != http.StatusOK || !adminEditMTUResp.Success {
+		t.Fatalf("admin peers/edit mtu failed: code=%d resp=%+v", code, adminEditMTUResp)
 	}
 
 	code, syncResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/sync", userToken, map[string]any{
@@ -417,6 +437,9 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		cfgData := genCfgResp.Data.(map[string]any)
 		if cfgData["wgConfigText"].(string) == "" || cfgData["bgpConfigText"].(string) == "" {
 			t.Fatalf("empty generated config for %s: %+v", rt, cfgData)
+		}
+		if !strings.Contains(cfgData["wgConfigText"].(string), "MTU = 1440") {
+			t.Fatalf("expected MTU = 1440 in generated client WG config:\n%s", cfgData["wgConfigText"].(string))
 		}
 	}
 
@@ -630,10 +653,11 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 	renderedPeerWG := mockSSH.writtenFiles["/etc/wireguard/dn42_2001.conf"]
 	mockSSH.mu.Unlock()
 	if !strings.Contains(renderedPeerWG, "AllowedIPs = 172.20.0.0/14, fd00::/8, fe80::/64") ||
+		!strings.Contains(renderedPeerWG, "MTU = 1440") ||
 		!strings.Contains(renderedPeerWG, "PostUp = ip link set dev %i mtu 1420") ||
 		!strings.Contains(renderedPeerWG, "PostDown = ip link delete dev %i || true") ||
 		!strings.Contains(renderedPeerWG, "PersistentKeepalive = 45") {
-		t.Fatalf("expected global WG defaults and persistentKeepalive in deployed peer config:\n%s", renderedPeerWG)
+		t.Fatalf("expected global WG defaults, MTU, and persistentKeepalive in deployed peer config:\n%s", renderedPeerWG)
 	}
 
 	code, infoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/system/info", "", nil)

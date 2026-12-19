@@ -208,14 +208,28 @@
           </div>
         </div>
 
-        <div class="field">
-          <label class="field-label" for="wg-allowed">Allowed IPs</label>
-          <input
-            id="wg-allowed"
-            v-model.trim="form.allowedIps"
-            class="input mono"
-            placeholder="10.0.0.0/8, 172.20.0.0/14, fd00::/8, fe80::/64"
-          />
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label" for="wg-allowed">Allowed IPs</label>
+            <input
+              id="wg-allowed"
+              v-model.trim="form.allowedIps"
+              class="input mono"
+              placeholder="10.0.0.0/8, 172.20.0.0/14, fd00::/8, fe80::/64"
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="wg-mtu">MTU (optional)</label>
+            <input
+              id="wg-mtu"
+              v-model.number="form.mtu"
+              type="number"
+              min="0"
+              max="9000"
+              class="input mono"
+              :placeholder="formMode === 'create' ? '1420 (0 for auto)' : 'Leave 0 to keep current'"
+            />
+          </div>
         </div>
 
         <div class="form-actions">
@@ -308,6 +322,7 @@ const formError = ref('')
 const form = reactive({
   ifName: '',
   listenPort: 25000,
+  mtu: 1420,
   privateKey: '',
   address: '',
   peerPubKey: '',
@@ -377,6 +392,7 @@ function openCreateForm() {
   formError.value = ''
   form.ifName = ''
   form.listenPort = 25000
+  form.mtu = 1420
   form.privateKey = ''
   form.address = ''
   form.peerPubKey = ''
@@ -390,6 +406,7 @@ function openEditForm(iface) {
   formError.value = ''
   form.ifName = iface.ifName
   form.listenPort = iface.listenPort || 0
+  form.mtu = 0
   form.peerEndpoint = ''
   form.allowedIps = ''
   showForm.value = true
@@ -409,6 +426,7 @@ async function submitForm() {
         nodeId: Number(selectedNodeId.value),
         ifName: form.ifName,
         listenPort: Number(form.listenPort),
+        mtu: Number(form.mtu || 0),
         privateKey: form.privateKey,
         address: form.address,
         peerPubKey: form.peerPubKey,
@@ -421,6 +439,7 @@ async function submitForm() {
         nodeId: Number(selectedNodeId.value),
         ifName: form.ifName,
         listenPort: Number(form.listenPort || 0),
+        mtu: Number(form.mtu || 0),
         peerEndpoint: form.peerEndpoint,
         allowedIps: form.allowedIps
       })

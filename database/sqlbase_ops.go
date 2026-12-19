@@ -15,7 +15,7 @@ func scanPeer(scanner nodeScanner) (*Peer, error) {
 	err := scanner.Scan(
 		&p.ID, &p.UserID, &p.NodeID, &p.ASN, &p.IfName, &p.LocalWGPort,
 		&p.PeerWGEndpoint, &p.PeerWGPubKey, &p.PeerIPv4, &p.PeerIPv6,
-		&p.PeerLinkLocal, &p.PersistentKeepalive, &p.MPBGP, &p.ExtendedNextHop, &p.IsPassed, &p.Status,
+		&p.PeerLinkLocal, &p.PersistentKeepalive, &p.MTU, &p.MPBGP, &p.ExtendedNextHop, &p.IsPassed, &p.Status,
 		&p.LastActiveAt, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
@@ -29,7 +29,7 @@ func scanPeer(scanner nodeScanner) (*Peer, error) {
 
 const peerSelectColumns = `
 	id, user_id, node_id, asn, if_name, local_wg_port, peer_wg_endpoint, peer_wg_pubkey,
-	peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, is_passed, status,
+	peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mtu, mp_bgp, extended_next_hop, is_passed, status,
 	last_active_at, created_at, updated_at`
 
 // allocateFreePort 在指定事务与节点端口区间内查找最小未占用端口.
@@ -193,11 +193,11 @@ func (b *BaseSQL) CreatePeer(peer *Peer) (*Peer, error) {
 	res, err := tx.Exec(
 		`INSERT INTO peers (
 			user_id, node_id, asn, if_name, local_wg_port, peer_wg_endpoint, peer_wg_pubkey,
-			peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, is_passed, status,
+			peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mtu, mp_bgp, extended_next_hop, is_passed, status,
 			last_active_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		peer.UserID, peer.NodeID, peer.ASN, ifName, port, peer.PeerWGEndpoint, peer.PeerWGPubKey,
-		peer.PeerIPv4, peer.PeerIPv6, peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MPBGP, peer.ExtendedNextHop, peer.IsPassed, initialStatus,
+		peer.PeerIPv4, peer.PeerIPv6, peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MTU, peer.MPBGP, peer.ExtendedNextHop, peer.IsPassed, initialStatus,
 		now, now, now,
 	)
 	if err != nil {
@@ -291,11 +291,11 @@ func (b *BaseSQL) ImportPeer(peer *Peer) (*Peer, error) {
 	res, err := tx.Exec(
 		`INSERT INTO peers (
 			user_id, node_id, asn, if_name, local_wg_port, peer_wg_endpoint, peer_wg_pubkey,
-			peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mp_bgp, extended_next_hop, is_passed, status,
+			peer_ipv4, peer_ipv6, peer_link_local, persistent_keepalive, mtu, mp_bgp, extended_next_hop, is_passed, status,
 			last_active_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		peer.UserID, peer.NodeID, peer.ASN, ifName, port, peer.PeerWGEndpoint, peer.PeerWGPubKey,
-		peer.PeerIPv4, peer.PeerIPv6, peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MPBGP, peer.ExtendedNextHop, true, "active",
+		peer.PeerIPv4, peer.PeerIPv6, peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MTU, peer.MPBGP, peer.ExtendedNextHop, true, "active",
 		now, now, now,
 	)
 	if err != nil {
@@ -400,10 +400,10 @@ func (b *BaseSQL) UpdatePeer(peer *Peer) error {
 	res, err := tx.Exec(
 		`UPDATE peers SET
 			local_wg_port = ?, peer_wg_endpoint = ?, peer_wg_pubkey = ?, peer_ipv4 = ?, peer_ipv6 = ?,
-			peer_link_local = ?, persistent_keepalive = ?, mp_bgp = ?, extended_next_hop = ?, updated_at = ?
+			peer_link_local = ?, persistent_keepalive = ?, mtu = ?, mp_bgp = ?, extended_next_hop = ?, updated_at = ?
 		 WHERE id = ?`,
 		peer.LocalWGPort, peer.PeerWGEndpoint, peer.PeerWGPubKey, peer.PeerIPv4, peer.PeerIPv6,
-		peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MPBGP, peer.ExtendedNextHop, now, peer.ID,
+		peer.PeerLinkLocal, peer.PersistentKeepalive, peer.MTU, peer.MPBGP, peer.ExtendedNextHop, now, peer.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to update peer: %w", err)
@@ -513,6 +513,23 @@ func (b *BaseSQL) UpdatePeerPortByNodeAndIfName(nodeID int64, ifName string, lis
 		return false, fmt.Errorf("failed to commit peer port sync: %w", err)
 	}
 	return true, nil
+}
+
+// UpdatePeerMTUByNodeAndIfName 按 (node_id, if_name) 同步更新关联 Peer 的 mtu 字段.
+func (b *BaseSQL) UpdatePeerMTUByNodeAndIfName(nodeID int64, ifName string, mtu int) (bool, error) {
+	now := time.Now().UTC()
+	res, err := b.DB.Exec(
+		`UPDATE peers SET mtu = ?, updated_at = ? WHERE node_id = ? AND if_name = ?`,
+		mtu, now, nodeID, strings.TrimSpace(ifName),
+	)
+	if err != nil {
+		return false, fmt.Errorf("failed to update peer mtu: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, nil
+	}
+	return affected > 0, nil
 }
 
 // SetPeerPassed 在事务中更新 Peer 的 is_passed 审核状态; 审核通过时同步激活并确保已分配空闲 WG 端口.

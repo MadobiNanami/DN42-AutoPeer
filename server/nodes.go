@@ -1191,6 +1191,7 @@ func (s *Server) handleNodesInitBird(w http.ResponseWriter, r *http.Request) {
 					PeerIPv6:            strings.TrimSpace(dp.PeerIPv6),
 					PeerLinkLocal:       strings.TrimSpace(dp.PeerLinkLocal),
 					PersistentKeepalive: dp.PersistentKeepalive,
+					MTU:                 dp.MTU,
 					MPBGP:               dp.MPBGP,
 					ExtendedNextHop:     dp.ExtendedNextHop,
 				})

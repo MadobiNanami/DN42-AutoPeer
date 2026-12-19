@@ -138,6 +138,17 @@ func ValidateDN42ASN(asn int64) error {
 	return nil
 }
 
+// ValidateWGMTU 校验 WireGuard 接口 MTU (0 表示自动/不显式下发, 非零值需位于 1280 - 9000 之间以满足 IPv6 最小 MTU 要求).
+func ValidateWGMTU(mtu int) error {
+	if mtu == 0 {
+		return nil
+	}
+	if mtu < 1280 || mtu > 9000 {
+		return fmt.Errorf("mtu must be 0 (auto) or between 1280 and 9000")
+	}
+	return nil
+}
+
 // ValidateMntner 校验可选的 DN42 Maintainer 名称格式与安全性 (允许为空).
 func ValidateMntner(mntner string) error {
 	if mntner == "" {

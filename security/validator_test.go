@@ -89,6 +89,16 @@ func TestValidateFields(t *testing.T) {
 	if err := ValidateDN42ASN(4242430000); err == nil {
 		t.Errorf("越界 ASN 应被拒绝")
 	}
+	for _, validMTU := range []int{0, 1280, 1380, 1420, 1500, 9000} {
+		if err := ValidateWGMTU(validMTU); err != nil {
+			t.Errorf("合法 MTU %d 被拒绝: %v", validMTU, err)
+		}
+	}
+	for _, invalidMTU := range []int{-1, 576, 1279, 9001} {
+		if err := ValidateWGMTU(invalidMTU); err == nil {
+			t.Errorf("非法 MTU %d 应被拒绝", invalidMTU)
+		}
+	}
 
 	if err := ValidateMntner("NANAMI-MNT"); err != nil {
 		t.Errorf("合法 Maintainer 被拒绝: %v", err)

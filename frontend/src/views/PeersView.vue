@@ -148,6 +148,7 @@
                 <td>
                   <div class="mono">
                     {{ peer.localWgPort ? `UDP ${peer.localWgPort}` : 'Port released' }}
+                    <span v-if="peer.mtu > 0" class="muted"> · MTU {{ peer.mtu }}</span>
                     <span v-if="peer.persistentKeepalive > 0" class="muted"> ({{ peer.persistentKeepalive }}s)</span>
                   </div>
                   <div class="mono muted sub-cell">{{ peer.wgEndpoint || 'Dynamic endpoint' }}</div>
@@ -271,6 +272,7 @@
                 <td>
                   <div class="mono">
                     {{ peer.localWgPort ? `UDP ${peer.localWgPort}` : 'Unallocated' }}
+                    <span v-if="peer.mtu > 0" class="muted"> · MTU {{ peer.mtu }}</span>
                     <span v-if="peer.persistentKeepalive > 0" class="muted"> ({{ peer.persistentKeepalive }}s)</span>
                   </div>
                   <div class="mono muted sub-cell">{{ peer.wgEndpoint || 'Dynamic endpoint' }}</div>
@@ -358,7 +360,7 @@
             <div>
               <span class="field-label">Quick import from WireGuard config</span>
               <span class="field-hint">
-                Paste a WireGuard <span class="mono">.conf</span> or peer snippet to auto-fill ListenPort, PublicKey, Endpoint, PersistentKeepalive, tunnel IPs, and ASN (PrivateKey is ignored).
+                Paste a WireGuard <span class="mono">.conf</span> or peer snippet to auto-fill ListenPort, MTU, PublicKey, Endpoint, PersistentKeepalive, tunnel IPs, and ASN (PrivateKey is ignored).
               </span>
             </div>
             <button
@@ -375,7 +377,7 @@
               v-model="wgImportText"
               class="input mono wg-import-textarea"
               rows="5"
-              placeholder="[Interface]&#10;ListenPort = 20001&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = peer.example.net:51820&#10;PersistentKeepalive = 25"
+              placeholder="[Interface]&#10;ListenPort = 20001&#10;MTU = 1420&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = peer.example.net:51820&#10;PersistentKeepalive = 25"
             ></textarea>
             <div class="wg-import-actions">
               <button
@@ -453,7 +455,7 @@
           </div>
         </div>
 
-        <div class="grid-3">
+        <div class="grid-2">
           <div class="field">
             <label class="field-label" for="pf-wg-pub">Peer WireGuard public key</label>
             <input
@@ -475,7 +477,9 @@
             />
             <span class="field-hint">Leave blank if your router sits behind dynamic NAT.</span>
           </div>
+        </div>
 
+        <div class="grid-2">
           <div class="field">
             <label class="field-label" for="pf-keepalive">PersistentKeepalive (seconds)</label>
             <input
@@ -488,6 +492,20 @@
               placeholder="25"
             />
             <span class="field-hint">Default 25 seconds; set 0 to disable keepalive.</span>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="pf-mtu">WireGuard MTU</label>
+            <input
+              id="pf-mtu"
+              v-model.number="form.mtu"
+              type="number"
+              min="0"
+              max="9000"
+              class="input mono"
+              placeholder="1420"
+            />
+            <span class="field-hint">Default 1420 (valid 1280–9000; set 0 for auto).</span>
           </div>
         </div>
 
@@ -705,6 +723,7 @@ const form = reactive({
   wgPubKey: '',
   wgEndpoint: '',
   persistentKeepalive: 25,
+  mtu: 1420,
   ipv4: '',
   ipv6: '',
   linkLocalIpv6: '',
@@ -812,6 +831,7 @@ function openCreateForm() {
   form.wgPubKey = ''
   form.wgEndpoint = ''
   form.persistentKeepalive = 25
+  form.mtu = 1420
   form.ipv4 = ''
   form.ipv6 = ''
   form.linkLocalIpv6 = ''
@@ -834,6 +854,7 @@ function applyWireGuardImport() {
   }
   if (parsed.asn) form.asn = parsed.asn
   if (parsed.localWgPort !== null) form.localWgPort = String(parsed.localWgPort)
+  if (parsed.mtu !== null) form.mtu = parsed.mtu
   if (parsed.wgPubKey) form.wgPubKey = parsed.wgPubKey
   if (parsed.wgEndpoint) form.wgEndpoint = parsed.wgEndpoint
   if (parsed.persistentKeepalive !== null) form.persistentKeepalive = parsed.persistentKeepalive
@@ -860,6 +881,7 @@ function openEditForm(peer) {
   form.wgPubKey = peer.wgPubKey || ''
   form.wgEndpoint = peer.wgEndpoint || ''
   form.persistentKeepalive = peer.persistentKeepalive ?? 25
+  form.mtu = peer.mtu ?? 1420
   form.ipv4 = peer.ipv4 || ''
   form.ipv6 = peer.ipv6 || ''
   form.linkLocalIpv6 = peer.linkLocalIpv6 || ''
@@ -889,6 +911,12 @@ async function submitPeerForm() {
     formError.value = 'Provide at least one of DN42 IPv4, DN42 IPv6, or link-local IPv6.'
     return
   }
+  const parsedMtu =
+    form.mtu === '' || form.mtu === null || form.mtu === undefined ? 1420 : Number(form.mtu)
+  if (!Number.isInteger(parsedMtu) || (parsedMtu !== 0 && (parsedMtu < 1280 || parsedMtu > 9000))) {
+    formError.value = 'WireGuard MTU must be 0 (auto) or an integer between 1280 and 9000.'
+    return
+  }
 
   submitting.value = true
   try {
@@ -899,6 +927,7 @@ async function submitPeerForm() {
         wgPubKey: form.wgPubKey,
         wgEndpoint: form.wgEndpoint,
         persistentKeepalive: Number(form.persistentKeepalive ?? 25),
+        mtu: parsedMtu,
         ipv4: form.ipv4,
         ipv6: form.ipv6,
         linkLocalIpv6: form.linkLocalIpv6,
@@ -939,6 +968,7 @@ async function submitPeerForm() {
         wgPubKey: form.wgPubKey,
         wgEndpoint: form.wgEndpoint,
         persistentKeepalive: Number(form.persistentKeepalive ?? 25),
+        mtu: parsedMtu,
         ipv4: form.ipv4,
         ipv6: form.ipv6,
         linkLocalIpv6: form.linkLocalIpv6,

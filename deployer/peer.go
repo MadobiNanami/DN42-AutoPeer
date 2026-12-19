@@ -38,6 +38,9 @@ func RenderPeerWGConfigWithDefaults(node *database.Node, peer *database.Peer, wg
 	b.WriteString("[Interface]\n")
 	b.WriteString(fmt.Sprintf("PrivateKey = %s\n", node.WGPrivateKey))
 	b.WriteString(fmt.Sprintf("ListenPort = %d\n", peer.LocalWGPort))
+	if peer.MTU > 0 {
+		b.WriteString(fmt.Sprintf("MTU = %d\n", peer.MTU))
+	}
 	b.WriteString("Table = off\n")
 	if node.LocalDN42IPv4 != "" && peer.PeerIPv4 != "" {
 		b.WriteString(fmt.Sprintf("PostUp = ip addr replace %s peer %s/32 dev %%i\n", node.LocalDN42IPv4, peer.PeerIPv4))
@@ -182,6 +185,12 @@ func (d *Deployer) DeployPeer(ctx context.Context, sshCfg sshclient.ConnectConfi
 		if out, errOut, syncErr := exec.Run(ctx, BuildWGReloadCommand(peer.IfName)); syncErr != nil {
 			return &PeerDeployResult{DeployStatus: "error", BirdCheckOutput: strings.TrimSpace(out + " " + errOut)}, fmt.Errorf("wg syncconf failed: %s %s", out, errOut)
 		}
+		// wg syncconf 不会应用 [Interface] 中的 MTU, 需通过 ip link 立即生效到已启动的 WireGuard 接口.
+		if peer.MTU > 0 {
+			if out, errOut, mtuErr := exec.Run(ctx, fmt.Sprintf("ip link set mtu %d dev %s 2>&1", peer.MTU, peer.IfName)); mtuErr != nil {
+				return &PeerDeployResult{DeployStatus: "error", BirdCheckOutput: strings.TrimSpace(out + " " + errOut)}, fmt.Errorf("ip link set mtu failed: %s %s", out, errOut)
+			}
+		}
 	} else {
 		if out, errOut, startErr := exec.Run(ctx, BuildWGUpCommand(node.SystemInfo.InitSystem, peer.IfName)); startErr != nil {
 			return &PeerDeployResult{DeployStatus: "error", BirdCheckOutput: strings.TrimSpace(out + " " + errOut)}, fmt.Errorf("wg-quick up failed: %s %s", out, errOut)
@@ -245,6 +254,9 @@ func GenerateClientConfig(node *database.Node, peer *database.Peer, routerType s
 	wg.WriteString("[Interface]\n")
 	wg.WriteString("PrivateKey = <YOUR_WG_PRIVATE_KEY>\n")
 	wg.WriteString("ListenPort = <YOUR_WG_LISTEN_PORT>\n")
+	if peer.MTU > 0 {
+		wg.WriteString(fmt.Sprintf("MTU = %d\n", peer.MTU))
+	}
 	wg.WriteString("Table = off\n")
 	if peer.PeerIPv4 != "" {
 		wg.WriteString(fmt.Sprintf("PostUp = ip addr replace %s peer %s/32 dev %%i\n", peer.PeerIPv4, node.LocalDN42IPv4))

@@ -80,6 +80,7 @@ type Peer struct {
 	PeerIPv6            string
 	PeerLinkLocal       string
 	PersistentKeepalive int
+	MTU                 int
 	MPBGP               bool
 	ExtendedNextHop     bool
 	IsPassed            bool

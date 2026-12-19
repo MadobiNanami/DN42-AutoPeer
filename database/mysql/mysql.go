@@ -151,6 +151,7 @@ func (d *Driver) InitSchema() error {
 			peer_ipv6 VARCHAR(64) NOT NULL DEFAULT '',
 			peer_link_local VARCHAR(64) NOT NULL DEFAULT '',
 			persistent_keepalive INT NOT NULL DEFAULT 25,
+			mtu INT NOT NULL DEFAULT 1420,
 			mp_bgp BOOLEAN NOT NULL DEFAULT TRUE,
 			extended_next_hop BOOLEAN NOT NULL DEFAULT TRUE,
 			is_passed BOOLEAN NOT NULL DEFAULT FALSE,
@@ -270,6 +271,20 @@ func (d *Driver) ensureColumnMigrations() error {
 	if keepaliveCount == 0 {
 		if _, err := d.DB.Exec(`ALTER TABLE peers ADD COLUMN persistent_keepalive INT NOT NULL DEFAULT 25 AFTER peer_link_local`); err != nil {
 			return fmt.Errorf("failed to migrate peers.persistent_keepalive column in mysql: %w", err)
+		}
+	}
+
+	var mtuCount int
+	err = d.DB.QueryRow(
+		`SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'peers' AND COLUMN_NAME = 'mtu'`,
+	).Scan(&mtuCount)
+	if err != nil {
+		return fmt.Errorf("failed to inspect mysql peers mtu column: %w", err)
+	}
+	if mtuCount == 0 {
+		if _, err := d.DB.Exec(`ALTER TABLE peers ADD COLUMN mtu INT NOT NULL DEFAULT 1420 AFTER persistent_keepalive`); err != nil {
+			return fmt.Errorf("failed to migrate peers.mtu column in mysql: %w", err)
 		}
 	}
 

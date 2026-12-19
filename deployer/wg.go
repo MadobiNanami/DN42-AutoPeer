@@ -30,6 +30,7 @@ type WGInterfaceDetail struct {
 type WGCreateParams struct {
 	IfName       string
 	ListenPort   int
+	MTU          int
 	PrivateKey   string
 	Address      string
 	PeerPubKey   string
@@ -128,6 +129,9 @@ func (d *Deployer) CreateWGInterface(ctx context.Context, sshCfg sshclient.Conne
 	b.WriteString("[Interface]\n")
 	b.WriteString(fmt.Sprintf("PrivateKey = %s\n", params.PrivateKey))
 	b.WriteString(fmt.Sprintf("ListenPort = %d\n", params.ListenPort))
+	if params.MTU > 0 {
+		b.WriteString(fmt.Sprintf("MTU = %d\n", params.MTU))
+	}
 	if params.Address != "" {
 		b.WriteString(fmt.Sprintf("Address = %s\n", params.Address))
 	}
@@ -149,8 +153,8 @@ func (d *Deployer) CreateWGInterface(ctx context.Context, sshCfg sshclient.Conne
 	return nil
 }
 
-// EditWGInterface 修改现有 WireGuard 配置文件中的 ListenPort / Endpoint / AllowedIPs 并执行热重载.
-func (d *Deployer) EditWGInterface(ctx context.Context, sshCfg sshclient.ConnectConfig, ifName string, listenPort int, peerEndpoint, allowedIPs string) error {
+// EditWGInterface 修改现有 WireGuard 配置文件中的 ListenPort / MTU / Endpoint / AllowedIPs 并执行热重载.
+func (d *Deployer) EditWGInterface(ctx context.Context, sshCfg sshclient.ConnectConfig, ifName string, listenPort, mtu int, peerEndpoint, allowedIPs string) error {
 	if err := security.ValidateWGInterfaceName(ifName); err != nil {
 		return err
 	}
@@ -168,6 +172,7 @@ func (d *Deployer) EditWGInterface(ctx context.Context, sshCfg sshclient.Connect
 
 	lines := strings.Split(raw, "\n")
 	hasListenPort := false
+	hasMTU := false
 	hasEndpoint := false
 	interfaceLineIdx := -1
 	for i, line := range lines {
@@ -178,6 +183,9 @@ func (d *Deployer) EditWGInterface(ctx context.Context, sshCfg sshclient.Connect
 		case listenPort > 0 && strings.HasPrefix(trimmed, "ListenPort"):
 			lines[i] = fmt.Sprintf("ListenPort = %d", listenPort)
 			hasListenPort = true
+		case mtu > 0 && strings.HasPrefix(trimmed, "MTU"):
+			lines[i] = fmt.Sprintf("MTU = %d", mtu)
+			hasMTU = true
 		case peerEndpoint != "" && strings.HasPrefix(trimmed, "Endpoint"):
 			lines[i] = fmt.Sprintf("Endpoint = %s", peerEndpoint)
 			hasEndpoint = true
@@ -192,6 +200,13 @@ func (d *Deployer) EditWGInterface(ctx context.Context, sshCfg sshclient.Connect
 		inserted = append(inserted, lines[interfaceLineIdx+1:]...)
 		lines = inserted
 	}
+	if mtu > 0 && !hasMTU && interfaceLineIdx >= 0 {
+		inserted := make([]string, 0, len(lines)+1)
+		inserted = append(inserted, lines[:interfaceLineIdx+1]...)
+		inserted = append(inserted, fmt.Sprintf("MTU = %d", mtu))
+		inserted = append(inserted, lines[interfaceLineIdx+1:]...)
+		lines = inserted
+	}
 	if peerEndpoint != "" && !hasEndpoint {
 		lines = append(lines, fmt.Sprintf("Endpoint = %s", peerEndpoint))
 	}
@@ -201,6 +216,11 @@ func (d *Deployer) EditWGInterface(ctx context.Context, sshCfg sshclient.Connect
 	}
 	if out, eOut, rErr := exec.Run(ctx, BuildWGReloadCommand(ifName)); rErr != nil {
 		return fmt.Errorf("wg syncconf %s failed: %s %s (%w)", ifName, out, eOut, rErr)
+	}
+	if mtu > 0 {
+		if out, eOut, mtuErr := exec.Run(ctx, fmt.Sprintf("ip link set mtu %d dev %s 2>&1", mtu, ifName)); mtuErr != nil {
+			return fmt.Errorf("ip link set mtu %d dev %s failed: %s %s (%w)", mtu, ifName, out, eOut, mtuErr)
+		}
 	}
 	return nil
 }

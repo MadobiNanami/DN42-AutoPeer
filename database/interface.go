@@ -63,6 +63,7 @@ type Database interface {
 	UpdatePeer(peer *Peer) error
 	UpdatePeerStatus(id int64, status string) (int, error)
 	UpdatePeerPortByNodeAndIfName(nodeID int64, ifName string, listenPort int) (bool, error)
+	UpdatePeerMTUByNodeAndIfName(nodeID int64, ifName string, mtu int) (bool, error)
 	SetPeerPassed(id int64, passed bool) (int, error)
 	SyncPeerOwnersByBoundASNs() (int64, error)
 	TouchPeerLastActive(id int64, at time.Time) error
