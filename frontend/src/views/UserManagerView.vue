@@ -411,6 +411,10 @@ async function submitEditUser() {
   let hasChanges = false
 
   if (editForm.username && editForm.username !== target.username) {
+    if (/^as/i.test(editForm.username)) {
+      editDialog.error = "Username cannot start with 'AS'."
+      return
+    }
     payload.username = editForm.username
     hasChanges = true
   }

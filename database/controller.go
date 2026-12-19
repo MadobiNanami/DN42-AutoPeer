@@ -111,6 +111,14 @@ func (c *Controller) GetUserByUsername(username string) (*User, error) {
 	return c.db.GetUserByUsername(username)
 }
 
+// IsUsernameExists 校验输入安全性后检查数据库中是否已有重复用户名 (大小写不敏感).
+func (c *Controller) IsUsernameExists(username string, excludeUserID int64) (bool, error) {
+	if err := security.CheckSQLInjection("username", username); err != nil {
+		return false, err
+	}
+	return c.db.IsUsernameExists(username, excludeUserID)
+}
+
 // GetUserByEmail 校验邮箱安全性后查询用户记录.
 func (c *Controller) GetUserByEmail(email string) (*User, error) {
 	if err := security.CheckSQLInjection("email", email); err != nil {

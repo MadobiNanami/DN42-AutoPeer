@@ -215,6 +215,18 @@ func (b *BaseSQL) GetUserByUsername(username string) (*User, error) {
 	return scanUserRow(row)
 }
 
+// IsUsernameExists 检查数据库中是否已存在同名用户 (大小写不敏感, 可排除指定用户 ID).
+func (b *BaseSQL) IsUsernameExists(username string, excludeUserID int64) (bool, error) {
+	var count int64
+	if err := b.DB.QueryRow(
+		`SELECT COUNT(*) FROM users WHERE LOWER(username) = LOWER(?) AND id != ?`,
+		strings.TrimSpace(username), excludeUserID,
+	).Scan(&count); err != nil {
+		return false, fmt.Errorf("failed to check existing username: %w", err)
+	}
+	return count > 0, nil
+}
+
 // GetUserByEmail 根据邮箱查询用户信息 (大小写不敏感, 匹配最新一条记录).
 func (b *BaseSQL) GetUserByEmail(email string) (*User, error) {
 	row := b.DB.QueryRow(

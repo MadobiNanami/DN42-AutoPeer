@@ -795,20 +795,25 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 校验用户名变更 (普通用户与管理员均可修改自身用户名, 管理员亦可修改任意用户用户名).
+	// 校验用户名变更 (普通用户与管理员均可修改自身用户名, 管理员亦可修改任意用户用户名;
+	// 更改用户名时禁止以 AS 开头, 并在数据库层执行大小写不敏感的查重校验).
 	usernameToUpdate := ""
 	if req.Username != "" {
-		if err := security.ValidateUsername(req.Username); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
 		if req.Username != targetUser.Username {
-			if existing, err := s.db.GetUserByUsername(req.Username); err == nil && existing.ID != targetUser.ID {
-				writeError(w, http.StatusConflict, "username already exists")
+			if err := security.ValidateUsernameChange(req.Username); err != nil {
+				s.recordAudit(operator.ID, "user.edit", "user", targetUser.ID, false, fmt.Sprintf("rejected username change: %v", err))
+				writeError(w, http.StatusBadRequest, err.Error())
 				return
-			} else if err != nil && !errors.Is(err, database.ErrNotFound) {
+			}
+			exists, err := s.db.IsUsernameExists(req.Username, targetUser.ID)
+			if err != nil {
 				postLog.Error(fmt.Sprintf("failed to check username availability (userId=%d): %v", targetUser.ID, err))
 				writeError(w, http.StatusInternalServerError, "failed to check username availability")
+				return
+			}
+			if exists {
+				s.recordAudit(operator.ID, "user.edit", "user", targetUser.ID, false, fmt.Sprintf("duplicate username rejected: %s", req.Username))
+				writeError(w, http.StatusConflict, "username already exists")
 				return
 			}
 			usernameToUpdate = req.Username

@@ -59,7 +59,7 @@
         <div>
           <h2>Username</h2>
           <p class="muted">
-            Change your login username. Must be 3–64 characters of letters, digits, '_', '.', or '-', starting with a letter or digit.
+            Change your login username. Must be 3–64 characters of letters, digits, '_', '.', or '-', starting with a letter or digit, and cannot start with 'AS'.
           </p>
         </div>
       </div>
@@ -262,6 +262,10 @@ async function submitUsernameChange() {
   if (!target) return
   if (target === (authState.user?.username || '').trim()) {
     usernameError.value = 'New username must be different from your current username.'
+    return
+  }
+  if (/^as/i.test(target)) {
+    usernameError.value = "Username cannot start with 'AS'."
     return
   }
 

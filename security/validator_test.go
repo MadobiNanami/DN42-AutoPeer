@@ -55,6 +55,16 @@ func TestValidateFields(t *testing.T) {
 	if err := ValidateUsername("_badstart"); err == nil {
 		t.Errorf("下划线开头用户名应被拒绝")
 	}
+	for _, blocked := range []string{"AS4242421234", "as4242421234", "AsUser", "aS_test"} {
+		if err := ValidateUsernameChange(blocked); err == nil {
+			t.Errorf("以 AS 开头的用户名更改 %q 应被拒绝", blocked)
+		}
+	}
+	for _, allowed := range []string{"alice_01", "nanami_as", "xas1234"} {
+		if err := ValidateUsernameChange(allowed); err != nil {
+			t.Errorf("合法用户名更改 %q 被拒绝: %v", allowed, err)
+		}
+	}
 
 	if err := ValidatePassword("Str0ng!Pass#2026"); err != nil {
 		t.Errorf("合法强密码被拒绝: %v", err)

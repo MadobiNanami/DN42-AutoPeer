@@ -1021,6 +1021,38 @@ func TestUserEditUsername(t *testing.T) {
 	if err != nil || reloaded.Username != "admin_renamed_user" {
 		t.Fatalf("expected admin_renamed_user in db, got user=%+v err=%v", reloaded, err)
 	}
+
+	// 7. 尝试更改为以 AS 开头 (不区分大小写) 的用户名应直接返回 400 并保持原用户名不变.
+	for _, reserved := range []string{"AS4242421234", "as4242421234", "AsTestUser"} {
+		code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", memberToken, map[string]any{
+			"username": reserved,
+		})
+		if code != http.StatusBadRequest {
+			t.Fatalf("renaming self to %q expected 400, got %d", reserved, code)
+		}
+		code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", adminToken, map[string]any{
+			"userId":   memberUser.ID,
+			"username": reserved,
+		})
+		if code != http.StatusBadRequest {
+			t.Fatalf("admin renaming user to %q expected 400, got %d", reserved, code)
+		}
+	}
+	reloaded, _ = srv.db.GetUserByID(memberUser.ID)
+	if reloaded.Username != "admin_renamed_user" {
+		t.Fatalf("username should remain unchanged after rejected AS-prefix attempts, got %q", reloaded.Username)
+	}
+
+	// 8. 管理员修改他人用户名与现有账号重复 (完全相同或大小写不同) 应返回 409.
+	for _, dup := range []string{"chief_admin", "CHIEF_ADMIN"} {
+		code, _ = doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", adminToken, map[string]any{
+			"userId":   memberUser.ID,
+			"username": dup,
+		})
+		if code != http.StatusConflict {
+			t.Fatalf("admin renaming user to duplicate %q expected 409, got %d", dup, code)
+		}
+	}
 }
 
 type stubCodeOAuthProvider struct {

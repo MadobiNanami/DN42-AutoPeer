@@ -81,6 +81,22 @@ func ValidateUsername(username string) error {
 	return nil
 }
 
+// IsReservedUsernamePrefix 判断用户名是否使用了保留前缀 "AS" (不区分大小写).
+func IsReservedUsernamePrefix(username string) bool {
+	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(username)), "AS")
+}
+
+// ValidateUsernameChange 校验更改用户名时的格式、安全性及保留前缀审查规则 (禁止以 AS 开头).
+func ValidateUsernameChange(username string) error {
+	if err := ValidateUsername(username); err != nil {
+		return err
+	}
+	if IsReservedUsernamePrefix(username) {
+		return fmt.Errorf("username cannot start with 'AS'")
+	}
+	return nil
+}
+
 // ValidatePassword 校验密码长度及是否包含非法控制字符.
 func ValidatePassword(password string) error {
 	if len(password) < 8 || len(password) > 128 {

@@ -21,6 +21,7 @@ type Database interface {
 	CreateOAuthUser(user *User) (*User, error)
 	GetUserByID(id int64) (*User, error)
 	GetUserByUsername(username string) (*User, error)
+	IsUsernameExists(username string, excludeUserID int64) (bool, error)
 	GetUserByEmail(email string) (*User, error)
 	GetUserByOAuth(provider, sub string) (*User, error)
 	ListUsers() ([]User, error)
