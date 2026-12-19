@@ -55,6 +55,21 @@ func peerView(p database.Peer, node *database.Node, username string) map[string]
 	return view
 }
 
+// resolvePeerOwnerID 根据 DN42 ASN 查找已验证的绑定归属用户 ID; 若尚未有用户绑定该 ASN 则回退至 fallbackUserID.
+func (s *Server) resolvePeerOwnerID(asn, fallbackUserID int64) int64 {
+	binding, err := s.db.GetUserASNByASN(asn)
+	if err != nil {
+		if !errors.Is(err, database.ErrNotFound) {
+			postLog.Warning(fmt.Sprintf("failed to resolve ASN owner for AS%d: %v", asn, err))
+		}
+		return fallbackUserID
+	}
+	if binding != nil && binding.UserID > 0 && strings.TrimSpace(binding.VerifiedBy) != "" {
+		return binding.UserID
+	}
+	return fallbackUserID
+}
+
 // loadAuthorizedPeer 查询指定 Peer 并校验当前用户是否为归属者或管理员.
 func (s *Server) loadAuthorizedPeer(r *http.Request, peerID int64) (*database.Peer, int, string) {
 	if peerID <= 0 {
@@ -300,8 +315,13 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 		customPort = *req.LocalWGPort
 	}
 
+	peerOwnerID := user.ID
+	if isAdmin {
+		peerOwnerID = s.resolvePeerOwnerID(asn, user.ID)
+	}
+
 	created, err := s.db.CreatePeer(&database.Peer{
-		UserID:              user.ID,
+		UserID:              peerOwnerID,
 		NodeID:              node.ID,
 		ASN:                 asn,
 		LocalWGPort:         customPort,
@@ -395,11 +415,12 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.recordAudit(user.ID, "peer.create", "peer", created.ID, true,
-		fmt.Sprintf("node=%s asn=%d port=%d deployStatus=%s", node.Name, created.ASN, created.LocalWGPort, deployStatus))
-	postLog.Info(fmt.Sprintf("peer created: id=%d node=%s asn=%d port=%d status=%s", created.ID, node.Name, created.ASN, created.LocalWGPort, deployStatus))
+		fmt.Sprintf("node=%s asn=%d owner=%d port=%d deployStatus=%s", node.Name, created.ASN, created.UserID, created.LocalWGPort, deployStatus))
+	postLog.Info(fmt.Sprintf("peer created: id=%d node=%s asn=%d owner=%d port=%d status=%s", created.ID, node.Name, created.ASN, created.UserID, created.LocalWGPort, deployStatus))
 
 	writeSuccess(w, "peer created", map[string]any{
 		"peerId":        created.ID,
+		"userId":        created.UserID,
 		"ifName":        created.IfName,
 		"allocatedPort": created.LocalWGPort,
 		"isPassed":      true,

@@ -567,6 +567,33 @@ func (b *BaseSQL) SetPeerPassed(id int64, passed bool) (int, error) {
 	return nextPort, nil
 }
 
+// SyncPeerOwnersByBoundASNs 将已有 Peer 的归属用户 (user_id) 同步对齐至 user_asns 中对应 ASN 的已验证持有者.
+func (b *BaseSQL) SyncPeerOwnersByBoundASNs() (int64, error) {
+	now := time.Now().UTC()
+	res, err := b.DB.Exec(
+		`UPDATE peers
+		 SET user_id = (
+			SELECT ua.user_id FROM user_asns ua
+			WHERE ua.asn = peers.asn AND ua.verified_by != ''
+			LIMIT 1
+		 ),
+		 updated_at = ?
+		 WHERE EXISTS (
+			SELECT 1 FROM user_asns ua
+			WHERE ua.asn = peers.asn AND ua.verified_by != '' AND ua.user_id != peers.user_id
+		 )`,
+		now,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("failed to sync peer owners by bound ASNs: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return 0, nil
+	}
+	return affected, nil
+}
+
 // TouchPeerLastActive 更新 Peer 最近一次活跃握手或 BGP Established 的时间戳.
 func (b *BaseSQL) TouchPeerLastActive(id int64, at time.Time) error {
 	_, err := b.DB.Exec(`UPDATE peers SET last_active_at = ? WHERE id = ?`, at.UTC(), id)

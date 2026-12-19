@@ -1180,7 +1180,7 @@ func (s *Server) handleNodesInitBird(w http.ResponseWriter, r *http.Request) {
 					ifName = fmt.Sprintf("dn42_%04d", dp.ASN%10000)
 				}
 				imported, impErr := s.db.ImportPeer(&database.Peer{
-					UserID:              user.ID,
+					UserID:              s.resolvePeerOwnerID(dp.ASN, user.ID),
 					NodeID:              n.ID,
 					ASN:                 dp.ASN,
 					IfName:              ifName,

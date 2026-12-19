@@ -38,6 +38,12 @@ func NewController(cfg *config.Config) (*Controller, error) {
 		return nil, fmt.Errorf("failed to initialize database schema: %w", err)
 	}
 
+	if synced, syncErr := db.SyncPeerOwnersByBoundASNs(); syncErr != nil {
+		postLog.Warning(fmt.Sprintf("failed to reconcile peer owners with bound ASNs on startup: %v", syncErr))
+	} else if synced > 0 {
+		postLog.Info(fmt.Sprintf("reconciled peer ownership with bound ASNs on startup: updated=%d", synced))
+	}
+
 	postLog.Info(fmt.Sprintf("database initialized and self-check passed (driver=%s)", cfg.Database.Type))
 	return &Controller{
 		db:     db,
@@ -547,6 +553,11 @@ func (c *Controller) SetPeerPassed(id int64, passed bool) (int, error) {
 		return 0, ErrNotFound
 	}
 	return c.db.SetPeerPassed(id, passed)
+}
+
+// SyncPeerOwnersByBoundASNs 将已有 Peer 的归属用户 (user_id) 与对应 ASN 的已验证绑定用户对齐.
+func (c *Controller) SyncPeerOwnersByBoundASNs() (int64, error) {
+	return c.db.SyncPeerOwnersByBoundASNs()
 }
 
 // TouchPeerLastActive 更新 Peer 最近活跃时间戳.

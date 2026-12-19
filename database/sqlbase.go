@@ -610,6 +610,16 @@ func (b *BaseSQL) UpsertUserASN(item *UserASN) error {
 		item.ID = existingID
 	}
 
+	// 若为已验证的 ASN 绑定, 同步将历史上由管理员代建/导入的同 ASN Peer 归属迁移至当前 ASN 持有者.
+	if strings.TrimSpace(item.VerifiedBy) != "" {
+		if _, ownErr := tx.Exec(
+			`UPDATE peers SET user_id = ?, updated_at = ? WHERE asn = ? AND user_id != ?`,
+			item.UserID, time.Now().UTC(), item.ASN, item.UserID,
+		); ownErr != nil {
+			return fmt.Errorf("failed to sync peer ownership for ASN %d: %w", item.ASN, ownErr)
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("failed to commit ASN binding transaction: %w", err)
 	}
@@ -706,6 +716,14 @@ func (b *BaseSQL) SyncOAuthASNs(userID int64, mntner, verifiedBy string, asns []
 				return nil, fmt.Errorf("failed to insert synced ASN %d: %w", asn, insErr)
 			}
 			result.Added = append(result.Added, asn)
+			if strings.TrimSpace(verifiedBy) != "" {
+				if _, ownErr := tx.Exec(
+					`UPDATE peers SET user_id = ?, updated_at = ? WHERE asn = ? AND user_id != ?`,
+					userID, now, asn, userID,
+				); ownErr != nil {
+					return nil, fmt.Errorf("failed to sync peer ownership for ASN %d: %w", asn, ownErr)
+				}
+			}
 		case qErr != nil:
 			return nil, fmt.Errorf("failed to query ASN %d during sync: %w", asn, qErr)
 		default:
@@ -725,6 +743,14 @@ func (b *BaseSQL) SyncOAuthASNs(userID int64, mntner, verifiedBy string, asns []
 				return nil, fmt.Errorf("failed to update synced ASN %d: %w", asn, updErr)
 			}
 			result.Updated = append(result.Updated, asn)
+			if strings.TrimSpace(nextVerifiedBy) != "" {
+				if _, ownErr := tx.Exec(
+					`UPDATE peers SET user_id = ?, updated_at = ? WHERE asn = ? AND user_id != ?`,
+					userID, now, asn, userID,
+				); ownErr != nil {
+					return nil, fmt.Errorf("failed to sync peer ownership for ASN %d: %w", asn, ownErr)
+				}
+			}
 		}
 	}
 

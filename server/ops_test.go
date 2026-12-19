@@ -824,3 +824,162 @@ func TestPeerAddAndPassRollbackOnDeployError(t *testing.T) {
 		t.Fatalf("expected peer rolled back to isPassed=false status=pending after pass deploy failure, got %+v err=%v", reloadedPeer, err)
 	}
 }
+
+// TestAdminAddedPeerOwnerMatchesASN 验证管理员手动添加 Peer 时自动将 Owner 归属至该 ASN 的已验证持有者,
+// 以及在管理员先代建 Peer、用户后绑定 ASN 时自动将既有 Peer 的归属迁移给对应 ASN 持有者.
+func TestAdminAddedPeerOwnerMatchesASN(t *testing.T) {
+	srv := newTestServer(t, nil)
+	mailCap := &testMailCapture{}
+	srv.GetMailer().SetSendHook(mailCap.record)
+
+	mockSSH := &opsMockSSH{}
+	srv.SetDeployer(deployer.New(
+		filepath.Join("..", "template", "bird"),
+		[]string{"rpki1.dn42.us:8082"},
+		func(_ context.Context, _ sshclient.ConnectConfig) (sshclient.Executor, error) {
+			return mockSSH, nil
+		},
+	))
+
+	registerAndVerifyUser(t, srv, mailCap, "owner_admin", "AdminPass123!", "owneradmin@dn42.example")
+	_, adminLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "owner_admin",
+		"password": "AdminPass123!",
+	})
+	adminToken := adminLogin.Data.(map[string]any)["token"].(string)
+	adminUser, _ := srv.db.GetUserByUsername("owner_admin")
+
+	registerAndVerifyUser(t, srv, mailCap, "asn_member", "UserPass123!", "asnmember@dn42.example")
+	_, userLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "asn_member",
+		"password": "UserPass123!",
+	})
+	userToken := userLogin.Data.(map[string]any)["token"].(string)
+	memberUser, _ := srv.db.GetUserByUsername("asn_member")
+
+	// 生成托管 SSH 密钥并添加一个在线节点.
+	code, keyResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/utils/sshKey/generate", adminToken, map[string]any{
+		"algorithm":     "ed25519",
+		"comment":       "owner-test-key",
+		"saveAsManaged": true,
+	})
+	if code != http.StatusOK || !keyResp.Success {
+		t.Fatalf("generate ssh key failed: code=%d resp=%+v", code, keyResp)
+	}
+	keyID := keyResp.Data.(map[string]any)["sshKeyId"].(string)
+
+	code, addNodeResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/nodes/add", adminToken, map[string]any{
+		"name":           "owner-node-01",
+		"region":         "JP",
+		"sshHost":        "203.0.113.55",
+		"sshPort":        22,
+		"sshUser":        "root",
+		"sshKeyId":       keyID,
+		"dn42Asn":        "AS4242420001",
+		"localDn42Ipv4":  "172.22.0.1",
+		"localDn42Ipv6":  "fd42:100::1",
+		"localLinkLocal": "fe80::1",
+		"wgPubKey":       "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		"wgPrivKey":      "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+		"portRangeStart": 20000,
+		"portRangeEnd":   20100,
+		"maxPeers":       50,
+	})
+	if code != http.StatusOK || !addNodeResp.Success {
+		t.Fatalf("nodes/add failed: code=%d resp=%+v", code, addNodeResp)
+	}
+	nodeID := int64(addNodeResp.Data.(map[string]any)["nodeId"].(float64))
+
+	// 场景 1: asn_member 已绑定 AS4242424101 -> 管理员手动添加该 ASN 的 Peer 时, Owner 应直接为 asn_member.
+	if err := srv.db.UpsertUserASN(&database.UserASN{
+		UserID:     memberUser.ID,
+		ASN:        4242424101,
+		Mntner:     "MEMBER-MNT",
+		VerifiedBy: "kioubit_oauth",
+	}); err != nil {
+		t.Fatalf("UpsertUserASN failed: %v", err)
+	}
+
+	code, p1Resp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", adminToken, map[string]any{
+		"nodeId":        nodeID,
+		"asn":           4242424101,
+		"wgEndpoint":    "198.51.100.10:51820",
+		"wgPubKey":      "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=",
+		"ipv4":          "172.22.10.1",
+		"linkLocalIpv6": "fe80::4101",
+	})
+	if code != http.StatusOK || !p1Resp.Success {
+		t.Fatalf("admin peers/add for bound ASN failed: code=%d resp=%+v", code, p1Resp)
+	}
+	p1Data := p1Resp.Data.(map[string]any)
+	p1ID := int64(p1Data["peerId"].(float64))
+	if int64(p1Data["userId"].(float64)) != memberUser.ID {
+		t.Fatalf("expected admin-added peer userId=%d (asn_member), got %+v", memberUser.ID, p1Data)
+	}
+	p1DB, err := srv.db.GetPeerByID(p1ID)
+	if err != nil || p1DB.UserID != memberUser.ID {
+		t.Fatalf("expected peer in DB owned by memberUser id=%d, got %+v err=%v", memberUser.ID, p1DB, err)
+	}
+
+	// 普通用户查询 /peers/list 应能直接看到管理员为其 ASN 添加的 Peer.
+	code, memberListResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/peers/list", userToken, nil)
+	if code != http.StatusOK || !memberListResp.Success {
+		t.Fatalf("member peers/list failed: code=%d resp=%+v", code, memberListResp)
+	}
+	memberPeers := memberListResp.Data.(map[string]any)["peers"].([]any)
+	if len(memberPeers) != 1 || int64(memberPeers[0].(map[string]any)["id"].(float64)) != p1ID {
+		t.Fatalf("expected member to see peer id=%d, got %+v", p1ID, memberPeers)
+	}
+
+	// 场景 2: 管理员先为尚未有人绑定的 AS4242424102 添加 Peer (暂挂管理员名下), 随后 asn_member 绑定该 ASN 时应自动过户给 asn_member.
+	code, p2Resp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", adminToken, map[string]any{
+		"nodeId":        nodeID,
+		"asn":           4242424102,
+		"wgEndpoint":    "198.51.100.11:51820",
+		"wgPubKey":      "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD=",
+		"ipv4":          "172.22.10.2",
+		"linkLocalIpv6": "fe80::4102",
+	})
+	if code != http.StatusOK || !p2Resp.Success {
+		t.Fatalf("admin peers/add for unbound ASN failed: code=%d resp=%+v", code, p2Resp)
+	}
+	p2ID := int64(p2Resp.Data.(map[string]any)["peerId"].(float64))
+	p2Before, _ := srv.db.GetPeerByID(p2ID)
+	if p2Before.UserID != adminUser.ID {
+		t.Fatalf("expected unbound ASN peer initially owned by admin id=%d, got %+v", adminUser.ID, p2Before)
+	}
+
+	if err := srv.db.UpsertUserASN(&database.UserASN{
+		UserID:     memberUser.ID,
+		ASN:        4242424102,
+		Mntner:     "MEMBER-MNT",
+		VerifiedBy: "email",
+	}); err != nil {
+		t.Fatalf("UpsertUserASN for AS4242424102 failed: %v", err)
+	}
+	p2After, _ := srv.db.GetPeerByID(p2ID)
+	if p2After.UserID != memberUser.ID {
+		t.Fatalf("expected peer id=%d ownership transferred to memberUser id=%d after ASN bind, got %+v", p2ID, memberUser.ID, p2After)
+	}
+
+	// 场景 3: 通过 SyncOAuthASNs 绑定 AS4242424103 时, 同样将先前管理员代建的 Peer 自动过户给对应用户.
+	code, p3Resp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", adminToken, map[string]any{
+		"nodeId":        nodeID,
+		"asn":           4242424103,
+		"wgEndpoint":    "198.51.100.12:51820",
+		"wgPubKey":      "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE=",
+		"ipv4":          "172.22.10.3",
+		"linkLocalIpv6": "fe80::4103",
+	})
+	if code != http.StatusOK || !p3Resp.Success {
+		t.Fatalf("admin peers/add for AS4242424103 failed: code=%d resp=%+v", code, p3Resp)
+	}
+	p3ID := int64(p3Resp.Data.(map[string]any)["peerId"].(float64))
+	if _, err := srv.db.SyncOAuthASNs(memberUser.ID, "MEMBER-MNT", "kioubit_oauth", []int64{4242424101, 4242424103}); err != nil {
+		t.Fatalf("SyncOAuthASNs failed: %v", err)
+	}
+	p3After, _ := srv.db.GetPeerByID(p3ID)
+	if p3After.UserID != memberUser.ID {
+		t.Fatalf("expected peer id=%d ownership transferred to memberUser id=%d after SyncOAuthASNs, got %+v", p3ID, memberUser.ID, p3After)
+	}
+}
