@@ -445,7 +445,7 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// 若该外部 OAuth 身份尚未直连账号, 先检查是否已有唯一的未绑定 OAuth 的本地账号持有本次验证的 DN42 ASN;
+		// 若该外部 OAuth 身份尚未直连账号, 先检查是否已有唯一的本地账号持有本次验证的 DN42 ASN;
 		// 若唯一匹配则直接关联 oauth_provider/oauth_sub 并登录到该既有账号, 避免重复建号导致 ASN 冲突.
 		matchedUser, matched, matchErr := s.findAndLinkUserByOAuthASNs(providerName, oauthInfo.Sub, normalizedASNs)
 		if matchErr != nil {
@@ -455,6 +455,14 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		if matched && matchedUser != nil {
 			user = matchedUser
+		}
+	} else if user != nil && len(normalizedASNs) > 0 {
+		// 若命中的是历史重复创建的空 OAuth 壳账号 (无 ASN、无 Peer、非管理员、creator=oauth),
+		// 且本次 OAuth 权威 ASN 唯一归属于另一个已有账号, 则自动回收该空壳并直连登录原账号.
+		if recovered, ok, recErr := s.recoverExistingOwnerFromEmptyOAuthShell(user, providerName, oauthInfo.Sub, normalizedASNs); recErr != nil {
+			postLog.Warning(fmt.Sprintf("failed to recover existing ASN owner from empty oauth shell (shellUserId=%d): %v", user.ID, recErr))
+		} else if ok && recovered != nil {
+			user = recovered
 		}
 	}
 	if user == nil {
@@ -1170,15 +1178,30 @@ func (s *Server) resolveOAuthBindInfo(r *http.Request, providerName, code, state
 	return nil, "", http.StatusBadRequest, "oauth authorization code (or oauthAccessToken) is required for OAuth ASN verification"
 }
 
-// findAndLinkUserByOAuthASNs 在外部 OAuth 身份尚未绑定任何账号时, 检索本次 OAuth 返回的 DN42 ASN 是否已唯一归属于某个未绑定 OAuth 的本地账号;
-// 若唯一匹配则自动关联 (oauth_provider, oauth_sub) 并返回该账号, 以便手动注册后已绑定 ASN 的用户可直接通过 OAuth 登录.
-func (s *Server) findAndLinkUserByOAuthASNs(providerName, sub string, normalizedASNs []int64) (*database.User, bool, error) {
-	providerName = strings.TrimSpace(providerName)
-	sub = strings.TrimSpace(sub)
-	if providerName == "" || sub == "" || len(normalizedASNs) == 0 {
-		return nil, false, nil
+// isEmptyOAuthShell 检查目标账号是否为无任何数据残留的自动创建空 OAuth 壳账号 (creator=oauth、非管理员、0 ASN、0 Peer).
+func (s *Server) isEmptyOAuthShell(u *database.User) (bool, error) {
+	if u == nil || u.Creator != "oauth" || auth.Role(u.Role) == auth.RoleAdmin {
+		return false, nil
 	}
+	asns, err := s.db.ListUserASNs(u.ID)
+	if err != nil {
+		return false, err
+	}
+	if len(asns) > 0 {
+		return false, nil
+	}
+	peers, err := s.db.ListPeers(u.ID, false, 0, 0)
+	if err != nil {
+		return false, err
+	}
+	return len(peers) == 0, nil
+}
 
+// findUniqueVerifiedASNOwner 根据 OAuth 返回的权威 DN42 ASN 列表检索是否唯一归属于同一个已有本地账号.
+func (s *Server) findUniqueVerifiedASNOwner(normalizedASNs []int64) (*database.User, error) {
+	if len(normalizedASNs) == 0 {
+		return nil, nil
+	}
 	var matchedOwnerID int64
 	for _, asn := range normalizedASNs {
 		binding, err := s.db.GetUserASNByASN(asn)
@@ -1186,7 +1209,7 @@ func (s *Server) findAndLinkUserByOAuthASNs(providerName, sub string, normalized
 			if errors.Is(err, database.ErrNotFound) {
 				continue
 			}
-			return nil, false, err
+			return nil, err
 		}
 		if strings.TrimSpace(binding.VerifiedBy) == "" {
 			continue
@@ -1195,32 +1218,102 @@ func (s *Server) findAndLinkUserByOAuthASNs(providerName, sub string, normalized
 			matchedOwnerID = binding.UserID
 		} else if matchedOwnerID != binding.UserID {
 			// 多个 ASN 分属不同本地账号时存在归属歧义, 不自动关联.
-			return nil, false, nil
+			return nil, nil
 		}
 	}
 	if matchedOwnerID == 0 {
-		return nil, false, nil
+		return nil, nil
 	}
-
 	existing, err := s.db.GetUserByID(matchedOwnerID)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
-			return nil, false, nil
+			return nil, nil
 		}
+		return nil, err
+	}
+	return existing, nil
+}
+
+// reclaimEmptyOAuthShell 若外部 (provider, sub) 仅被一个无 ASN/无 Peer 的历史自动建号空壳占用, 则安全回收该空壳以解除唯一性冲突.
+func (s *Server) reclaimEmptyOAuthShell(providerName, sub string, targetUserID int64) (bool, error) {
+	holder, err := s.db.GetUserByOAuth(providerName, sub)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if holder.ID == targetUserID {
+		return false, nil
+	}
+	isShell, err := s.isEmptyOAuthShell(holder)
+	if err != nil || !isShell {
+		return false, err
+	}
+	if _, err := s.db.DeleteUserAndRelatedData(holder.ID); err != nil {
+		return false, err
+	}
+	postLog.Info(fmt.Sprintf("reclaimed empty duplicate oauth shell account: shellUserId=%d shellUsername=%s targetUserId=%d provider=%s",
+		holder.ID, holder.Username, targetUserID, providerName))
+	return true, nil
+}
+
+// recoverExistingOwnerFromEmptyOAuthShell 在 OAuth 登录命中历史空壳账号时, 检查本次权威 ASN 是否唯一归属其他已有账号;
+// 若符合条件则回收空壳并将该 OAuth 身份关联至原账号后直接返回原账号.
+func (s *Server) recoverExistingOwnerFromEmptyOAuthShell(shellUser *database.User, providerName, sub string, normalizedASNs []int64) (*database.User, bool, error) {
+	isShell, err := s.isEmptyOAuthShell(shellUser)
+	if err != nil || !isShell {
 		return nil, false, err
 	}
-	// 仅对尚未关联 OAuth (或仅残留同 provider 空 sub) 的本地账号执行自动关联, 不覆盖已有其他 OAuth 绑定.
-	if existing.OAuthSub != "" {
+	owner, err := s.findUniqueVerifiedASNOwner(normalizedASNs)
+	if err != nil || owner == nil || owner.ID == shellUser.ID {
+		return nil, false, err
+	}
+	if owner.OAuthProvider != "" && owner.OAuthProvider != providerName {
 		return nil, false, nil
 	}
+	if _, err := s.db.DeleteUserAndRelatedData(shellUser.ID); err != nil {
+		return nil, false, err
+	}
+	if err := s.db.SetUserOAuth(owner.ID, providerName, sub); err != nil {
+		return nil, false, err
+	}
+	owner.OAuthProvider = providerName
+	owner.OAuthSub = sub
+	postLog.Info(fmt.Sprintf("migrated oauth identity from empty shell account (id=%d) to existing ASN owner (id=%d username=%s provider=%s)",
+		shellUser.ID, owner.ID, owner.Username, providerName))
+	return owner, true, nil
+}
+
+// findAndLinkUserByOAuthASNs 在外部 OAuth 身份尚未绑定任何账号时, 检索本次 OAuth 返回的 DN42 ASN 是否已唯一归属于某个既有本地账号;
+// 若唯一匹配且未绑定其他 OAuth 提供商, 则自动关联/更新 (oauth_provider, oauth_sub) 并返回该账号, 避免重复建号.
+func (s *Server) findAndLinkUserByOAuthASNs(providerName, sub string, normalizedASNs []int64) (*database.User, bool, error) {
+	providerName = strings.TrimSpace(providerName)
+	sub = strings.TrimSpace(sub)
+	if providerName == "" || sub == "" || len(normalizedASNs) == 0 {
+		return nil, false, nil
+	}
+
+	existing, err := s.findUniqueVerifiedASNOwner(normalizedASNs)
+	if err != nil || existing == nil {
+		return nil, false, err
+	}
+	// 仅对尚未关联 OAuth 或已关联同一 OAuth 提供商的账号执行自动关联/sub 同步, 不覆盖其他外部身份提供商.
 	if existing.OAuthProvider != "" && existing.OAuthProvider != providerName {
 		return nil, false, nil
 	}
 	if err := s.db.SetUserOAuth(existing.ID, providerName, sub); err != nil {
 		if errors.Is(err, database.ErrAlreadyExists) {
-			return nil, false, nil
+			reclaimed, recErr := s.reclaimEmptyOAuthShell(providerName, sub, existing.ID)
+			if recErr != nil || !reclaimed {
+				return nil, false, recErr
+			}
+			if retryErr := s.db.SetUserOAuth(existing.ID, providerName, sub); retryErr != nil {
+				return nil, false, retryErr
+			}
+		} else {
+			return nil, false, err
 		}
-		return nil, false, err
 	}
 	existing.OAuthProvider = providerName
 	existing.OAuthSub = sub
@@ -1229,7 +1322,7 @@ func (s *Server) findAndLinkUserByOAuthASNs(providerName, sub string, normalized
 	return existing, true, nil
 }
 
-// tryLinkUserOAuth 在目标账号尚未绑定第三方 OAuth 身份且外部 sub 未被其他账号占用时, 自动关联 oauth_provider 与 oauth_sub.
+// tryLinkUserOAuth 在目标账号尚未绑定第三方 OAuth 身份且外部 sub 未被其他有效账号占用时, 自动关联 oauth_provider 与 oauth_sub.
 // 返回值 linked 表示目标账号当前已与该外部 OAuth 身份完成关联, warning 为冲突或失败时的可读提示.
 func (s *Server) tryLinkUserOAuth(targetUser *database.User, providerName, sub string) (bool, string) {
 	if targetUser == nil {
@@ -1243,11 +1336,19 @@ func (s *Server) tryLinkUserOAuth(targetUser *database.User, providerName, sub s
 	if targetUser.OAuthProvider == providerName && targetUser.OAuthSub == sub {
 		return true, ""
 	}
-	if targetUser.OAuthSub != "" || (targetUser.OAuthProvider != "" && targetUser.OAuthProvider != providerName) {
-		return false, "account is already linked to a different OAuth identity"
+	if targetUser.OAuthProvider != "" && targetUser.OAuthProvider != providerName {
+		return false, "account is already linked to a different OAuth provider"
 	}
 	if err := s.db.SetUserOAuth(targetUser.ID, providerName, sub); err != nil {
 		if errors.Is(err, database.ErrAlreadyExists) {
+			if reclaimed, recErr := s.reclaimEmptyOAuthShell(providerName, sub, targetUser.ID); recErr == nil && reclaimed {
+				if retryErr := s.db.SetUserOAuth(targetUser.ID, providerName, sub); retryErr == nil {
+					targetUser.OAuthProvider = providerName
+					targetUser.OAuthSub = sub
+					postLog.Info(fmt.Sprintf("linked oauth identity to existing account after reclaiming empty shell: userId=%d username=%s provider=%s", targetUser.ID, targetUser.Username, providerName))
+					return true, ""
+				}
+			}
 			postLog.Warning(fmt.Sprintf("skipped linking oauth identity (provider=%s sub=%s) to userId=%d: already linked to another account", providerName, sub, targetUser.ID))
 			return false, "this OAuth identity is already linked to another account"
 		}

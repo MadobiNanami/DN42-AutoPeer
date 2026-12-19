@@ -304,6 +304,9 @@ func mergeOAuthClaims(info *OAuthUserInfo, raw map[string]any) {
 	}
 	collectASNs(raw["asns"], asnSet)
 	collectASNs(raw["asn"], asnSet)
+	collectASNs(raw["aut-num"], asnSet)
+	collectASNs(raw["aut_num"], asnSet)
+	collectASNs(raw["aut_nums"], asnSet)
 
 	// 兼容嵌套 dn42 声明结构 (如标准 DN42 OIDC 响应).
 	if dn42Obj, ok := raw["dn42"].(map[string]any); ok {
@@ -318,6 +321,9 @@ func mergeOAuthClaims(info *OAuthUserInfo, raw map[string]any) {
 		}
 		collectASNs(dn42Obj["asns"], asnSet)
 		collectASNs(dn42Obj["asn"], asnSet)
+		collectASNs(dn42Obj["aut-num"], asnSet)
+		collectASNs(dn42Obj["aut_num"], asnSet)
+		collectASNs(dn42Obj["aut_nums"], asnSet)
 	}
 
 	asns := make([]int64, 0, len(asnSet))
@@ -360,7 +366,7 @@ func firstNonEmptyString(m map[string]any, keys ...string) string {
 	return ""
 }
 
-// collectASNs 解析数值、字符串或数组形式的 ASN 声明, 仅收集符合 DN42 合法范围的 ASN 到 out 集合中.
+// collectASNs 解析数值、字符串、对象或数组形式的 ASN 声明, 仅收集符合 DN42 合法范围的 ASN 到 out 集合中.
 func collectASNs(val any, out map[int64]struct{}) {
 	if val == nil {
 		return
@@ -372,14 +378,23 @@ func collectASNs(val any, out map[int64]struct{}) {
 			out[asn] = struct{}{}
 		}
 	case string:
-		cleaned := strings.TrimSpace(strings.ToUpper(v))
-		cleaned = strings.TrimPrefix(cleaned, "AS")
-		if asn, err := strconv.ParseInt(cleaned, 10, 64); err == nil && security.ValidateDN42ASN(asn) == nil {
-			out[asn] = struct{}{}
+		for _, part := range strings.FieldsFunc(v, func(r rune) bool {
+			return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+		}) {
+			cleaned := strings.TrimSpace(strings.ToUpper(part))
+			cleaned = strings.TrimPrefix(cleaned, "AS")
+			if asn, err := strconv.ParseInt(cleaned, 10, 64); err == nil && security.ValidateDN42ASN(asn) == nil {
+				out[asn] = struct{}{}
+			}
 		}
 	case []any:
 		for _, item := range v {
 			collectASNs(item, out)
 		}
+	case map[string]any:
+		collectASNs(v["asn"], out)
+		collectASNs(v["aut-num"], out)
+		collectASNs(v["aut_num"], out)
+		collectASNs(v["number"], out)
 	}
 }

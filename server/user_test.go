@@ -1289,4 +1289,117 @@ func TestManualUserOAuthBindAndDirectLogin(t *testing.T) {
 	if splitAReloaded.OAuthProvider != "" || splitBReloaded.OAuthProvider != "" {
 		t.Fatalf("ambiguous multi-owner ASNs must not auto-link either user: a=%+v b=%+v", splitAReloaded, splitBReloaded)
 	}
+
+	// 4. 通过 Registry E-Mail 绑定 ASN 的既有账号, 首次使用 Kioubit OAuth 登录时应直接登录到原账号而非新建账号.
+	registerAndVerifyUser(t, srv, mailCap, "email_bound_user", "Password123!", "emailbound@dn42.example")
+	emailBoundUser, err := srv.db.GetUserByUsername("email_bound_user")
+	if err != nil {
+		t.Fatalf("failed to load email_bound_user: %v", err)
+	}
+	if err := srv.db.UpsertUserASN(&database.UserASN{
+		UserID:     emailBoundUser.ID,
+		ASN:        4242423401,
+		Mntner:     "EMAIL-MNT",
+		VerifiedBy: "email",
+	}); err != nil {
+		t.Fatalf("failed to bind ASN via email: %v", err)
+	}
+	stub.info = &auth.OAuthUserInfo{
+		Provider: auth.ProviderKioubit,
+		Sub:      "kioubit--email--owner-04",
+		Username: "email_oauth_new",
+		Mntner:   "EMAIL-MNT",
+		ASNs:     []int64{4242423401},
+	}
+	beforeEmailLogin, _ := srv.db.ListUsers()
+	code, emailOAuthResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/oauthLogin", "", map[string]any{
+		"code":  "oauth--login--email--04",
+		"state": "oauth--state--email--04",
+	})
+	if code != http.StatusOK || !emailOAuthResp.Success {
+		t.Fatalf("oauthLogin for email_bound_user failed: code=%d resp=%+v", code, emailOAuthResp)
+	}
+	afterEmailLogin, _ := srv.db.ListUsers()
+	if len(afterEmailLogin) != len(beforeEmailLogin) {
+		t.Fatalf("expected no duplicate user created for email-bound user, before=%d after=%d", len(beforeEmailLogin), len(afterEmailLogin))
+	}
+	emailOAuthToken := emailOAuthResp.Data.(map[string]any)["token"].(string)
+	code, emailInfoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", emailOAuthToken, nil)
+	if code != http.StatusOK || int64(emailInfoResp.Data.(map[string]any)["userId"].(float64)) != emailBoundUser.ID ||
+		emailInfoResp.Data.(map[string]any)["oauthProvider"] != auth.ProviderKioubit {
+		t.Fatalf("expected oauthLogin to sign into email_bound_user (id=%d), got code=%d resp=%+v", emailBoundUser.ID, code, emailInfoResp)
+	}
+
+	// 5. 若历史曾因未关联产生过无 ASN/无 Peer 的重复 OAuth 空壳账号, 再次使用 Kioubit OAuth 登录应自动回收空壳并登录到原 ASN 持有者账号.
+	registerAndVerifyUser(t, srv, mailCap, "real_asn_owner", "Password123!", "realowner@dn42.example")
+	realOwner, _ := srv.db.GetUserByUsername("real_asn_owner")
+	_ = srv.db.UpsertUserASN(&database.UserASN{
+		UserID:     realOwner.ID,
+		ASN:        4242423501,
+		Mntner:     "REAL-MNT",
+		VerifiedBy: "pgp",
+	})
+	placeholderHash, _ := auth.GenerateRandomPlaceholderHash()
+	shellUser, err := srv.db.CreateOAuthUser(&database.User{
+		Username:      "orphan_oauth_shell",
+		PasswordHash:  placeholderHash,
+		Role:          string(auth.RoleUser),
+		OAuthProvider: auth.ProviderKioubit,
+		OAuthSub:      "kioubit--shell--sub-05",
+		Creator:       "oauth",
+	})
+	if err != nil {
+		t.Fatalf("failed to seed empty oauth shell: %v", err)
+	}
+	stub.info = &auth.OAuthUserInfo{
+		Provider: auth.ProviderKioubit,
+		Sub:      "kioubit--shell--sub-05",
+		Username: "orphan_oauth_shell",
+		Mntner:   "REAL-MNT",
+		ASNs:     []int64{4242423501},
+	}
+	code, recoverResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/oauthLogin", "", map[string]any{
+		"code":  "oauth--login--recover--05",
+		"state": "oauth--state--recover--05",
+	})
+	if code != http.StatusOK || !recoverResp.Success {
+		t.Fatalf("oauthLogin recovery from empty shell failed: code=%d resp=%+v", code, recoverResp)
+	}
+	recoverToken := recoverResp.Data.(map[string]any)["token"].(string)
+	code, recoverInfo := doJSONRequest(t, srv, http.MethodGet, "/api/v1/user/getInfo", recoverToken, nil)
+	if code != http.StatusOK || int64(recoverInfo.Data.(map[string]any)["userId"].(float64)) != realOwner.ID {
+		t.Fatalf("expected recovery login to authenticate real_asn_owner (id=%d), got code=%d resp=%+v", realOwner.ID, code, recoverInfo)
+	}
+	if _, err := srv.db.GetUserByID(shellUser.ID); !errors.Is(err, database.ErrNotFound) {
+		t.Fatalf("expected empty duplicate shell user id=%d to be deleted, err=%v", shellUser.ID, err)
+	}
+	reloadedRealOwner, _ := srv.db.GetUserByID(realOwner.ID)
+	if reloadedRealOwner.OAuthProvider != auth.ProviderKioubit || reloadedRealOwner.OAuthSub != "kioubit--shell--sub-05" {
+		t.Fatalf("expected real_asn_owner linked with kioubit oauth, got %+v", reloadedRealOwner)
+	}
+
+	// 6. 同一 Kioubit 提供商下若外部 sub 变更 (如旧版 mntner 回退切换至正式 OIDC sub), 仍应直接登录既有 ASN 持有者并更新 sub 而不重复建号.
+	stub.info = &auth.OAuthUserInfo{
+		Provider: auth.ProviderKioubit,
+		Sub:      "kioubit--migrated--sub-06",
+		Username: "real_asn_owner_new",
+		Mntner:   "REAL-MNT",
+		ASNs:     []int64{4242423501},
+	}
+	beforeSubMigration, _ := srv.db.ListUsers()
+	code, migratedResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/oauthLogin", "", map[string]any{
+		"code":  "oauth--login--migrate--06",
+		"state": "oauth--state--migrate--06",
+	})
+	if code != http.StatusOK || !migratedResp.Success {
+		t.Fatalf("oauthLogin with updated sub failed: code=%d resp=%+v", code, migratedResp)
+	}
+	afterSubMigration, _ := srv.db.ListUsers()
+	if len(afterSubMigration) != len(beforeSubMigration) {
+		t.Fatalf("expected no duplicate user on sub migration, before=%d after=%d", len(beforeSubMigration), len(afterSubMigration))
+	}
+	reloadedRealOwner, _ = srv.db.GetUserByID(realOwner.ID)
+	if reloadedRealOwner.OAuthSub != "kioubit--migrated--sub-06" {
+		t.Fatalf("expected real_asn_owner oauth_sub updated, got %+v", reloadedRealOwner)
+	}
 }
