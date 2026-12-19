@@ -1,5 +1,5 @@
 # 多平台自动构建工作流 (GitHub Actions):
-# 每次推送或 PR 自动构建前端、执行 Go 静态检查与单元测试，并交叉编译打包
+# Linux 目标使用 ubuntu-latest，Windows 目标使用 windows-latest，并行构建前端并交叉编译打包
 # { Windows, Linux }.{ x86_64, x86, armv7, aarch64 } 全部目标架构产物.
 name: Build Multi-Arch
 
@@ -17,8 +17,8 @@ env:
   DIST_DIR: dist-artifacts
 
 jobs:
-  build:
-    name: Build & Package All Targets
+  build-linux:
+    name: Build Linux (x86_64, x86, armv7, aarch64)
     runs-on: ubuntu-latest
 
     steps:
@@ -54,13 +54,9 @@ jobs:
           go vet ./...
           go test -count=1 ./...
 
-      - name: Cross-compile and package target architectures
+      - name: Build and package Linux targets
         run: |
           set -euo pipefail
-
-          if ! command -v zip >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq zip
-          fi
 
           COMMIT_HASH="$(git rev-parse --short=7 HEAD 2>/dev/null || echo "unknown")"
           BUILD_TIME="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
@@ -70,40 +66,36 @@ jobs:
           rm -rf "${DIST_DIR}"
           mkdir -p "${DIST_DIR}"
 
-          # 目标矩阵: OS_LABEL|ARCH_LABEL|GOOS|GOARCH|GOARM|EXT|ARCHIVE_EXT
           TARGETS=(
-            "Linux|x86_64|linux|amd64|||.tar.gz"
-            "Linux|x86|linux|386|||.tar.gz"
-            "Linux|armv7|linux|arm|7||.tar.gz"
-            "Linux|aarch64|linux|arm64|||.tar.gz"
-            "Windows|x86_64|windows|amd64||.exe|.zip"
-            "Windows|x86|windows|386||.exe|.zip"
-            "Windows|armv7|windows|arm|7|.exe|.zip"
-            "Windows|aarch64|windows|arm64||.exe|.zip"
+            "x86_64|amd64|"
+            "x86|386|"
+            "armv7|arm|7"
+            "aarch64|arm64|"
           )
 
           for entry in "${TARGETS[@]}"; do
-            IFS='|' read -r OS_LABEL ARCH_LABEL TARGET_GOOS TARGET_GOARCH TARGET_GOARM BIN_EXT ARCHIVE_EXT <<< "${entry}"
-            PLATFORM_KEY="${TARGET_GOOS}/${TARGET_GOARCH}"
+            IFS='|' read -r ARCH_LABEL TARGET_GOARCH TARGET_GOARM <<< "${entry}"
+            PLATFORM_KEY="linux/${TARGET_GOARCH}"
 
             if ! printf '%s\n' "${SUPPORTED_PLATFORMS}" | grep -qx "${PLATFORM_KEY}"; then
-              echo "::warning::Skipping ${OS_LABEL}.${ARCH_LABEL} (${PLATFORM_KEY}): unsupported by $(go version)."
+              echo "::warning::Skipping Linux.${ARCH_LABEL} (${PLATFORM_KEY}): unsupported by $(go version)."
               continue
             fi
 
-            STAGE_DIR="out/${OS_LABEL}/${ARCH_LABEL}"
+            STAGE_DIR="out/Linux/${ARCH_LABEL}"
             rm -rf "${STAGE_DIR}"
             mkdir -p "${STAGE_DIR}"
 
-            echo "==> Building ${OS_LABEL}.${ARCH_LABEL} (${PLATFORM_KEY}${TARGET_GOARM:+/v${TARGET_GOARM}})..."
+            echo "==> Building Linux.${ARCH_LABEL} (${PLATFORM_KEY}${TARGET_GOARM:+/v${TARGET_GOARM}})..."
             if [[ -n "${TARGET_GOARM}" ]]; then
-              CGO_ENABLED=0 GOOS="${TARGET_GOOS}" GOARCH="${TARGET_GOARCH}" GOARM="${TARGET_GOARM}" \
-                go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/${BINARY_NAME}${BIN_EXT}" .
+              CGO_ENABLED=0 GOOS=linux GOARCH="${TARGET_GOARCH}" GOARM="${TARGET_GOARM}" \
+                go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/${BINARY_NAME}" .
             else
-              CGO_ENABLED=0 GOOS="${TARGET_GOOS}" GOARCH="${TARGET_GOARCH}" \
-                go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/${BINARY_NAME}${BIN_EXT}" .
+              CGO_ENABLED=0 GOOS=linux GOARCH="${TARGET_GOARCH}" \
+                go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/${BINARY_NAME}" .
             fi
 
+            chmod +x "${STAGE_DIR}/${BINARY_NAME}"
             if [[ -f config.example.json ]]; then
               cp config.example.json "${STAGE_DIR}/config.example.json"
             fi
@@ -111,22 +103,132 @@ jobs:
               cp -R template "${STAGE_DIR}/template"
             fi
 
-            ARCHIVE_FILE="${DIST_DIR}/${BINARY_NAME}-${OS_LABEL}-${ARCH_LABEL}${ARCHIVE_EXT}"
-            if [[ "${ARCHIVE_EXT}" == ".zip" ]]; then
-              (cd "${STAGE_DIR}" && zip -q -r "${OLDPWD}/${ARCHIVE_FILE}" .)
-            else
-              chmod +x "${STAGE_DIR}/${BINARY_NAME}${BIN_EXT}"
-              tar -czf "${ARCHIVE_FILE}" -C "${STAGE_DIR}" .
-            fi
+            ARCHIVE_FILE="${DIST_DIR}/${BINARY_NAME}-Linux-${ARCH_LABEL}.tar.gz"
+            tar -czf "${ARCHIVE_FILE}" -C "${STAGE_DIR}" .
           done
 
-          (cd "${DIST_DIR}" && sha256sum * > SHA256SUMS.txt)
+          (cd "${DIST_DIR}" && sha256sum * > SHA256SUMS-Linux.txt)
           ls -lh "${DIST_DIR}"
-          cat "${DIST_DIR}/SHA256SUMS.txt"
+          cat "${DIST_DIR}/SHA256SUMS-Linux.txt"
 
-      - name: Upload build artifacts
+      - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dn42-autopeer-multi-arch
+          name: dn42-autopeer-Linux
+          path: ${{ env.DIST_DIR }}/*
+          retention-days: 14
+
+  build-windows:
+    name: Build Windows (x86_64, x86, armv7, aarch64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Vue3 frontend and stage into web/dist
+        run: |
+          $ErrorActionPreference = "Stop"
+          npm ci --prefix frontend
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+          npm run build --prefix frontend
+          if ($LASTEXITCODE -ne 0) { throw "npm run build failed" }
+          if (-not (Test-Path "frontend/dist")) { throw "frontend/dist not found" }
+          if (Test-Path "web/dist") { Remove-Item -Recurse -Force "web/dist" }
+          Move-Item -Path "frontend/dist" -Destination "web/dist"
+
+      - name: Run Go vet
+        run: |
+          $ErrorActionPreference = "Stop"
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
+
+      - name: Build and package Windows targets
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $commitHash = (git rev-parse --short=7 HEAD 2>$null)
+          if (-not $commitHash) { $commitHash = "unknown" }
+          $buildTime = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $ldflags = "-s -w -X main.BuildTime=$buildTime -X main.CommitHash=$commitHash"
+          $supportedPlatforms = @(go tool dist list)
+          $goVersion = (go version)
+
+          if (Test-Path $env:DIST_DIR) { Remove-Item -Recurse -Force $env:DIST_DIR }
+          New-Item -ItemType Directory -Force -Path $env:DIST_DIR | Out-Null
+
+          $targets = @(
+            @{ ArchLabel = "x86_64";  GoArch = "amd64"; GoArm = "" },
+            @{ ArchLabel = "x86";     GoArch = "386";   GoArm = "" },
+            @{ ArchLabel = "armv7";   GoArch = "arm";   GoArm = "7" },
+            @{ ArchLabel = "aarch64"; GoArch = "arm64"; GoArm = "" }
+          )
+
+          foreach ($t in $targets) {
+            $platformKey = "windows/$($t.GoArch)"
+            if ($supportedPlatforms -notcontains $platformKey) {
+              Write-Host "::warning::Skipping Windows.$($t.ArchLabel) ($platformKey): unsupported by $goVersion."
+              continue
+            }
+
+            $stageDir = Join-Path "out" (Join-Path "Windows" $t.ArchLabel)
+            if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
+            New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+            Write-Host "==> Building Windows.$($t.ArchLabel) ($platformKey)..."
+            $env:CGO_ENABLED = "0"
+            $env:GOOS = "windows"
+            $env:GOARCH = $t.GoArch
+            if ($t.GoArm -ne "") {
+              $env:GOARM = $t.GoArm
+            } else {
+              Remove-Item Env:GOARM -ErrorAction SilentlyContinue
+            }
+
+            $binPath = Join-Path $stageDir "$($env:BINARY_NAME).exe"
+            go build -trimpath -ldflags $ldflags -o $binPath .
+            if ($LASTEXITCODE -ne 0) { throw "go build failed for Windows.$($t.ArchLabel)" }
+
+            if (Test-Path "config.example.json") {
+              Copy-Item "config.example.json" (Join-Path $stageDir "config.example.json")
+            }
+            if (Test-Path "template") {
+              Copy-Item -Recurse "template" (Join-Path $stageDir "template")
+            }
+
+            $archivePath = Join-Path $env:DIST_DIR "$($env:BINARY_NAME)-Windows-$($t.ArchLabel).zip"
+            Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $archivePath -Force
+          }
+
+          $sumLines = Get-ChildItem -Path $env:DIST_DIR -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          Set-Content -Path (Join-Path $env:DIST_DIR "SHA256SUMS-Windows.txt") -Value $sumLines -Encoding ascii
+          Get-ChildItem -Path $env:DIST_DIR
+          Get-Content (Join-Path $env:DIST_DIR "SHA256SUMS-Windows.txt")
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Windows
           path: ${{ env.DIST_DIR }}/*
           retention-days: 14
