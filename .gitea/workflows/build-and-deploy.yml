@@ -110,8 +110,17 @@ jobs:
 
           cd "${REMOTE_DIR}"
 
-          # 使用 --unlink-first 避免覆盖正在运行的二进制时出现 Text file busy.
-          tar --unlink-first -xzf "${ARCHIVE_NAME}" -C "${REMOTE_DIR}"
+          # 若原有 template 目录非空，先备份至 template.bak.<datetime> 再解压新版本.
+          if [[ -d "${REMOTE_DIR}/template" && -n "$(ls -A "${REMOTE_DIR}/template" 2>/dev/null)" ]]; then
+            BACKUP_TS="$(date +%Y%m%d_%H%M%S)"
+            BACKUP_DIR="${REMOTE_DIR}/template.bak.${BACKUP_TS}"
+            echo "==> Backing up existing template directory to ${BACKUP_DIR}..."
+            mv "${REMOTE_DIR}/template" "${BACKUP_DIR}"
+          fi
+
+          # 仅先 unlink 正在运行的旧二进制文件 (避免 Text file busy), 不对 tar 使用 --unlink-first 以免非空目录报错.
+          rm -f "./${BINARY_NAME}"
+          tar -xzf "${ARCHIVE_NAME}" -C "${REMOTE_DIR}"
           rm -f "${ARCHIVE_NAME}"
 
           chmod +x "./${BINARY_NAME}"
