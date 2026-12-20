@@ -28,7 +28,7 @@ var SoftwareInfo = SoftwareInfoStr{
 	Developer:    "MadobiNanami",
 	BuildVer:     1,
 	Notes:        "An automatically peering system for DN42 network",
-	BuildType:    "debug",
+	BuildType:    "release",
 	ServerHoster: "Server Hoster",
 	BuildTime:    "unknown",
 	CommitHash:   "dev",
