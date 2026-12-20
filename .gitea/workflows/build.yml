@@ -1,14 +1,8 @@
-# 多平台自动构建工作流 (Gitea Actions 镜像):
+# 多平台构建工作流 (Gitea Actions 镜像，仅手动触发，不在 push/PR 时自动运行):
 # Linux 目标使用 ubuntu-latest，Windows 目标使用 windows-latest，并使用 Gitea 兼容的 upload-artifact@v3.
 name: Build Multi-Arch
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 env:
