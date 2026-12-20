@@ -1,13 +1,9 @@
-# 多平台构建工作流 (Gitea Actions 镜像，仅手动触发，不在 push/PR 时自动运行):
-# Linux 目标使用 ubuntu-latest，Windows 目标使用 windows-latest，并使用 Gitea 兼容的 upload-artifact@v3.
+# 多平台与 Docker 镜像构建工作流 (Gitea Actions 镜像，仅手动触发，不在 push/PR 时自动运行):
+# 直接调用根目录 build_Linux.sh、build_Windows.sh 与 build_Docker.sh，使用 Gitea 兼容的 upload-artifact@v3.
 name: Build Multi-Arch
 
 on:
   workflow_dispatch:
-
-env:
-  BINARY_NAME: dn42-autopeer
-  DIST_DIR: dist-artifacts
 
 jobs:
   build-linux:
@@ -33,90 +29,22 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build Vue3 frontend and stage into web/dist
-        run: |
-          set -euo pipefail
-          npm ci --prefix frontend
-          npm run build --prefix frontend
-          test -d frontend/dist
-          rm -rf web/dist
-          mv frontend/dist web/dist
-
-      - name: Run Go vet and unit tests
-        run: |
-          go vet ./...
-          go test -count=1 ./...
-
-      - name: Build and package Linux targets
-        run: |
-          set -euo pipefail
-
-          COMMIT_HASH="$(git rev-parse --short=7 HEAD 2>/dev/null || echo "unknown")"
-          BUILD_TIME="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-          LDFLAGS="-s -w -X main.BuildTime=${BUILD_TIME} -X main.CommitHash=${COMMIT_HASH}"
-          SUPPORTED_PLATFORMS="$(go tool dist list)"
-
-          rm -rf "${DIST_DIR}"
-          mkdir -p "${DIST_DIR}"
-
-          TARGETS=(
-            "x86_64|amd64|"
-            "x86|386|"
-            "armv7|arm|7"
-            "aarch64|arm64|"
-          )
-
-          for entry in "${TARGETS[@]}"; do
-            IFS='|' read -r ARCH_LABEL TARGET_GOARCH TARGET_GOARM <<< "${entry}"
-            PLATFORM_KEY="linux/${TARGET_GOARCH}"
-
-            if ! printf '%s\n' "${SUPPORTED_PLATFORMS}" | grep -qx "${PLATFORM_KEY}"; then
-              echo "::warning::Skipping Linux.${ARCH_LABEL} (${PLATFORM_KEY}): unsupported by $(go version)."
-              continue
-            fi
-
-            STAGE_DIR="out/Linux/${ARCH_LABEL}"
-            rm -rf "${STAGE_DIR}"
-            mkdir -p "${STAGE_DIR}"
-
-            echo "==> Building Linux.${ARCH_LABEL} (${PLATFORM_KEY}${TARGET_GOARM:+/v${TARGET_GOARM}})..."
-            if [[ -n "${TARGET_GOARM}" ]]; then
-              CGO_ENABLED=0 GOOS=linux GOARCH="${TARGET_GOARCH}" GOARM="${TARGET_GOARM}" \
-                go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/${BINARY_NAME}" .
-            else
-              CGO_ENABLED=0 GOOS=linux GOARCH="${TARGET_GOARCH}" \
-                go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/${BINARY_NAME}" .
-            fi
-
-            chmod +x "${STAGE_DIR}/${BINARY_NAME}"
-            if [[ -f config.example.json ]]; then
-              cp config.example.json "${STAGE_DIR}/config.example.json"
-            fi
-            if [[ -d template ]]; then
-              cp -R template "${STAGE_DIR}/template"
-            fi
-
-            ARCHIVE_FILE="${DIST_DIR}/${BINARY_NAME}-Linux-${ARCH_LABEL}.tar.gz"
-            tar -czf "${ARCHIVE_FILE}" -C "${STAGE_DIR}" .
-          done
-
-          (cd "${DIST_DIR}" && sha256sum * > SHA256SUMS-Linux.txt)
-          ls -lh "${DIST_DIR}"
-          cat "${DIST_DIR}/SHA256SUMS-Linux.txt"
+      - name: Build and test Linux targets
+        env:
+          RUN_TESTS: "1"
+          DIST_DIR: dist-artifacts
+        run: bash ./build_Linux.sh
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v3
         with:
           name: dn42-autopeer-Linux
-          path: ${{ env.DIST_DIR }}/*
+          path: dist-artifacts/*
           retention-days: 14
 
   build-windows:
     name: Build Windows (x86_64, x86, armv7, aarch64)
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
 
     steps:
       - name: Checkout repository
@@ -137,91 +65,51 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build Vue3 frontend and stage into web/dist
-        run: |
-          $ErrorActionPreference = "Stop"
-          npm ci --prefix frontend
-          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
-          npm run build --prefix frontend
-          if ($LASTEXITCODE -ne 0) { throw "npm run build failed" }
-          if (-not (Test-Path "frontend/dist")) { throw "frontend/dist not found" }
-          if (Test-Path "web/dist") { Remove-Item -Recurse -Force "web/dist" }
-          Move-Item -Path "frontend/dist" -Destination "web/dist"
-
-      - name: Run Go vet
-        run: |
-          $ErrorActionPreference = "Stop"
-          go vet ./...
-          if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
-
-      - name: Build and package Windows targets
-        run: |
-          $ErrorActionPreference = "Stop"
-
-          $commitHash = (git rev-parse --short=7 HEAD 2>$null)
-          if (-not $commitHash) { $commitHash = "unknown" }
-          $buildTime = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-          $ldflags = "-s -w -X main.BuildTime=$buildTime -X main.CommitHash=$commitHash"
-          $supportedPlatforms = @(go tool dist list)
-          $goVersion = (go version)
-
-          if (Test-Path $env:DIST_DIR) { Remove-Item -Recurse -Force $env:DIST_DIR }
-          New-Item -ItemType Directory -Force -Path $env:DIST_DIR | Out-Null
-
-          $targets = @(
-            @{ ArchLabel = "x86_64";  GoArch = "amd64"; GoArm = "" },
-            @{ ArchLabel = "x86";     GoArch = "386";   GoArm = "" },
-            @{ ArchLabel = "armv7";   GoArch = "arm";   GoArm = "7" },
-            @{ ArchLabel = "aarch64"; GoArch = "arm64"; GoArm = "" }
-          )
-
-          foreach ($t in $targets) {
-            $platformKey = "windows/$($t.GoArch)"
-            if ($supportedPlatforms -notcontains $platformKey) {
-              Write-Host "::warning::Skipping Windows.$($t.ArchLabel) ($platformKey): unsupported by $goVersion."
-              continue
-            }
-
-            $stageDir = Join-Path "out" (Join-Path "Windows" $t.ArchLabel)
-            if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
-            New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-
-            Write-Host "==> Building Windows.$($t.ArchLabel) ($platformKey)..."
-            $env:CGO_ENABLED = "0"
-            $env:GOOS = "windows"
-            $env:GOARCH = $t.GoArch
-            if ($t.GoArm -ne "") {
-              $env:GOARM = $t.GoArm
-            } else {
-              Remove-Item Env:GOARM -ErrorAction SilentlyContinue
-            }
-
-            $binPath = Join-Path $stageDir "$($env:BINARY_NAME).exe"
-            go build -trimpath -ldflags $ldflags -o $binPath .
-            if ($LASTEXITCODE -ne 0) { throw "go build failed for Windows.$($t.ArchLabel)" }
-
-            if (Test-Path "config.example.json") {
-              Copy-Item "config.example.json" (Join-Path $stageDir "config.example.json")
-            }
-            if (Test-Path "template") {
-              Copy-Item -Recurse "template" (Join-Path $stageDir "template")
-            }
-
-            $archivePath = Join-Path $env:DIST_DIR "$($env:BINARY_NAME)-Windows-$($t.ArchLabel).zip"
-            Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $archivePath -Force
-          }
-
-          $sumLines = Get-ChildItem -Path $env:DIST_DIR -File | Sort-Object Name | ForEach-Object {
-            $hash = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          }
-          Set-Content -Path (Join-Path $env:DIST_DIR "SHA256SUMS-Windows.txt") -Value $sumLines -Encoding ascii
-          Get-ChildItem -Path $env:DIST_DIR
-          Get-Content (Join-Path $env:DIST_DIR "SHA256SUMS-Windows.txt")
+      - name: Build Windows targets
+        shell: bash
+        env:
+          RUN_VET: "1"
+          DIST_DIR: dist-artifacts
+        run: bash ./build_Windows.sh
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v3
         with:
           name: dn42-autopeer-Windows
-          path: ${{ env.DIST_DIR }}/*
+          path: dist-artifacts/*
+          retention-days: 14
+
+  build-docker:
+    name: Build Docker Images (Linux x86_64, x86, armv7, aarch64)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build and package Docker images
+        env:
+          DIST_DIR: dist-artifacts
+        run: bash ./build_Docker.sh
+
+      - name: Upload Docker image archives
+        uses: actions/upload-artifact@v3
+        with:
+          name: dn42-autopeer-Docker
+          path: dist-artifacts/*
           retention-days: 14

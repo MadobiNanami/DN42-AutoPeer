@@ -1,0 +1,13 @@
+.git
+.github
+.gitea
+frontend/node_modules
+frontend/dist
+out
+dist
+dist-artifacts
+dist-release
+userdata
+config.json
+*.tar.gz
+*.zip

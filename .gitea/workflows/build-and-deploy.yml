@@ -50,11 +50,6 @@ jobs:
       - name: Build project (frontend + Linux x86-64 binary)
         run: bash ./build_Linux_x86-64.sh
 
-      - name: Run Go vet and unit tests
-        run: |
-          go vet ./...
-          go test -count=1 ./...
-
       - name: Package release archive
         run: |
           set -euo pipefail

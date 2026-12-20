@@ -1,6 +1,6 @@
 # 手动发版工作流 (Gitea Actions 镜像):
-# Linux 目标使用 ubuntu-latest，Windows 目标使用 windows-latest 并行构建 (使用 Gitea 兼容的 artifact@v3)；
-# 全部构建与校验通过后按 Ver.{Version}.{BuildType}.{CommitHash} 标题与 What's Changed 自动发布 Release.
+# 直接调用根目录 build_Linux.sh、build_Windows.sh 与 build_Docker.sh 并行构建 (使用 Gitea 兼容的 artifact@v3)，
+# 全部完成后按 Ver.{Version}.{BuildType}.{CommitHash} 标题与 What's Changed 自动发布 Release.
 name: Build and Publish Release
 
 on:
@@ -19,10 +19,6 @@ on:
 
 permissions:
   contents: write
-
-env:
-  BINARY_NAME: dn42-autopeer
-  DIST_DIR: dist-release
 
 jobs:
   prepare:
@@ -110,91 +106,27 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build Vue3 frontend and stage into web/dist
-        run: |
-          set -euo pipefail
-          npm ci --prefix frontend
-          npm run build --prefix frontend
-          test -d frontend/dist
-          rm -rf web/dist
-          mv frontend/dist web/dist
-
-      - name: Run Go vet and unit tests
-        run: |
-          go vet ./...
-          go test -count=1 ./...
-
-      - name: Build and package Linux targets
+      - name: Build and test Linux targets
         env:
-          VERSION: ${{ needs.prepare.outputs.version }}
+          RUN_TESTS: "1"
+          WRITE_CHECKSUMS: "0"
+          VERSION_TAG: Ver.${{ needs.prepare.outputs.version }}
           COMMIT_HASH: ${{ needs.prepare.outputs.commit_hash }}
           BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
-        run: |
-          set -euo pipefail
-
-          LDFLAGS="-s -w -X main.BuildTime=${BUILD_TIME} -X main.CommitHash=${COMMIT_HASH}"
-          SUPPORTED_PLATFORMS="$(go tool dist list)"
-
-          rm -rf "${DIST_DIR}"
-          mkdir -p "${DIST_DIR}"
-
-          TARGETS=(
-            "x86_64|amd64|"
-            "x86|386|"
-            "armv7|arm|7"
-            "aarch64|arm64|"
-          )
-
-          for entry in "${TARGETS[@]}"; do
-            IFS='|' read -r ARCH_LABEL TARGET_GOARCH TARGET_GOARM <<< "${entry}"
-            PLATFORM_KEY="linux/${TARGET_GOARCH}"
-
-            if ! printf '%s\n' "${SUPPORTED_PLATFORMS}" | grep -qx "${PLATFORM_KEY}"; then
-              echo "::warning::Skipping Linux.${ARCH_LABEL} (${PLATFORM_KEY}): unsupported by $(go version)."
-              continue
-            fi
-
-            STAGE_DIR="out/Linux/${ARCH_LABEL}"
-            rm -rf "${STAGE_DIR}"
-            mkdir -p "${STAGE_DIR}"
-
-            echo "==> Building Linux.${ARCH_LABEL} (${PLATFORM_KEY}${TARGET_GOARM:+/v${TARGET_GOARM}})..."
-            if [[ -n "${TARGET_GOARM}" ]]; then
-              CGO_ENABLED=0 GOOS=linux GOARCH="${TARGET_GOARCH}" GOARM="${TARGET_GOARM}" \
-                go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/${BINARY_NAME}" .
-            else
-              CGO_ENABLED=0 GOOS=linux GOARCH="${TARGET_GOARCH}" \
-                go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/${BINARY_NAME}" .
-            fi
-
-            chmod +x "${STAGE_DIR}/${BINARY_NAME}"
-            if [[ -f config.example.json ]]; then
-              cp config.example.json "${STAGE_DIR}/config.example.json"
-            fi
-            if [[ -d template ]]; then
-              cp -R template "${STAGE_DIR}/template"
-            fi
-
-            ARCHIVE_FILE="${DIST_DIR}/${BINARY_NAME}-Ver.${VERSION}-Linux-${ARCH_LABEL}.tar.gz"
-            tar -czf "${ARCHIVE_FILE}" -C "${STAGE_DIR}" .
-          done
-
-          ls -lh "${DIST_DIR}"
+          DIST_DIR: dist-release
+        run: bash ./build_Linux.sh
 
       - name: Upload Linux release archives
         uses: actions/upload-artifact@v3
         with:
           name: release-archives-Linux
-          path: ${{ env.DIST_DIR }}/*
+          path: dist-release/*
           retention-days: 1
 
   build-windows:
     name: Build Windows (x86_64, x86, armv7, aarch64)
     needs: prepare
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
 
     steps:
       - name: Checkout repository
@@ -215,93 +147,68 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build Vue3 frontend and stage into web/dist
-        run: |
-          $ErrorActionPreference = "Stop"
-          npm ci --prefix frontend
-          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
-          npm run build --prefix frontend
-          if ($LASTEXITCODE -ne 0) { throw "npm run build failed" }
-          if (-not (Test-Path "frontend/dist")) { throw "frontend/dist not found" }
-          if (Test-Path "web/dist") { Remove-Item -Recurse -Force "web/dist" }
-          Move-Item -Path "frontend/dist" -Destination "web/dist"
-
-      - name: Run Go vet
-        run: |
-          $ErrorActionPreference = "Stop"
-          go vet ./...
-          if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
-
-      - name: Build and package Windows targets
+      - name: Build Windows targets
+        shell: bash
         env:
-          VERSION: ${{ needs.prepare.outputs.version }}
+          RUN_VET: "1"
+          WRITE_CHECKSUMS: "0"
+          VERSION_TAG: Ver.${{ needs.prepare.outputs.version }}
           COMMIT_HASH: ${{ needs.prepare.outputs.commit_hash }}
           BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
-        run: |
-          $ErrorActionPreference = "Stop"
-
-          $ldflags = "-s -w -X main.BuildTime=$($env:BUILD_TIME) -X main.CommitHash=$($env:COMMIT_HASH)"
-          $supportedPlatforms = @(go tool dist list)
-          $goVersion = (go version)
-
-          if (Test-Path $env:DIST_DIR) { Remove-Item -Recurse -Force $env:DIST_DIR }
-          New-Item -ItemType Directory -Force -Path $env:DIST_DIR | Out-Null
-
-          $targets = @(
-            @{ ArchLabel = "x86_64";  GoArch = "amd64"; GoArm = "" },
-            @{ ArchLabel = "x86";     GoArch = "386";   GoArm = "" },
-            @{ ArchLabel = "armv7";   GoArch = "arm";   GoArm = "7" },
-            @{ ArchLabel = "aarch64"; GoArch = "arm64"; GoArm = "" }
-          )
-
-          foreach ($t in $targets) {
-            $platformKey = "windows/$($t.GoArch)"
-            if ($supportedPlatforms -notcontains $platformKey) {
-              Write-Host "::warning::Skipping Windows.$($t.ArchLabel) ($platformKey): unsupported by $goVersion."
-              continue
-            }
-
-            $stageDir = Join-Path "out" (Join-Path "Windows" $t.ArchLabel)
-            if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
-            New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-
-            Write-Host "==> Building Windows.$($t.ArchLabel) ($platformKey)..."
-            $env:CGO_ENABLED = "0"
-            $env:GOOS = "windows"
-            $env:GOARCH = $t.GoArch
-            if ($t.GoArm -ne "") {
-              $env:GOARM = $t.GoArm
-            } else {
-              Remove-Item Env:GOARM -ErrorAction SilentlyContinue
-            }
-
-            $binPath = Join-Path $stageDir "$($env:BINARY_NAME).exe"
-            go build -trimpath -ldflags $ldflags -o $binPath .
-            if ($LASTEXITCODE -ne 0) { throw "go build failed for Windows.$($t.ArchLabel)" }
-
-            if (Test-Path "config.example.json") {
-              Copy-Item "config.example.json" (Join-Path $stageDir "config.example.json")
-            }
-            if (Test-Path "template") {
-              Copy-Item -Recurse "template" (Join-Path $stageDir "template")
-            }
-
-            $archivePath = Join-Path $env:DIST_DIR "$($env:BINARY_NAME)-Ver.$($env:VERSION)-Windows-$($t.ArchLabel).zip"
-            Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $archivePath -Force
-          }
-
-          Get-ChildItem -Path $env:DIST_DIR
+          DIST_DIR: dist-release
+        run: bash ./build_Windows.sh
 
       - name: Upload Windows release archives
         uses: actions/upload-artifact@v3
         with:
           name: release-archives-Windows
-          path: ${{ env.DIST_DIR }}/*
+          path: dist-release/*
+          retention-days: 1
+
+  build-docker:
+    name: Build Docker Images (Linux x86_64, x86, armv7, aarch64)
+    needs: prepare
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build and package Docker images
+        env:
+          WRITE_CHECKSUMS: "0"
+          VERSION_TAG: Ver.${{ needs.prepare.outputs.version }}
+          IMAGE_TAG: ${{ needs.prepare.outputs.tag_name }}
+          COMMIT_HASH: ${{ needs.prepare.outputs.commit_hash }}
+          BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+          DIST_DIR: dist-release
+        run: bash ./build_Docker.sh
+
+      - name: Upload Docker release archives
+        uses: actions/upload-artifact@v3
+        with:
+          name: release-archives-Docker
+          path: dist-release/*
           retention-days: 1
 
   publish-release:
     name: Publish Release
-    needs: [prepare, build-linux, build-windows]
+    needs: [prepare, build-linux, build-windows, build-docker]
     runs-on: ubuntu-latest
 
     steps:
@@ -314,13 +221,19 @@ jobs:
         uses: actions/download-artifact@v3
         with:
           name: release-archives-Linux
-          path: ${{ env.DIST_DIR }}
+          path: dist-release
 
       - name: Download Windows release archives
         uses: actions/download-artifact@v3
         with:
           name: release-archives-Windows
-          path: ${{ env.DIST_DIR }}
+          path: dist-release
+
+      - name: Download Docker release archives
+        uses: actions/download-artifact@v3
+        with:
+          name: release-archives-Docker
+          path: dist-release
 
       - name: Generate unified SHA256SUMS and What's Changed notes
         env:
@@ -329,9 +242,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          (cd "${DIST_DIR}" && sha256sum * > SHA256SUMS.txt)
-          ls -lh "${DIST_DIR}"
-          cat "${DIST_DIR}/SHA256SUMS.txt"
+          (cd dist-release && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist-release
+          cat dist-release/SHA256SUMS.txt
 
           git fetch --tags --force 2>/dev/null || true
           git config --local core.abbrev 7
@@ -464,7 +377,7 @@ jobs:
           UPLOAD_URL_RAW="$(jq -r '.upload_url // empty' "${RELEASE_RESP}")"
           UPLOAD_BASE="${UPLOAD_URL_RAW%%\{*}"
 
-          for FILE in "${DIST_DIR}"/*; do
+          for FILE in dist-release/*; do
             [[ -f "${FILE}" ]] || continue
             FILENAME="$(basename "${FILE}")"
 

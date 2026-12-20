@@ -49,4 +49,7 @@ frontend/dist/
 frontend/SKILL.md
 web/dist/
 out/
+dist/
+dist-artifacts/
+dist-release/
 
