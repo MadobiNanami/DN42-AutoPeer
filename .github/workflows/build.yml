@@ -41,11 +41,44 @@ jobs:
           DIST_DIR: dist-artifacts
         run: bash ./build_Linux.sh
 
-      - name: Upload Linux artifacts
+      - name: Upload Linux x86_64 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dn42-autopeer-Linux
-          path: dist-artifacts/*
+          name: dn42-autopeer-Linux-x86_64
+          path: dist-artifacts/dn42-autopeer-Linux-x86_64.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Linux x86 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Linux-x86
+          path: dist-artifacts/dn42-autopeer-Linux-x86.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Linux armv7 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Linux-armv7
+          path: dist-artifacts/dn42-autopeer-Linux-armv7.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Linux aarch64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Linux-aarch64
+          path: dist-artifacts/dn42-autopeer-Linux-aarch64.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Linux SHA256SUMS
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Linux-SHA256SUMS
+          path: dist-artifacts/SHA256SUMS-Linux.txt
+          if-no-files-found: ignore
           retention-days: 14
 
   build-windows:
@@ -78,11 +111,44 @@ jobs:
           DIST_DIR: dist-artifacts
         run: bash ./build_Windows.sh
 
-      - name: Upload Windows artifacts
+      - name: Upload Windows x86_64 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dn42-autopeer-Windows
-          path: dist-artifacts/*
+          name: dn42-autopeer-Windows-x86_64
+          path: dist-artifacts/dn42-autopeer-Windows-x86_64.zip
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Windows x86 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Windows-x86
+          path: dist-artifacts/dn42-autopeer-Windows-x86.zip
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Windows armv7 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Windows-armv7
+          path: dist-artifacts/dn42-autopeer-Windows-armv7.zip
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Windows aarch64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Windows-aarch64
+          path: dist-artifacts/dn42-autopeer-Windows-aarch64.zip
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Windows SHA256SUMS
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Windows-SHA256SUMS
+          path: dist-artifacts/SHA256SUMS-Windows.txt
+          if-no-files-found: ignore
           retention-days: 14
 
   build-docker:
@@ -113,9 +179,42 @@ jobs:
           DIST_DIR: dist-artifacts
         run: bash ./build_Docker.sh
 
-      - name: Upload Docker image archives
+      - name: Upload Docker Linux x86_64 image
         uses: actions/upload-artifact@v4
         with:
-          name: dn42-autopeer-Docker
-          path: dist-artifacts/*
+          name: dn42-autopeer-Docker-Linux-x86_64
+          path: dist-artifacts/dn42-autopeer-Docker-Linux-x86_64.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Docker Linux x86 image
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Docker-Linux-x86
+          path: dist-artifacts/dn42-autopeer-Docker-Linux-x86.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Docker Linux armv7 image
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Docker-Linux-armv7
+          path: dist-artifacts/dn42-autopeer-Docker-Linux-armv7.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Docker Linux aarch64 image
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Docker-Linux-aarch64
+          path: dist-artifacts/dn42-autopeer-Docker-Linux-aarch64.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Docker SHA256SUMS
+        uses: actions/upload-artifact@v4
+        with:
+          name: dn42-autopeer-Docker-SHA256SUMS
+          path: dist-artifacts/SHA256SUMS-Docker.txt
+          if-no-files-found: ignore
           retention-days: 14

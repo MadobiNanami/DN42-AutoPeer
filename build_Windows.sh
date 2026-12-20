@@ -14,6 +14,7 @@ VERSION_TAG="${VERSION_TAG:-}"
 RUN_VET="${RUN_VET:-0}"
 SKIP_FRONTEND="${SKIP_FRONTEND:-0}"
 WRITE_CHECKSUMS="${WRITE_CHECKSUMS:-1}"
+TARGET_ARCHS="${TARGET_ARCHS:-}"
 
 log_info() {
   printf '[%s] [INFO] %s\n' "$(date -u +"%Y-%m-%d %H:%M:%S UTC")" "$1"
@@ -121,6 +122,9 @@ TARGETS=(
 BUILT_FILES=()
 for entry in "${TARGETS[@]}"; do
   IFS='|' read -r ARCH_LABEL TARGET_GOARCH TARGET_GOARM <<< "${entry}"
+  if [[ -n "${TARGET_ARCHS}" ]] && ! printf ' %s ' "${TARGET_ARCHS//,/ }" | grep -q " ${ARCH_LABEL} "; then
+    continue
+  fi
   PLATFORM_KEY="windows/${TARGET_GOARCH}"
 
   if ! printf '%s\n' "${SUPPORTED_PLATFORMS}" | grep -qx "${PLATFORM_KEY}"; then

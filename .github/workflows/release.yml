@@ -1,13 +1,15 @@
-# 手动发版工作流 (GitHub Actions):
-# 直接调用根目录 build_Linux.sh、build_Windows.sh 与 build_Docker.sh 并行构建，
-# 全部完成后按 Ver.{Version}.{BuildType}.{CommitHash} 标题与 What's Changed 自动发布 Release.
+# 手动发版工作流 (同时兼容 GitHub Actions 与 Gitea Actions):
+# 1. prepare 解析版本元信息、生成 What's Changed 并创建草稿 Release
+# 2. build-linux (ubuntu-latest)、build-windows (windows-latest)、build-docker (ubuntu-latest)
+#    直接调用根目录 build_*.sh 并行构建，并将归档产物直传至该 Release (不依赖 actions/upload-artifact)
+# 3. finalize-release 汇总三端校验和生成统一 SHA256SUMS.txt 上传并正式发布 Release.
 name: Build and Publish Release
 
 on:
   workflow_dispatch:
     inputs:
       draft:
-        description: "Create release as draft"
+        description: "Keep release as draft after uploading assets"
         required: false
         default: false
         type: boolean
@@ -22,7 +24,7 @@ permissions:
 
 jobs:
   prepare:
-    name: Resolve Release Metadata
+    name: Prepare Draft Release
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -32,6 +34,8 @@ jobs:
       tag_name: ${{ steps.meta.outputs.tag_name }}
       release_title: ${{ steps.meta.outputs.release_title }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      release_id: ${{ steps.release.outputs.release_id }}
+      upload_base: ${{ steps.release.outputs.upload_base }}
 
     steps:
       - name: Checkout repository
@@ -39,12 +43,15 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Extract SoftwareInfo version and build metadata
+      - name: Resolve metadata and generate What's Changed notes
         id: meta
         env:
           INPUT_TAG_OVERRIDE: ${{ inputs.tag_override }}
         run: |
           set -euo pipefail
+
+          git fetch --tags --force 2>/dev/null || true
+          git config --local core.abbrev 7
 
           VERSION="$(sed -nE 's/^[[:space:]]*Version:[[:space:]]*"([^"]+)".*/\1/p' global/softwareInfo.go | head -n 1)"
           BUILD_TYPE="$(sed -nE 's/^[[:space:]]*BuildType:[[:space:]]*"([^"]+)".*/\1/p' global/softwareInfo.go | head -n 1)"
@@ -66,188 +73,6 @@ jobs:
           if [[ "${BUILD_TYPE}" == "release" ]]; then
             IS_PRERELEASE="false"
           fi
-
-          echo "Tag:        ${TAG_NAME}"
-          echo "Title:      ${RELEASE_TITLE}"
-          echo "Prerelease: ${IS_PRERELEASE}"
-          echo "BuildTime:  ${BUILD_TIME}"
-
-          {
-            echo "version=${VERSION}"
-            echo "build_type=${BUILD_TYPE}"
-            echo "commit_hash=${COMMIT_HASH}"
-            echo "build_time=${BUILD_TIME}"
-            echo "tag_name=${TAG_NAME}"
-            echo "release_title=${RELEASE_TITLE}"
-            echo "is_prerelease=${IS_PRERELEASE}"
-          } >> "${GITHUB_OUTPUT}"
-
-  build-linux:
-    name: Build Linux (x86_64, x86, armv7, aarch64)
-    needs: prepare
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Build and test Linux targets
-        env:
-          RUN_TESTS: "1"
-          WRITE_CHECKSUMS: "0"
-          VERSION_TAG: Ver.${{ needs.prepare.outputs.version }}
-          COMMIT_HASH: ${{ needs.prepare.outputs.commit_hash }}
-          BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
-          DIST_DIR: dist-release
-        run: bash ./build_Linux.sh
-
-      - name: Upload Linux release archives
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-archives-Linux
-          path: dist-release/*
-          retention-days: 1
-
-  build-windows:
-    name: Build Windows (x86_64, x86, armv7, aarch64)
-    needs: prepare
-    runs-on: windows-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Build Windows targets
-        shell: bash
-        env:
-          RUN_VET: "1"
-          WRITE_CHECKSUMS: "0"
-          VERSION_TAG: Ver.${{ needs.prepare.outputs.version }}
-          COMMIT_HASH: ${{ needs.prepare.outputs.commit_hash }}
-          BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
-          DIST_DIR: dist-release
-        run: bash ./build_Windows.sh
-
-      - name: Upload Windows release archives
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-archives-Windows
-          path: dist-release/*
-          retention-days: 1
-
-  build-docker:
-    name: Build Docker Images (Linux x86_64, x86, armv7, aarch64)
-    needs: prepare
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Build and package Docker images
-        env:
-          WRITE_CHECKSUMS: "0"
-          VERSION_TAG: Ver.${{ needs.prepare.outputs.version }}
-          IMAGE_TAG: ${{ needs.prepare.outputs.tag_name }}
-          COMMIT_HASH: ${{ needs.prepare.outputs.commit_hash }}
-          BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
-          DIST_DIR: dist-release
-        run: bash ./build_Docker.sh
-
-      - name: Upload Docker release archives
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-archives-Docker
-          path: dist-release/*
-          retention-days: 1
-
-  publish-release:
-    name: Publish Release
-    needs: [prepare, build-linux, build-windows, build-docker]
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Download Linux release archives
-        uses: actions/download-artifact@v4
-        with:
-          name: release-archives-Linux
-          path: dist-release
-
-      - name: Download Windows release archives
-        uses: actions/download-artifact@v4
-        with:
-          name: release-archives-Windows
-          path: dist-release
-
-      - name: Download Docker release archives
-        uses: actions/download-artifact@v4
-        with:
-          name: release-archives-Docker
-          path: dist-release
-
-      - name: Generate unified SHA256SUMS and What's Changed notes
-        env:
-          TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
-          RELEASE_TITLE: ${{ needs.prepare.outputs.release_title }}
-        run: |
-          set -euo pipefail
-
-          (cd dist-release && sha256sum * > SHA256SUMS.txt)
-          ls -lh dist-release
-          cat dist-release/SHA256SUMS.txt
-
-          git fetch --tags --force 2>/dev/null || true
-          git config --local core.abbrev 7
 
           PREV_TAG="$(git describe --tags --abbrev=0 --exclude="${TAG_NAME}" HEAD 2>/dev/null || true)"
           if [[ -z "${PREV_TAG}" ]]; then
@@ -278,18 +103,30 @@ jobs:
           } > release_notes.md
 
           echo "========================================"
-          echo "Tag:   ${TAG_NAME}"
-          echo "Title: ${RELEASE_TITLE}"
+          echo "Tag:        ${TAG_NAME}"
+          echo "Title:      ${RELEASE_TITLE}"
+          echo "Prerelease: ${IS_PRERELEASE}"
+          echo "BuildTime:  ${BUILD_TIME}"
           echo "========================================"
           cat release_notes.md
 
-      - name: Publish Release and upload assets (GitHub & Gitea compatible)
+          {
+            echo "version=${VERSION}"
+            echo "build_type=${BUILD_TYPE}"
+            echo "commit_hash=${COMMIT_HASH}"
+            echo "build_time=${BUILD_TIME}"
+            echo "tag_name=${TAG_NAME}"
+            echo "release_title=${RELEASE_TITLE}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Create or update draft Release (GitHub & Gitea compatible)
+        id: release
         env:
           API_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
-          RELEASE_TITLE: ${{ needs.prepare.outputs.release_title }}
-          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
-          IS_DRAFT: ${{ inputs.draft }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          RELEASE_TITLE: ${{ steps.meta.outputs.release_title }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
         run: |
           set -euo pipefail
 
@@ -313,21 +150,18 @@ jobs:
             EXTRA_HEADERS=(-H "X-GitHub-Api-Version: 2022-11-28")
           fi
 
-          DRAFT_BOOL="false"
-          if [[ "${IS_DRAFT}" == "true" ]]; then
-            DRAFT_BOOL="true"
-          fi
           PRERELEASE_BOOL="false"
           if [[ "${IS_PRERELEASE}" == "true" ]]; then
             PRERELEASE_BOOL="true"
           fi
 
+          # 构建完成前先以 draft=true 创建/更新，防止某个平台构建失败时暴露空 Release.
           PAYLOAD="$(jq -n \
             --arg tag_name "${TAG_NAME}" \
             --arg target_commitish "${GITHUB_SHA}" \
             --arg name "${RELEASE_TITLE}" \
             --rawfile body release_notes.md \
-            --argjson draft "${DRAFT_BOOL}" \
+            --argjson draft true \
             --argjson prerelease "${PRERELEASE_BOOL}" \
             '{
               tag_name: $tag_name,
@@ -338,24 +172,26 @@ jobs:
               prerelease: $prerelease
             }')"
 
-          EXISTING_RESP="$(mktemp)"
-          HTTP_CODE="$(curl -sS -o "${EXISTING_RESP}" -w '%{http_code}' \
-            -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
-            "${API_URL}/repos/${REPO}/releases/tags/${TAG_NAME}")"
-
+          RELEASES_LIST="$(mktemp)"
           RELEASE_RESP="$(mktemp)"
-          trap 'rm -f "${EXISTING_RESP}" "${RELEASE_RESP}"' EXIT
+          trap 'rm -f "${RELEASES_LIST}" "${RELEASE_RESP}"' EXIT
 
-          if [[ "${HTTP_CODE}" == "200" ]]; then
-            RELEASE_ID="$(jq -r '.id' "${EXISTING_RESP}")"
-            echo "==> Release for tag ${TAG_NAME} already exists (id=${RELEASE_ID}); updating metadata..."
+          curl -fsSL \
+            -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
+            "${API_URL}/repos/${REPO}/releases?limit=50&per_page=50" \
+            -o "${RELEASES_LIST}"
+
+          EXISTING_ID="$(jq -r --arg tag "${TAG_NAME}" '.[] | select(.tag_name == $tag) | .id' "${RELEASES_LIST}" | head -n 1 || true)"
+
+          if [[ -n "${EXISTING_ID}" && "${EXISTING_ID}" != "null" ]]; then
+            echo "==> Release for tag ${TAG_NAME} already exists (id=${EXISTING_ID}); updating metadata..."
             curl -fsSL -X PATCH \
               -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" -H "Content-Type: application/json" "${EXTRA_HEADERS[@]}" \
               -d "${PAYLOAD}" \
-              "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}" \
+              "${API_URL}/repos/${REPO}/releases/${EXISTING_ID}" \
               -o "${RELEASE_RESP}"
           else
-            echo "==> Creating new release ${RELEASE_TITLE} (tag=${TAG_NAME})..."
+            echo "==> Creating draft release ${RELEASE_TITLE} (tag=${TAG_NAME})..."
             curl -fsSL -X POST \
               -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" -H "Content-Type: application/json" "${EXTRA_HEADERS[@]}" \
               -d "${PAYLOAD}" \
@@ -370,44 +206,443 @@ jobs:
             exit 1
           fi
 
+          UPLOAD_URL_RAW="$(jq -r '.upload_url // empty' "${RELEASE_RESP}")"
+          UPLOAD_BASE="${UPLOAD_URL_RAW%%\{*}"
+
+          echo "Prepared draft release id=${RELEASE_ID}"
+          {
+            echo "release_id=${RELEASE_ID}"
+            echo "upload_base=${UPLOAD_BASE}"
+          } >> "${GITHUB_OUTPUT}"
+
+  build-linux:
+    name: Build & Upload Linux (x86_64, x86, armv7, aarch64)
+    needs: prepare
+    runs-on: ubuntu-latest
+    outputs:
+      checksums_b64: ${{ steps.upload.outputs.checksums_b64 }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build and test Linux targets
+        env:
+          RUN_TESTS: "1"
+          VERSION_TAG: Ver.${{ needs.prepare.outputs.version }}
+          COMMIT_HASH: ${{ needs.prepare.outputs.commit_hash }}
+          BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+          DIST_DIR: dist-release
+        run: bash ./build_Linux.sh
+
+      - name: Upload Linux archives directly to Release
+        id: upload
+        env:
+          API_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          UPLOAD_BASE: ${{ needs.prepare.outputs.upload_base }}
+        run: |
+          set -euo pipefail
+
+          API_URL="${GITHUB_API_URL%/}"
+          REPO="${GITHUB_REPOSITORY}"
+          IS_GITHUB=false
+          if [[ "${API_URL}" == "https://api.github.com" ]] || [[ "${GITHUB_SERVER_URL:-}" == "https://github.com" ]]; then
+            IS_GITHUB=true
+          fi
+
+          AUTH_HEADER="Authorization: token ${API_TOKEN}"
+          ACCEPT_HEADER="Accept: application/json"
+          EXTRA_HEADERS=()
+          if [[ "${IS_GITHUB}" == "true" ]]; then
+            AUTH_HEADER="Authorization: Bearer ${API_TOKEN}"
+            ACCEPT_HEADER="Accept: application/vnd.github+json"
+            EXTRA_HEADERS=(-H "X-GitHub-Api-Version: 2022-11-28")
+          fi
+
           ASSETS_JSON="$(curl -fsSL \
             -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
             "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets")"
 
-          UPLOAD_URL_RAW="$(jq -r '.upload_url // empty' "${RELEASE_RESP}")"
-          UPLOAD_BASE="${UPLOAD_URL_RAW%%\{*}"
-
-          for FILE in dist-release/*; do
+          for FILE in dist-release/*.tar.gz; do
             [[ -f "${FILE}" ]] || continue
             FILENAME="$(basename "${FILE}")"
 
-            OLD_ASSET_ID="$(printf '%s' "${ASSETS_JSON}" | jq -r --arg name "${FILENAME}" '.[] | select(.name == $name) | .id' | head -n 1 || true)"
-            if [[ -n "${OLD_ASSET_ID}" && "${OLD_ASSET_ID}" != "null" ]]; then
+            OLD_ASSET_ID="$(ASSETS_JSON="${ASSETS_JSON}" TARGET_NAME="${FILENAME}" node -e '
+              const list = JSON.parse(process.env.ASSETS_JSON || "[]");
+              const found = list.find(a => a && a.name === process.env.TARGET_NAME);
+              if (found && found.id != null) console.log(found.id);
+            ')"
+            if [[ -n "${OLD_ASSET_ID}" ]]; then
               echo "==> Removing existing asset ${FILENAME} (id=${OLD_ASSET_ID})..."
               if [[ "${IS_GITHUB}" == "true" ]]; then
-                curl -fsSL -X DELETE \
-                  -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
+                curl -fsSL -X DELETE -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
                   "${API_URL}/repos/${REPO}/releases/assets/${OLD_ASSET_ID}" >/dev/null
               else
-                curl -fsSL -X DELETE \
-                  -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" \
+                curl -fsSL -X DELETE -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" \
                   "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets/${OLD_ASSET_ID}" >/dev/null
               fi
             fi
 
-            echo "==> Uploading release asset ${FILENAME}..."
-            if [[ "${IS_GITHUB}" == "true" ]]; then
-              curl -fsSL -X POST \
-                -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" -H "Content-Type: application/octet-stream" "${EXTRA_HEADERS[@]}" \
-                --data-binary "@${FILE}" \
-                "${UPLOAD_BASE}?name=${FILENAME}" >/dev/null
-            else
-              curl -fsSL -X POST \
-                -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" \
-                -F "attachment=@${FILE}" \
-                "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets?name=${FILENAME}" >/dev/null
+            echo "==> Uploading ${FILENAME}..."
+            UPLOADED=false
+            for attempt in 1 2 3; do
+              if [[ "${IS_GITHUB}" == "true" ]]; then
+                if curl -fsSL -X POST -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" -H "Content-Type: application/octet-stream" "${EXTRA_HEADERS[@]}" \
+                  --data-binary "@${FILE}" "${UPLOAD_BASE}?name=${FILENAME}" >/dev/null; then
+                  UPLOADED=true
+                  break
+                fi
+              else
+                if curl -fsSL -X POST -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" \
+                  -F "attachment=@${FILE}" "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets?name=${FILENAME}" >/dev/null; then
+                  UPLOADED=true
+                  break
+                fi
+              fi
+              echo "Upload attempt ${attempt} failed for ${FILENAME}, retrying..." >&2
+              sleep 3
+            done
+            if [[ "${UPLOADED}" != "true" ]]; then
+              echo "::error::Failed to upload ${FILENAME} after 3 attempts"
+              exit 1
             fi
           done
 
-          HTML_URL="$(jq -r '.html_url // empty' "${RELEASE_RESP}")"
-          echo "==> Release published successfully: ${RELEASE_TITLE} (${HTML_URL})"
+          CHECKSUMS_B64=""
+          if [[ -f dist-release/SHA256SUMS-Linux.txt ]]; then
+            CHECKSUMS_B64="$(base64 < dist-release/SHA256SUMS-Linux.txt | tr -d '\r\n')"
+          fi
+          echo "checksums_b64=${CHECKSUMS_B64}" >> "${GITHUB_OUTPUT}"
+
+  build-windows:
+    name: Build & Upload Windows (x86_64, x86, armv7, aarch64)
+    needs: prepare
+    runs-on: windows-latest
+    outputs:
+      checksums_b64: ${{ steps.upload.outputs.checksums_b64 }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Windows targets
+        shell: bash
+        env:
+          RUN_VET: "1"
+          VERSION_TAG: Ver.${{ needs.prepare.outputs.version }}
+          COMMIT_HASH: ${{ needs.prepare.outputs.commit_hash }}
+          BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+          DIST_DIR: dist-release
+        run: bash ./build_Windows.sh
+
+      - name: Upload Windows archives directly to Release
+        id: upload
+        shell: bash
+        env:
+          API_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          UPLOAD_BASE: ${{ needs.prepare.outputs.upload_base }}
+        run: |
+          set -euo pipefail
+
+          API_URL="${GITHUB_API_URL%/}"
+          REPO="${GITHUB_REPOSITORY}"
+          IS_GITHUB=false
+          if [[ "${API_URL}" == "https://api.github.com" ]] || [[ "${GITHUB_SERVER_URL:-}" == "https://github.com" ]]; then
+            IS_GITHUB=true
+          fi
+
+          AUTH_HEADER="Authorization: token ${API_TOKEN}"
+          ACCEPT_HEADER="Accept: application/json"
+          EXTRA_HEADERS=()
+          if [[ "${IS_GITHUB}" == "true" ]]; then
+            AUTH_HEADER="Authorization: Bearer ${API_TOKEN}"
+            ACCEPT_HEADER="Accept: application/vnd.github+json"
+            EXTRA_HEADERS=(-H "X-GitHub-Api-Version: 2022-11-28")
+          fi
+
+          ASSETS_JSON="$(curl -fsSL \
+            -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
+            "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets")"
+
+          for FILE in dist-release/*.zip; do
+            [[ -f "${FILE}" ]] || continue
+            FILENAME="$(basename "${FILE}")"
+
+            OLD_ASSET_ID="$(ASSETS_JSON="${ASSETS_JSON}" TARGET_NAME="${FILENAME}" node -e '
+              const list = JSON.parse(process.env.ASSETS_JSON || "[]");
+              const found = list.find(a => a && a.name === process.env.TARGET_NAME);
+              if (found && found.id != null) console.log(found.id);
+            ')"
+            if [[ -n "${OLD_ASSET_ID}" ]]; then
+              echo "==> Removing existing asset ${FILENAME} (id=${OLD_ASSET_ID})..."
+              if [[ "${IS_GITHUB}" == "true" ]]; then
+                curl -fsSL -X DELETE -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
+                  "${API_URL}/repos/${REPO}/releases/assets/${OLD_ASSET_ID}" >/dev/null
+              else
+                curl -fsSL -X DELETE -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" \
+                  "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets/${OLD_ASSET_ID}" >/dev/null
+              fi
+            fi
+
+            echo "==> Uploading ${FILENAME}..."
+            UPLOADED=false
+            for attempt in 1 2 3; do
+              if [[ "${IS_GITHUB}" == "true" ]]; then
+                if curl -fsSL -X POST -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" -H "Content-Type: application/octet-stream" "${EXTRA_HEADERS[@]}" \
+                  --data-binary "@${FILE}" "${UPLOAD_BASE}?name=${FILENAME}" >/dev/null; then
+                  UPLOADED=true
+                  break
+                fi
+              else
+                if curl -fsSL -X POST -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" \
+                  -F "attachment=@${FILE}" "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets?name=${FILENAME}" >/dev/null; then
+                  UPLOADED=true
+                  break
+                fi
+              fi
+              echo "Upload attempt ${attempt} failed for ${FILENAME}, retrying..." >&2
+              sleep 3
+            done
+            if [[ "${UPLOADED}" != "true" ]]; then
+              echo "::error::Failed to upload ${FILENAME} after 3 attempts"
+              exit 1
+            fi
+          done
+
+          CHECKSUMS_B64=""
+          if [[ -f dist-release/SHA256SUMS-Windows.txt ]]; then
+            CHECKSUMS_B64="$(base64 < dist-release/SHA256SUMS-Windows.txt | tr -d '\r\n')"
+          fi
+          echo "checksums_b64=${CHECKSUMS_B64}" >> "${GITHUB_OUTPUT}"
+
+  build-docker:
+    name: Build & Upload Docker Images (Linux x86_64, x86, armv7, aarch64)
+    needs: prepare
+    runs-on: ubuntu-latest
+    outputs:
+      checksums_b64: ${{ steps.upload.outputs.checksums_b64 }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build and package Docker images
+        env:
+          VERSION_TAG: Ver.${{ needs.prepare.outputs.version }}
+          IMAGE_TAG: ${{ needs.prepare.outputs.tag_name }}
+          COMMIT_HASH: ${{ needs.prepare.outputs.commit_hash }}
+          BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+          DIST_DIR: dist-release
+        run: bash ./build_Docker.sh
+
+      - name: Upload Docker image archives directly to Release
+        id: upload
+        env:
+          API_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          UPLOAD_BASE: ${{ needs.prepare.outputs.upload_base }}
+        run: |
+          set -euo pipefail
+
+          API_URL="${GITHUB_API_URL%/}"
+          REPO="${GITHUB_REPOSITORY}"
+          IS_GITHUB=false
+          if [[ "${API_URL}" == "https://api.github.com" ]] || [[ "${GITHUB_SERVER_URL:-}" == "https://github.com" ]]; then
+            IS_GITHUB=true
+          fi
+
+          AUTH_HEADER="Authorization: token ${API_TOKEN}"
+          ACCEPT_HEADER="Accept: application/json"
+          EXTRA_HEADERS=()
+          if [[ "${IS_GITHUB}" == "true" ]]; then
+            AUTH_HEADER="Authorization: Bearer ${API_TOKEN}"
+            ACCEPT_HEADER="Accept: application/vnd.github+json"
+            EXTRA_HEADERS=(-H "X-GitHub-Api-Version: 2022-11-28")
+          fi
+
+          ASSETS_JSON="$(curl -fsSL \
+            -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
+            "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets")"
+
+          for FILE in dist-release/*.tar.gz; do
+            [[ -f "${FILE}" ]] || continue
+            FILENAME="$(basename "${FILE}")"
+
+            OLD_ASSET_ID="$(ASSETS_JSON="${ASSETS_JSON}" TARGET_NAME="${FILENAME}" node -e '
+              const list = JSON.parse(process.env.ASSETS_JSON || "[]");
+              const found = list.find(a => a && a.name === process.env.TARGET_NAME);
+              if (found && found.id != null) console.log(found.id);
+            ')"
+            if [[ -n "${OLD_ASSET_ID}" ]]; then
+              echo "==> Removing existing asset ${FILENAME} (id=${OLD_ASSET_ID})..."
+              if [[ "${IS_GITHUB}" == "true" ]]; then
+                curl -fsSL -X DELETE -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
+                  "${API_URL}/repos/${REPO}/releases/assets/${OLD_ASSET_ID}" >/dev/null
+              else
+                curl -fsSL -X DELETE -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" \
+                  "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets/${OLD_ASSET_ID}" >/dev/null
+              fi
+            fi
+
+            echo "==> Uploading ${FILENAME}..."
+            UPLOADED=false
+            for attempt in 1 2 3; do
+              if [[ "${IS_GITHUB}" == "true" ]]; then
+                if curl -fsSL -X POST -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" -H "Content-Type: application/octet-stream" "${EXTRA_HEADERS[@]}" \
+                  --data-binary "@${FILE}" "${UPLOAD_BASE}?name=${FILENAME}" >/dev/null; then
+                  UPLOADED=true
+                  break
+                fi
+              else
+                if curl -fsSL -X POST -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" \
+                  -F "attachment=@${FILE}" "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets?name=${FILENAME}" >/dev/null; then
+                  UPLOADED=true
+                  break
+                fi
+              fi
+              echo "Upload attempt ${attempt} failed for ${FILENAME}, retrying..." >&2
+              sleep 3
+            done
+            if [[ "${UPLOADED}" != "true" ]]; then
+              echo "::error::Failed to upload ${FILENAME} after 3 attempts"
+              exit 1
+            fi
+          done
+
+          CHECKSUMS_B64=""
+          if [[ -f dist-release/SHA256SUMS-Docker.txt ]]; then
+            CHECKSUMS_B64="$(base64 < dist-release/SHA256SUMS-Docker.txt | tr -d '\r\n')"
+          fi
+          echo "checksums_b64=${CHECKSUMS_B64}" >> "${GITHUB_OUTPUT}"
+
+  finalize-release:
+    name: Upload SHA256SUMS & Publish Release
+    needs: [prepare, build-linux, build-windows, build-docker]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Merge SHA256SUMS.txt, upload and finalize Release
+        env:
+          API_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          UPLOAD_BASE: ${{ needs.prepare.outputs.upload_base }}
+          RELEASE_TITLE: ${{ needs.prepare.outputs.release_title }}
+          IS_DRAFT: ${{ inputs.draft }}
+          LINUX_SUMS_B64: ${{ needs.build-linux.outputs.checksums_b64 }}
+          WINDOWS_SUMS_B64: ${{ needs.build-windows.outputs.checksums_b64 }}
+          DOCKER_SUMS_B64: ${{ needs.build-docker.outputs.checksums_b64 }}
+        run: |
+          set -euo pipefail
+
+          if ! command -v jq >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq jq curl
+          fi
+
+          API_URL="${GITHUB_API_URL%/}"
+          REPO="${GITHUB_REPOSITORY}"
+          IS_GITHUB=false
+          if [[ "${API_URL}" == "https://api.github.com" ]] || [[ "${GITHUB_SERVER_URL:-}" == "https://github.com" ]]; then
+            IS_GITHUB=true
+          fi
+
+          AUTH_HEADER="Authorization: token ${API_TOKEN}"
+          ACCEPT_HEADER="Accept: application/json"
+          EXTRA_HEADERS=()
+          if [[ "${IS_GITHUB}" == "true" ]]; then
+            AUTH_HEADER="Authorization: Bearer ${API_TOKEN}"
+            ACCEPT_HEADER="Accept: application/vnd.github+json"
+            EXTRA_HEADERS=(-H "X-GitHub-Api-Version: 2022-11-28")
+          fi
+
+          RAW_SUMS="$(mktemp)"
+          trap 'rm -f "${RAW_SUMS}" SHA256SUMS.txt' EXIT
+          for b64 in "${LINUX_SUMS_B64}" "${WINDOWS_SUMS_B64}" "${DOCKER_SUMS_B64}"; do
+            if [[ -n "${b64}" ]]; then
+              printf '%s' "${b64}" | base64 -d >> "${RAW_SUMS}"
+              printf '\n' >> "${RAW_SUMS}"
+            fi
+          done
+          sed '/^[[:space:]]*$/d' "${RAW_SUMS}" | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+          ASSETS_JSON="$(curl -fsSL \
+            -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
+            "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets")"
+          OLD_SUM_ID="$(printf '%s' "${ASSETS_JSON}" | jq -r '.[] | select(.name == "SHA256SUMS.txt") | .id' | head -n 1 || true)"
+          if [[ -n "${OLD_SUM_ID}" && "${OLD_SUM_ID}" != "null" ]]; then
+            if [[ "${IS_GITHUB}" == "true" ]]; then
+              curl -fsSL -X DELETE -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" "${EXTRA_HEADERS[@]}" \
+                "${API_URL}/repos/${REPO}/releases/assets/${OLD_SUM_ID}" >/dev/null
+            else
+              curl -fsSL -X DELETE -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" \
+                "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets/${OLD_SUM_ID}" >/dev/null
+            fi
+          fi
+
+          echo "==> Uploading unified SHA256SUMS.txt..."
+          if [[ "${IS_GITHUB}" == "true" ]]; then
+            curl -fsSL -X POST -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" -H "Content-Type: text/plain" "${EXTRA_HEADERS[@]}" \
+              --data-binary "@SHA256SUMS.txt" "${UPLOAD_BASE}?name=SHA256SUMS.txt" >/dev/null
+          else
+            curl -fsSL -X POST -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" \
+              -F "attachment=@SHA256SUMS.txt" "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets?name=SHA256SUMS.txt" >/dev/null
+          fi
+
+          if [[ "${IS_DRAFT}" != "true" ]]; then
+            echo "==> Publishing release ${RELEASE_TITLE} (draft -> false)..."
+            FINAL_RESP="$(curl -fsSL -X PATCH \
+              -H "${AUTH_HEADER}" -H "${ACCEPT_HEADER}" -H "Content-Type: application/json" "${EXTRA_HEADERS[@]}" \
+              -d '{"draft":false}' \
+              "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}")"
+            HTML_URL="$(printf '%s' "${FINAL_RESP}" | jq -r '.html_url // empty')"
+            echo "==> Release published successfully: ${RELEASE_TITLE} (${HTML_URL})"
+          else
+            echo "==> Release ${RELEASE_TITLE} kept as draft per workflow input."
+          fi

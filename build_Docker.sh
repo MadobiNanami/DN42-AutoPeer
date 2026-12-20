@@ -14,6 +14,7 @@ DIST_DIR="${DIST_DIR:-${ROOT_DIR}/dist/Docker}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 KEEP_LOCAL_IMAGES="${KEEP_LOCAL_IMAGES:-0}"
 WRITE_CHECKSUMS="${WRITE_CHECKSUMS:-1}"
+TARGET_ARCHS="${TARGET_ARCHS:-}"
 
 log_info() {
   printf '[%s] [INFO] %s\n' "$(date -u +"%Y-%m-%d %H:%M:%S UTC")" "$1"
@@ -90,6 +91,9 @@ TARGETS=(
 BUILT_FILES=()
 for entry in "${TARGETS[@]}"; do
   IFS='|' read -r ARCH_LABEL DOCKER_PLATFORM BIN_SUBDIR <<< "${entry}"
+  if [[ -n "${TARGET_ARCHS}" ]] && ! printf ' %s ' "${TARGET_ARCHS//,/ }" | grep -q " ${ARCH_LABEL} "; then
+    continue
+  fi
   SRC_BIN="${ROOT_DIR}/out/Linux/${ARCH_LABEL}/${BINARY_NAME}"
 
   if [[ ! -f "${SRC_BIN}" ]]; then
