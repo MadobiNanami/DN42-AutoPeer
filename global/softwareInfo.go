@@ -24,9 +24,9 @@ var softwareInfoMu sync.RWMutex
 // SoftwareInfo 当前应用程序的全局构建与运行信息.
 var SoftwareInfo = SoftwareInfoStr{
 	Name:         "Nanami AutoPeer System",
-	Version:      "0.0.1",
+	Version:      "0.0.2",
 	Developer:    "MadobiNanami",
-	BuildVer:     1,
+	BuildVer:     2,
 	Notes:        "An automatically peering system for DN42 network",
 	BuildType:    "release",
 	ServerHoster: "Server Hoster",
