@@ -6,7 +6,11 @@
         <div>
           <h1>User Manager</h1>
           <p class="muted">
-            View and manage all registered accounts, email verification status, roles, authentication origin, and bound DN42 ASNs.
+            {{
+              siteState.smtpEnabled
+                ? 'View and manage all registered accounts, email verification status, roles, authentication origin, and bound DN42 ASNs.'
+                : 'View and manage all registered accounts, roles, authentication origin, and bound DN42 ASNs.'
+            }}
           </p>
         </div>
         <button
@@ -28,7 +32,11 @@
             v-model.trim="searchQuery"
             type="text"
             class="input"
-            placeholder="Filter by username, email, ASN, or maintainer"
+            :placeholder="
+              siteState.smtpEnabled
+                ? 'Filter by username, email, ASN, or maintainer'
+                : 'Filter by username, ASN, or maintainer'
+            "
           />
         </div>
         <div class="field filter-role">
@@ -61,8 +69,8 @@
             <tr>
               <th>ID</th>
               <th>Username</th>
-              <th>Email</th>
-              <th>Email Verified</th>
+              <th v-if="siteState.smtpEnabled">Email</th>
+              <th v-if="siteState.smtpEnabled">Email Verified</th>
               <th>Role</th>
               <th>OAuth Provider</th>
               <th>Creator</th>
@@ -78,8 +86,8 @@
                 <span>{{ u.username }}</span>
                 <span v-if="isSelf(u)" class="badge self-tag">you</span>
               </td>
-              <td class="mono">{{ u.email || '—' }}</td>
-              <td>
+              <td v-if="siteState.smtpEnabled" class="mono">{{ u.email || '—' }}</td>
+              <td v-if="siteState.smtpEnabled">
                 <span class="badge" :class="u.emailVerified ? 'badge-ok' : 'badge-warn'">
                   {{ u.emailVerified ? 'Verified' : 'Unverified' }}
                 </span>
@@ -158,7 +166,7 @@
           </span>
         </div>
 
-        <div class="field">
+        <div v-if="siteState.smtpEnabled" class="field">
           <label class="field-label" for="um-edit-email">Email address</label>
           <input
             id="um-edit-email"
@@ -187,7 +195,7 @@
           </select>
         </div>
 
-        <label class="check-row">
+        <label v-if="siteState.smtpEnabled" class="check-row">
           <input
             v-model="editForm.emailVerified"
             type="checkbox"
@@ -278,6 +286,7 @@ import BaseDialog from '../components/BaseDialog.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { userApi } from '../api/user.js'
 import { authState, clearSession, fetchCurrentUser } from '../utils/auth.js'
+import { siteState } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
 
 const router = useRouter()
@@ -418,7 +427,7 @@ async function submitEditUser() {
     payload.username = editForm.username
     hasChanges = true
   }
-  if (!isEditingSelf.value && editForm.email && editForm.email.toLowerCase() !== (target.email || '').toLowerCase()) {
+  if (siteState.smtpEnabled && !isEditingSelf.value && editForm.email && editForm.email.toLowerCase() !== (target.email || '').toLowerCase()) {
     payload.email = editForm.email
     hasChanges = true
   }
@@ -426,7 +435,7 @@ async function submitEditUser() {
     payload.role = editForm.role
     hasChanges = true
   }
-  if (editForm.emailVerified !== Boolean(target.emailVerified)) {
+  if (siteState.smtpEnabled && editForm.emailVerified !== Boolean(target.emailVerified)) {
     payload.emailVerified = editForm.emailVerified
     hasChanges = true
   }

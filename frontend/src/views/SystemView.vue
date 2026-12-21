@@ -710,7 +710,7 @@ async function saveSmtpSettings() {
     smtpForm.password = ''
     smtpSuccess.value = 'SMTP settings saved.'
     pushToast('SMTP settings saved', 'ok')
-    await loadAuditLogs()
+    await Promise.all([loadSiteInfo(), loadAuditLogs()])
   } catch (err) {
     smtpError.value = err.message || 'Failed to save SMTP settings'
   } finally {

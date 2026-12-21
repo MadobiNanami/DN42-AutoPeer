@@ -65,8 +65,9 @@ func (s *Server) handleSystemInfo(w http.ResponseWriter, _ *http.Request) {
 		authURL = "https://auth.kioubit.dn42/oauth/authorize"
 	}
 	writeSuccess(w, "", map[string]any{
-		"siteName": s.siteName(),
-		"domain":   s.cfg.Domain,
+		"siteName":    s.siteName(),
+		"domain":      s.cfg.Domain,
+		"smtpEnabled": s.mailer.IsEnabled(),
 		"oauth": map[string]any{
 			"kioubit": map[string]any{
 				"enabled":     clientID != "" && clientSecret != "",

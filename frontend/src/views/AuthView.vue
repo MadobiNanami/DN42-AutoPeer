@@ -31,7 +31,7 @@
 
         <div v-if="errorMessage" class="notice notice-error" role="alert">
           <div>{{ errorMessage }}</div>
-          <div v-if="pendingVerifyPrompt" class="inline-action">
+          <div v-if="siteState.smtpEnabled && pendingVerifyPrompt" class="inline-action">
             <button
               type="button"
               class="btn btn-secondary btn-compact"
@@ -175,7 +175,7 @@
         <!-- 本地注册表单 -->
         <form v-if="activeTab === 'register'" class="auth-form" @submit.prevent="submitRegister">
           <div class="notice">
-            If no accounts exist yet, the first registered account automatically receives administrator permissions. Email verification is required before signing in.
+            If no accounts exist yet, the first registered account automatically receives administrator permissions.<template v-if="siteState.smtpEnabled"> Email verification is required before signing in.</template>
           </div>
 
           <div class="field">
@@ -191,7 +191,7 @@
             />
           </div>
 
-          <div class="field">
+          <div v-if="siteState.smtpEnabled" class="field">
             <label class="field-label" for="reg-email">Contact email</label>
             <input
               id="reg-email"
@@ -227,8 +227,9 @@
       </div>
     </main>
 
-    <!-- 邮箱验证码确认对话框 (复用 BaseDialog 框体) -->
+    <!-- 邮箱验证码确认对话框 (复用 BaseDialog 框体, 仅在 SMTP 开启时可用) -->
     <BaseDialog
+      v-if="siteState.smtpEnabled"
       v-model="verifyDialogOpen"
       title="Verify your email"
       subtitle="Enter the 6-digit verification code sent to your registered email address to unlock sign-in."
@@ -370,12 +371,14 @@ const headingText = computed(() => {
 
 const subtitleText = computed(() => {
   if (activeTab.value === 'register') {
-    return 'Register a local account and confirm your email address with a verification code.'
+    return siteState.smtpEnabled
+      ? 'Register a local account and confirm your email address with a verification code.'
+      : 'Register a local account to manage peers, edge nodes, and bound ASNs.'
   }
   if (loginMethod.value === 'oauth') {
     return 'Verify maintainer ownership and import your DN42 ASNs automatically.'
   }
-  return 'Use your verified AutoPeer credentials to manage peers, edge nodes, and bound ASNs.'
+  return 'Use your AutoPeer credentials to manage peers, edge nodes, and bound ASNs.'
 })
 
 // 切换顶层标签页 (Sign in / Create account) 并清理瞬时提示.
@@ -454,7 +457,7 @@ async function submitLogin() {
     await router.replace(nextRoute())
   } catch (err) {
     errorMessage.value = err.message || 'Sign in failed'
-    if (err.data?.requiresEmailVerification) {
+    if (siteState.smtpEnabled && err.data?.requiresEmailVerification) {
       pendingVerifyPrompt.value = true
       openVerifyDialog({
         identifier: err.data.username || loginForm.username,
@@ -466,23 +469,34 @@ async function submitLogin() {
   }
 }
 
-// 提交本地注册请求, 成功后弹出邮箱验证码确认对话框.
+// 提交本地注册请求; 若开启 SMTP 则弹出邮箱验证码确认对话框, 未开启 SMTP 时直接引导登录.
 async function submitRegister() {
   errorMessage.value = ''
   infoMessage.value = ''
   submitting.value = true
   try {
     const createdUsername = registerForm.username
-    const createdEmail = registerForm.email
-    const res = await userApi.register({
+    const createdEmail = siteState.smtpEnabled ? registerForm.email : ''
+    const payload = {
       username: createdUsername,
-      email: createdEmail,
       password: registerForm.password
-    })
+    }
+    if (siteState.smtpEnabled) {
+      payload.email = createdEmail
+    }
+    const res = await userApi.register(payload)
     const role = res.data?.role || 'user'
     loginForm.username = createdUsername
     loginForm.password = ''
     registerForm.password = ''
+
+    if (res.data?.verificationRequired === false || !siteState.smtpEnabled) {
+      loginMethod.value = 'account'
+      infoMessage.value = `Account created (${role}). You can now sign in with your password.`
+      pushToast('Account created', 'ok')
+      switchTab('login', true)
+      return
+    }
 
     if (res.data?.emailSent) {
       pushToast('Verification code sent', 'ok')

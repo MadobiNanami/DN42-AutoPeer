@@ -26,7 +26,11 @@
       <div v-if="authState.asns.length === 0" class="empty-state">
         <p class="empty-title">No DN42 ASNs bound yet</p>
         <p class="muted">
-          Verify ownership of your ASN below using Kioubit OAuth, a DN42 Registry contact email code, or a PGP signature matching your maintainer key.
+          {{
+            siteState.smtpEnabled
+              ? 'Verify ownership of your ASN below using Kioubit OAuth, a DN42 Registry contact email code, or a PGP signature matching your maintainer key.'
+              : 'Verify ownership of your ASN below using Kioubit OAuth or a PGP signature matching your maintainer key.'
+          }}
         </p>
       </div>
 
@@ -90,7 +94,11 @@
         <div>
           <h2>Verify and bind ASN</h2>
           <p class="muted">
-            Every account (including administrators) must prove ASN ownership via Kioubit OAuth, DN42 Registry E-Mail, or PGP signature.
+            {{
+              siteState.smtpEnabled
+                ? 'Every account (including administrators) must prove ASN ownership via Kioubit OAuth, DN42 Registry E-Mail, or PGP signature.'
+                : 'Every account (including administrators) must prove ASN ownership via Kioubit OAuth or PGP signature.'
+            }}
           </p>
         </div>
       </div>
@@ -105,6 +113,7 @@
           Kioubit OAuth
         </button>
         <button
+          v-if="siteState.smtpEnabled"
           type="button"
           class="sub-tab"
           :class="{ active: verifyMethod === 'email' }"
@@ -136,7 +145,11 @@
         </div>
 
         <div v-if="siteState.loaded && !kioubitOAuth.enabled" class="notice notice-warn">
-          Kioubit OAuth is not configured on this server yet. An administrator can configure the Client ID and Client Secret in System settings, or you can use Registry E-Mail / PGP verification.
+          {{
+            siteState.smtpEnabled
+              ? 'Kioubit OAuth is not configured on this server yet. An administrator can configure the Client ID and Client Secret in System settings, or you can use Registry E-Mail / PGP verification.'
+              : 'Kioubit OAuth is not configured on this server yet. An administrator can configure the Client ID and Client Secret in System settings, or you can use PGP verification.'
+          }}
         </div>
 
         <div class="form-grid">
@@ -186,8 +199,8 @@
         </span>
       </form>
 
-      <!-- 方式 2: DN42 Registry E-Mail 验证码 -->
-      <div v-else-if="verifyMethod === 'email'" class="asn-form">
+      <!-- 方式 2: DN42 Registry E-Mail 验证码 (仅在 SMTP 开启时展示) -->
+      <div v-else-if="siteState.smtpEnabled && verifyMethod === 'email'" class="asn-form">
         <div class="lookup-row">
           <div class="field lookup-input">
             <label class="field-label" for="email-asn">AS number</label>
@@ -373,7 +386,7 @@
 </template>
 
 <script setup>
-import { computed, ref, reactive } from 'vue'
+import { computed, ref, reactive, watch } from 'vue'
 import { userApi } from '../api/user.js'
 import { authState, fetchCurrentUser, updateBoundAsns } from '../utils/auth.js'
 import { getKioubitOAuthConfig, startKioubitOAuth } from '../utils/oauth.js'
@@ -411,6 +424,17 @@ const oauthForm = reactive({
 })
 
 const kioubitOAuth = computed(() => getKioubitOAuthConfig())
+
+watch(
+  () => siteState.smtpEnabled,
+  (enabled) => {
+    if (!enabled && verifyMethod.value === 'email') {
+      verifyMethod.value = 'oauth'
+      emailChallenge.value = null
+      emailVerifyCode.value = ''
+    }
+  }
+)
 
 function selectMethod(method) {
   verifyMethod.value = method

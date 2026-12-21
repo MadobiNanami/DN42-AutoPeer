@@ -54,6 +54,7 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 	req.Username = strings.TrimSpace(req.Username)
 	req.Email = strings.TrimSpace(req.Email)
 
+	smtpEnabled := s.mailer.IsEnabled()
 	if err := security.ValidateUsername(req.Username); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -62,9 +63,16 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := security.ValidateEmail(req.Email); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+	if smtpEnabled {
+		if err := security.ValidateEmail(req.Email); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	} else {
+		if req.Email != "" {
+			writeError(w, http.StatusForbidden, "email cannot be configured when SMTP is disabled")
+			return
+		}
 	}
 
 	hash, err := auth.HashPassword(req.Password)
@@ -91,6 +99,21 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 		}
 		postLog.Error(fmt.Sprintf("failed to create local user (username=%s): %v", req.Username, err))
 		writeError(w, http.StatusInternalServerError, "registration failed")
+		return
+	}
+
+	if !smtpEnabled {
+		s.recordAudit(created.ID, "user.register", "user", created.ID, true, fmt.Sprintf("role=%s creator=%s smtpEnabled=false", created.Role, created.Creator))
+		postLog.Info(fmt.Sprintf("user registered (SMTP disabled): id=%d username=%s role=%s", created.ID, created.Username, created.Role))
+		writeSuccess(w, "registration successful; you can now sign in", map[string]any{
+			"userId":               created.ID,
+			"username":             created.Username,
+			"role":                 created.Role,
+			"emailVerified":        false,
+			"verificationRequired": false,
+			"emailSent":            false,
+			"smtpEnabled":          false,
+		})
 		return
 	}
 
@@ -128,6 +151,7 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 		"emailVerified":        false,
 		"verificationRequired": true,
 		"emailSent":            emailSent,
+		"smtpEnabled":          true,
 		"expireMinutes":        s.challenges.GetTTLMinutes(),
 	}
 	if emailError != "" {
@@ -138,6 +162,10 @@ func (s *Server) handleUserRegister(w http.ResponseWriter, r *http.Request) {
 
 // handleUserVerifyEmail 处理 POST /api/v1/user/verifyEmail 请求, 校验注册邮箱验证码并将 email_verified 标记为 true.
 func (s *Server) handleUserVerifyEmail(w http.ResponseWriter, r *http.Request) {
+	if !s.mailer.IsEnabled() {
+		writeError(w, http.StatusForbidden, "email verification is disabled when SMTP is not enabled")
+		return
+	}
 	var req struct {
 		Username string `json:"username"`
 		Email    string `json:"email"`
@@ -192,6 +220,10 @@ func (s *Server) handleUserVerifyEmail(w http.ResponseWriter, r *http.Request) {
 
 // handleUserResendVerifyEmail 处理 POST /api/v1/user/resendVerifyEmail 请求, 为未验证邮箱的用户重发注册验证码.
 func (s *Server) handleUserResendVerifyEmail(w http.ResponseWriter, r *http.Request) {
+	if !s.mailer.IsEnabled() {
+		writeError(w, http.StatusForbidden, "email verification is disabled when SMTP is not enabled")
+		return
+	}
 	var req struct {
 		Username string `json:"username"`
 		Email    string `json:"email"`
@@ -340,7 +372,7 @@ func (s *Server) handleUserLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !user.EmailVerified {
+	if s.mailer.IsEnabled() && strings.TrimSpace(user.Email) != "" && !user.EmailVerified {
 		s.recordAudit(user.ID, "user.login", "user", user.ID, false, "email not verified")
 		writeErrorData(
 			w,
@@ -488,9 +520,12 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 			baseName = baseName[:48]
 		}
 
-		email := strings.TrimSpace(oauthInfo.Email)
-		if email != "" && security.ValidateEmail(email) != nil {
-			email = ""
+		emailAddr := ""
+		if s.mailer.IsEnabled() {
+			emailAddr = strings.TrimSpace(oauthInfo.Email)
+			if emailAddr != "" && security.ValidateEmail(emailAddr) != nil {
+				emailAddr = ""
+			}
 		}
 
 		var createErr error
@@ -502,7 +537,7 @@ func (s *Server) handleUserOAuthLogin(w http.ResponseWriter, r *http.Request) {
 			user, createErr = s.db.CreateOAuthUser(&database.User{
 				Username:      candidate,
 				PasswordHash:  placeholderHash,
-				Email:         email,
+				Email:         emailAddr,
 				Role:          string(auth.RoleUser),
 				OAuthProvider: providerName,
 				OAuthSub:      oauthInfo.Sub,
@@ -650,6 +685,10 @@ func (s *Server) handleUserList(w http.ResponseWriter, _ *http.Request) {
 
 // handleUserEmailChangeChallenge 处理 POST /api/v1/user/emailChangeChallenge 请求, 校验新邮箱唯一性并向新邮箱发送 6 位验证码.
 func (s *Server) handleUserEmailChangeChallenge(w http.ResponseWriter, r *http.Request) {
+	if !s.mailer.IsEnabled() {
+		writeError(w, http.StatusForbidden, "email configuration is disabled when SMTP is not enabled")
+		return
+	}
 	user := currentUser(r)
 	var req struct {
 		Email string `json:"email"`
@@ -760,6 +799,16 @@ func (s *Server) handleUserEdit(w http.ResponseWriter, r *http.Request) {
 	if !isAdmin && (req.Role != "" || req.EmailVerified != nil) {
 		writeError(w, http.StatusForbidden, "only administrators can change role or email verification status")
 		return
+	}
+	if !s.mailer.IsEnabled() {
+		if req.Email != "" {
+			writeError(w, http.StatusForbidden, "email cannot be configured when SMTP is disabled")
+			return
+		}
+		if req.EmailVerified != nil {
+			writeError(w, http.StatusForbidden, "email verification status cannot be changed when SMTP is disabled")
+			return
+		}
 	}
 	if req.Username == "" && req.Email == "" && req.NewPassword == "" && req.Role == "" && req.EmailVerified == nil {
 		writeError(w, http.StatusBadRequest, "at least one updatable field must be provided")
@@ -1016,6 +1065,10 @@ func (s *Server) handleUserASNChallenge(w http.ResponseWriter, r *http.Request) 
 	method := strings.ToLower(strings.TrimSpace(req.Method))
 	if method != "email" && method != "pgp" {
 		writeError(w, http.StatusBadRequest, "method must be either 'email' or 'pgp'")
+		return
+	}
+	if method == "email" && !s.mailer.IsEnabled() {
+		writeError(w, http.StatusForbidden, "email ASN verification is disabled when SMTP is not enabled")
 		return
 	}
 
@@ -1557,6 +1610,10 @@ func (s *Server) handleUserBindASN(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case "email":
+		if !s.mailer.IsEnabled() {
+			writeError(w, http.StatusForbidden, "email ASN verification is disabled when SMTP is not enabled")
+			return
+		}
 		if strings.TrimSpace(req.ChallengeID) == "" || strings.TrimSpace(req.VerificationCode) == "" {
 			writeError(w, http.StatusBadRequest, "challengeId and verificationCode are required for email ASN verification")
 			return

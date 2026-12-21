@@ -8,6 +8,7 @@ export const siteState = reactive({
   loaded: false,
   siteName: 'DN42-AutoPeer',
   domain: '',
+  smtpEnabled: false,
   server: {
     name: '',
     hoster: '',
@@ -55,6 +56,7 @@ export async function loadSiteInfo() {
       if (typeof data.domain === 'string') {
         siteState.domain = data.domain
       }
+      siteState.smtpEnabled = Boolean(data.smtpEnabled)
       const kioubit = data.oauth?.kioubit
       if (kioubit && typeof kioubit === 'object') {
         siteState.oauth.kioubit.enabled = Boolean(kioubit.enabled)

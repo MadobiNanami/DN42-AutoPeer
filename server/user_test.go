@@ -1435,3 +1435,149 @@ func TestManualUserOAuthBindAndDirectLogin(t *testing.T) {
 		t.Fatalf("expected real_asn_owner oauth_sub updated, got %+v", reloadedRealOwner)
 	}
 }
+
+// TestSMTPDisabledEmailPolicy 验证 SMTP 未开启时前后端邮箱策略: 不要求也不允许用户配置/验证邮箱, 且可直接登录, 开启 SMTP 后历史无邮箱用户不死锁并可正常绑定邮箱.
+func TestSMTPDisabledEmailPolicy(t *testing.T) {
+	srv := newTestServer(t, nil)
+	// 不注入 sendHook 且 cfg.SMTP.Enabled=false, 模拟 SMTP 未开启状态.
+
+	// 1. /api/v1/system/info 应返回 smtpEnabled=false.
+	code, infoResp := doJSONRequest(t, srv, http.MethodGet, "/api/v1/system/info", "", nil)
+	if code != http.StatusOK || !infoResp.Success {
+		t.Fatalf("GET /api/v1/system/info failed: code=%d resp=%+v", code, infoResp)
+	}
+	if infoResp.Data.(map[string]any)["smtpEnabled"] != false {
+		t.Fatalf("expected smtpEnabled=false in system/info, got %+v", infoResp.Data)
+	}
+
+	// 2. SMTP 关闭时注册若携带 email 应被 403 拒绝.
+	code, rejectResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
+		"username": "nosmtp_admin",
+		"password": "Password123!",
+		"email":    "blocked@dn42.example",
+	})
+	if code != http.StatusForbidden || rejectResp.Success {
+		t.Fatalf("register with email while SMTP disabled expected 403, got code=%d resp=%+v", code, rejectResp)
+	}
+
+	// 3. 不携带 email 注册首位管理员与普通用户应成功且 verificationRequired=false.
+	code, regAdmin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
+		"username": "nosmtp_admin",
+		"password": "Password123!",
+	})
+	if code != http.StatusOK || !regAdmin.Success {
+		t.Fatalf("register admin without email failed: code=%d resp=%+v", code, regAdmin)
+	}
+	regAdminData := regAdmin.Data.(map[string]any)
+	if regAdminData["role"] != "admin" || regAdminData["verificationRequired"] != false || regAdminData["smtpEnabled"] != false {
+		t.Fatalf("unexpected register response while SMTP disabled: %+v", regAdminData)
+	}
+
+	code, regUser := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/register", "", map[string]any{
+		"username": "nosmtp_user",
+		"password": "Password123!",
+	})
+	if code != http.StatusOK || !regUser.Success {
+		t.Fatalf("register second user without email failed: code=%d resp=%+v", code, regUser)
+	}
+
+	// 4. 直接登录应成功, 无需邮箱验证.
+	code, loginAdmin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "nosmtp_admin",
+		"password": "Password123!",
+	})
+	if code != http.StatusOK || !loginAdmin.Success {
+		t.Fatalf("admin login without email failed: code=%d resp=%+v", code, loginAdmin)
+	}
+	adminToken := loginAdmin.Data.(map[string]any)["token"].(string)
+
+	code, loginUser := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "nosmtp_user",
+		"password": "Password123!",
+	})
+	if code != http.StatusOK || !loginUser.Success {
+		t.Fatalf("user login without email failed: code=%d resp=%+v", code, loginUser)
+	}
+	userToken := loginUser.Data.(map[string]any)["token"].(string)
+
+	// 5. 邮箱验证/重发/改绑挑战/ASN 邮箱挑战/编辑邮箱与 emailVerified 均应被 403 拒绝.
+	if code, _ := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/verifyEmail", "", map[string]any{
+		"username": "nosmtp_user",
+		"code":     "123456",
+	}); code != http.StatusForbidden {
+		t.Fatalf("verifyEmail while SMTP disabled expected 403, got %d", code)
+	}
+	if code, _ := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/resendVerifyEmail", "", map[string]any{
+		"username": "nosmtp_user",
+	}); code != http.StatusForbidden {
+		t.Fatalf("resendVerifyEmail while SMTP disabled expected 403, got %d", code)
+	}
+	if code, _ := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/emailChangeChallenge", userToken, map[string]any{
+		"email": "try@dn42.example",
+	}); code != http.StatusForbidden {
+		t.Fatalf("emailChangeChallenge while SMTP disabled expected 403, got %d", code)
+	}
+	if code, _ := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/asnChallenge", userToken, map[string]any{
+		"asn":    4242423601,
+		"method": "email",
+	}); code != http.StatusForbidden {
+		t.Fatalf("asnChallenge(method=email) while SMTP disabled expected 403, got %d", code)
+	}
+
+	member, err := srv.db.GetUserByUsername("nosmtp_user")
+	if err != nil {
+		t.Fatalf("load nosmtp_user failed: %v", err)
+	}
+	if code, _ := doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", adminToken, map[string]any{
+		"userId": member.ID,
+		"email":  "adminset@dn42.example",
+	}); code != http.StatusForbidden {
+		t.Fatalf("admin setting user email while SMTP disabled expected 403, got %d", code)
+	}
+	if code, _ := doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", adminToken, map[string]any{
+		"userId":        member.ID,
+		"emailVerified": true,
+	}); code != http.StatusForbidden {
+		t.Fatalf("admin setting emailVerified while SMTP disabled expected 403, got %d", code)
+	}
+
+	// 修改用户名等非邮箱字段仍正常可用.
+	if code, editResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", userToken, map[string]any{
+		"username": "nosmtp_renamed",
+	}); code != http.StatusOK || !editResp.Success {
+		t.Fatalf("renaming user while SMTP disabled failed: code=%d resp=%+v", code, editResp)
+	}
+
+	// 6. 后续开启 SMTP 后, 无邮箱老用户仍可正常登录并能通过验证码绑定新邮箱.
+	mailCap := &testMailCapture{}
+	srv.GetMailer().SetSendHook(mailCap.record)
+
+	code, infoAfter := doJSONRequest(t, srv, http.MethodGet, "/api/v1/system/info", "", nil)
+	if code != http.StatusOK || infoAfter.Data.(map[string]any)["smtpEnabled"] != true {
+		t.Fatalf("expected smtpEnabled=true after enabling SMTP, got code=%d resp=%+v", code, infoAfter)
+	}
+
+	code, relogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "nosmtp_renamed",
+		"password": "Password123!",
+	})
+	if code != http.StatusOK || !relogin.Success {
+		t.Fatalf("existing no-email user login after enabling SMTP failed: code=%d resp=%+v", code, relogin)
+	}
+	reloginToken := relogin.Data.(map[string]any)["token"].(string)
+
+	code, chResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/emailChangeChallenge", reloginToken, map[string]any{
+		"email": "later@dn42.example",
+	})
+	if code != http.StatusOK || !chResp.Success {
+		t.Fatalf("emailChangeChallenge after enabling SMTP failed: code=%d resp=%+v", code, chResp)
+	}
+	vCode := extractCodeFromHTML(t, mailCap.last().HTMLBody)
+	code, bindEmailResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/user/edit", reloginToken, map[string]any{
+		"email":     "later@dn42.example",
+		"emailCode": vCode,
+	})
+	if code != http.StatusOK || !bindEmailResp.Success {
+		t.Fatalf("binding email after enabling SMTP failed: code=%d resp=%+v", code, bindEmailResp)
+	}
+}

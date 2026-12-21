@@ -97,7 +97,7 @@
       </form>
     </section>
 
-    <section class="section-block">
+    <section v-if="siteState.smtpEnabled" class="section-block">
       <div class="section-head">
         <div>
           <h2>Contact email</h2>
@@ -133,8 +133,9 @@
       </form>
     </section>
 
-    <!-- 修改联系邮箱验证码确认对话框 -->
+    <!-- 修改联系邮箱验证码确认对话框 (仅在 SMTP 开启时显示) -->
     <BaseDialog
+      v-if="siteState.smtpEnabled"
       v-model="verifyDialogOpen"
       title="Confirm your new email"
       subtitle="Enter the 6-digit verification code sent to your new email address to complete the change."
@@ -197,6 +198,7 @@ import { ref, watch } from 'vue'
 import BaseDialog from '../components/BaseDialog.vue'
 import { userApi } from '../api/user.js'
 import { authState, fetchCurrentUser } from '../utils/auth.js'
+import { siteState } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
 
 const username = ref(authState.user?.username || '')
