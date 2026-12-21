@@ -4,7 +4,7 @@
     <aside class="shell-rail">
       <div class="rail-top">
         <div class="rail-brand">
-          <span class="rail-dot" aria-hidden="true"></span>
+          <img :src="logoUrl" alt="" class="rail-logo" aria-hidden="true" />
           <span class="rail-title">{{ siteState.siteName }}</span>
         </div>
 
@@ -109,6 +109,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import logoUrl from '../assets/logo.svg'
 import { authState, isAdmin, logoutSession } from '../utils/auth.js'
 import { siteState } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
@@ -176,11 +177,12 @@ async function handleSignOut() {
   padding: 0 8px;
 }
 
-.rail-dot {
-  width: 9px;
-  height: 9px;
-  background-color: var(--signal);
-  border-radius: 2px;
+.rail-logo {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  display: block;
+  border-radius: 6px;
 }
 
 .rail-title {

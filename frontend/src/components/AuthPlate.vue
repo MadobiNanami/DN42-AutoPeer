@@ -3,7 +3,7 @@
   <aside class="auth-plate">
     <div class="plate-header">
       <div class="brand-mark">
-        <span class="brand-dot" aria-hidden="true"></span>
+        <img :src="logoUrl" alt="" class="brand-logo" aria-hidden="true" />
         <span class="brand-name">{{ siteState.siteName }}</span>
       </div>
       <p class="plate-lead">
@@ -69,6 +69,7 @@
 </template>
 
 <script setup>
+import logoUrl from '../assets/logo.svg'
 import { siteState } from '../utils/site.js'
 
 const currentYear = new Date().getFullYear()
@@ -101,12 +102,12 @@ const currentYear = new Date().getFullYear()
   gap: 10px;
 }
 
-.brand-dot {
-  width: 10px;
-  height: 10px;
-  background-color: var(--signal);
-  border: 2px solid #eef3f7;
-  border-radius: 2px;
+.brand-logo {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: block;
+  border-radius: 6px;
 }
 
 .brand-name {

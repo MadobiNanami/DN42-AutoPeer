@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="DN42-AutoPeer BIRD Routing Wing Icon">
+  <defs>
+    <linearGradient id="bg5" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f6f8fa"/>
+      <stop offset="100%" stop-color="#e3edf7"/>
+    </linearGradient>
+    <linearGradient id="wingDark5" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b2d3b"/>
+      <stop offset="100%" stop-color="#0b5cad"/>
+    </linearGradient>
+    <linearGradient id="wingLight5" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0b5cad"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Crisp light card plate -->
+  <rect x="12" y="12" width="232" height="232" rx="52" fill="url(#bg5)" stroke="#b4c4d3" stroke-width="4"/>
+
+  <!-- Seamless geometric origami routing bird -->
+  <!-- Back wing -->
+  <polygon points="48,80 156,116 112,156" fill="url(#wingDark5)"/>
+  <!-- Tail (shares exact edge with body) -->
+  <polygon points="118,158 64,198 102,140" fill="#14212b"/>
+  <!-- Lower green routing body facet -->
+  <polygon points="116,160 174,120 148,184" fill="#157347"/>
+  <!-- Main soaring wing (overlaps cleanly with no seam) -->
+  <polygon points="74,56 176,120 116,162" fill="url(#wingLight5)"/>
+  <!-- Head & beak pointing right -->
+  <polygon points="164,104 214,120 166,144" fill="#14212b"/>
+
+  <!-- BGP node joints overlaid on wing & eye vertices -->
+  <circle cx="74" cy="56" r="10" fill="#ffffff" stroke="#0b5cad" stroke-width="5"/>
+  <circle cx="175" cy="121" r="9" fill="#ffffff" stroke="#14212b" stroke-width="4.5"/>
+  <circle cx="148" cy="184" r="9" fill="#4ade80" stroke="#157347" stroke-width="4.5"/>
+
+  <!-- Subtle packet trail lines -->
+  <line x1="46" y1="168" x2="72" y2="168" stroke="#0b5cad" stroke-opacity="0.45" stroke-width="5" stroke-linecap="round"/>
+  <line x1="38" y1="184" x2="58" y2="184" stroke="#0b5cad" stroke-opacity="0.3" stroke-width="5" stroke-linecap="round"/>
+</svg>
