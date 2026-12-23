@@ -88,6 +88,19 @@ func (s *Server) filterScopedPeers(r *http.Request) ([]database.Peer, int, strin
 	return peers, http.StatusOK, ""
 }
 
+// loadProbeNodeMap 查询全部节点并构建按节点 ID 索引的查找表, 用于在探针会话响应中附带节点名称与地区.
+func (s *Server) loadProbeNodeMap() map[int64]database.Node {
+	nodes, err := s.db.ListNodes()
+	if err != nil {
+		return map[int64]database.Node{}
+	}
+	nodeByID := make(map[int64]database.Node, len(nodes))
+	for _, n := range nodes {
+		nodeByID[n.ID] = n
+	}
+	return nodeByID
+}
+
 // handleProbePeers 处理 GET /api/v1/probe/peers 请求, 返回用户名下 Peer 的实时 BGP 会话状态与收发前缀数.
 func (s *Server) handleProbePeers(w http.ResponseWriter, r *http.Request) {
 	peers, code, msg := s.filterScopedPeers(r)
@@ -104,24 +117,28 @@ func (s *Server) handleProbePeers(w http.ResponseWriter, r *http.Request) {
 	for _, sn := range snaps {
 		snapByID[sn.TargetID] = sn
 	}
+	nodeByID := s.loadProbeNodeMap()
 
 	sessions := make([]map[string]any, 0, len(peers))
 	for _, p := range peers {
 		if !p.IsPassed {
 			continue
 		}
+		node := nodeByID[p.NodeID]
 		item := map[string]any{
-			"peerId":    p.ID,
-			"nodeId":    p.NodeID,
-			"asn":       p.ASN,
-			"ifName":    p.IfName,
-			"isUp":      false,
-			"state":     "Unknown",
-			"since":     "",
-			"lastError": "",
-			"imported":  0,
-			"exported":  0,
-			"updatedAt": "",
+			"peerId":     p.ID,
+			"nodeId":     p.NodeID,
+			"nodeName":   node.Name,
+			"nodeRegion": node.Region,
+			"asn":        p.ASN,
+			"ifName":     p.IfName,
+			"isUp":       false,
+			"state":      "Unknown",
+			"since":      "",
+			"lastError":  "",
+			"imported":   0,
+			"exported":   0,
+			"updatedAt":  "",
 		}
 		if sn, ok := snapByID[p.ID]; ok {
 			item["isUp"] = sn.IsUp
@@ -161,15 +178,19 @@ func (s *Server) handleProbeWireGuard(w http.ResponseWriter, r *http.Request) {
 	for _, sn := range snaps {
 		snapByID[sn.TargetID] = sn
 	}
+	nodeByID := s.loadProbeNodeMap()
 
 	tunnels := make([]map[string]any, 0, len(peers))
 	for _, p := range peers {
 		if !p.IsPassed {
 			continue
 		}
+		node := nodeByID[p.NodeID]
 		item := map[string]any{
 			"peerId":          p.ID,
 			"nodeId":          p.NodeID,
+			"nodeName":        node.Name,
+			"nodeRegion":      node.Region,
 			"asn":             p.ASN,
 			"ifName":          p.IfName,
 			"isUp":            false,

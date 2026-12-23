@@ -487,7 +487,7 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		t.Fatalf("probe/peers failed: code=%d resp=%+v", code, pPeersResp)
 	}
 	sessions := pPeersResp.Data.(map[string]any)["bgpSessions"].([]any)
-	if len(sessions) != 1 || sessions[0].(map[string]any)["state"] != "Established" {
+	if len(sessions) != 1 || sessions[0].(map[string]any)["state"] != "Established" || sessions[0].(map[string]any)["nodeName"] != "eu-fra-01" || sessions[0].(map[string]any)["nodeRegion"] != "EU-DE" {
 		t.Fatalf("unexpected probe/peers sessions: %+v", sessions)
 	}
 
@@ -496,7 +496,7 @@ func TestPeersWGProbeSystemFullFlow(t *testing.T) {
 		t.Fatalf("probe/wireguard failed: code=%d resp=%+v", code, pWGResp)
 	}
 	tunnels := pWGResp.Data.(map[string]any)["wgTunnels"].([]any)
-	if len(tunnels) != 1 || tunnels[0].(map[string]any)["isUp"] != true {
+	if len(tunnels) != 1 || tunnels[0].(map[string]any)["isUp"] != true || tunnels[0].(map[string]any)["nodeName"] != "eu-fra-01" || tunnels[0].(map[string]any)["nodeRegion"] != "EU-DE" {
 		t.Fatalf("unexpected probe/wireguard tunnels: %+v", tunnels)
 	}
 

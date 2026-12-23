@@ -111,6 +111,7 @@
             <thead>
               <tr>
                 <th>ASN / Interface</th>
+                <th>Node</th>
                 <th>State</th>
                 <th>Imported</th>
                 <th>Exported</th>
@@ -123,6 +124,10 @@
                 <td>
                   <div class="mono strong-cell">AS{{ s.asn }}</div>
                   <div class="mono muted sub-cell">{{ s.ifName }}</div>
+                </td>
+                <td>
+                  <div class="strong-cell">{{ resolveNodeName(s) }}</div>
+                  <div v-if="resolveNodeRegion(s)" class="muted sub-cell">{{ resolveNodeRegion(s) }}</div>
                 </td>
                 <td>
                   <span class="badge" :class="s.isUp ? 'badge-ok' : 'badge-danger'">
@@ -150,6 +155,7 @@
             <thead>
               <tr>
                 <th>ASN / Interface</th>
+                <th>Node</th>
                 <th>Link</th>
                 <th>Latest handshake</th>
                 <th>RX / TX</th>
@@ -161,6 +167,10 @@
                 <td>
                   <div class="mono strong-cell">AS{{ t.asn }}</div>
                   <div class="mono muted sub-cell">{{ t.ifName }}</div>
+                </td>
+                <td>
+                  <div class="strong-cell">{{ resolveNodeName(t) }}</div>
+                  <div v-if="resolveNodeRegion(t)" class="muted sub-cell">{{ resolveNodeRegion(t) }}</div>
                 </td>
                 <td>
                   <span class="badge" :class="t.isUp ? 'badge-ok' : ''">
@@ -250,7 +260,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { probeApi } from '../api/probe.js'
 import { pushToast } from '../utils/toast.js'
 
@@ -260,6 +270,27 @@ const wgTunnels = ref([])
 const loading = ref(false)
 const errorMsg = ref('')
 const activeTab = ref('bgp')
+
+const nodeById = computed(() => {
+  const map = new Map()
+  for (const item of nodeMetrics.value) {
+    map.set(item.nodeId, item)
+  }
+  return map
+})
+
+function resolveNodeName(entry) {
+  if (entry.nodeName) return entry.nodeName
+  const matched = nodeById.value.get(entry.nodeId)
+  if (matched?.name) return matched.name
+  return entry.nodeId ? `Node #${entry.nodeId}` : '-'
+}
+
+function resolveNodeRegion(entry) {
+  if (entry.nodeRegion) return entry.nodeRegion
+  const matched = nodeById.value.get(entry.nodeId)
+  return matched?.region || ''
+}
 
 const lgForm = reactive({
   nodeId: 0,
