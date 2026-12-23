@@ -215,9 +215,9 @@ func (d *Deployer) RunLookingGlass(ctx context.Context, sshCfg sshclient.Connect
 	switch strings.ToLower(strings.TrimSpace(command)) {
 	case "ping":
 		if isV6 {
-			remoteCmd = fmt.Sprintf("ping -6 -c 4 -W 2 %s 2>&1", normalized)
+			remoteCmd = fmt.Sprintf("ping6 -c 4 -W 2 %s 2>&1", normalized)
 		} else {
-			remoteCmd = fmt.Sprintf("ping -4 -c 4 -W 2 %s 2>&1", normalized)
+			remoteCmd = fmt.Sprintf("ping -c 4 -W 2 %s 2>&1", normalized)
 		}
 	case "traceroute":
 		if isV6 {
