@@ -94,6 +94,19 @@
           <div class="rail-meta-copy">
             &copy; {{ currentYear }} {{ siteState.softwareInfo.developer || siteState.softwareInfo.name }}
           </div>
+          <div class="rail-meta-links">
+            <a
+              href="https://github.com/MadobiNanami/DN42-AutoPeer"
+              target="_blank"
+              rel="noopener noreferrer"
+            >GitHub</a>
+            <span aria-hidden="true">&middot;</span>
+            <a
+              href="https://gitea.nanami.tech/NanamiAdmin/DN42-AutoPeer"
+              target="_blank"
+              rel="noopener noreferrer"
+            >Gitea</a>
+          </div>
         </footer>
       </div>
     </aside>
@@ -280,6 +293,24 @@ async function handleSignOut() {
 .rail-meta-line,
 .rail-meta-copy {
   word-break: break-word;
+}
+
+.rail-meta-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.rail-meta-links a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.rail-meta-links a:hover {
+  color: var(--signal);
+  text-decoration: underline;
 }
 
 .shell-content {

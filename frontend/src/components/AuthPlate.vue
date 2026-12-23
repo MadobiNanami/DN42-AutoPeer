@@ -64,6 +64,19 @@
         <span>&copy; {{ currentYear }} {{ siteState.softwareInfo.developer || siteState.softwareInfo.name }}</span>
         <span v-if="siteState.server.hoster"> &middot; Hosted by {{ siteState.server.hoster }}</span>
       </div>
+      <div class="plate-meta-links">
+        <a
+          href="https://github.com/MadobiNanami/DN42-AutoPeer"
+          target="_blank"
+          rel="noopener noreferrer"
+        >GitHub</a>
+        <span aria-hidden="true">&middot;</span>
+        <a
+          href="https://gitea.nanami.tech/NanamiAdmin/DN42-AutoPeer"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Gitea</a>
+      </div>
     </footer>
   </aside>
 </template>
@@ -189,6 +202,25 @@ const currentYear = new Date().getFullYear()
 
 .plate-meta-copy {
   font-size: 0.75rem;
+}
+
+.plate-meta-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 0.75rem;
+}
+
+.plate-meta-links a {
+  color: var(--plate-muted);
+  text-decoration: none;
+}
+
+.plate-meta-links a:hover {
+  color: var(--plate-text);
+  text-decoration: underline;
 }
 
 @media (max-width: 860px) {
