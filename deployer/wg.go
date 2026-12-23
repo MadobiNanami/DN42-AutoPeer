@@ -90,7 +90,7 @@ func (d *Deployer) ListWGInterfaces(ctx context.Context, sshCfg sshclient.Connec
 	return result, nil
 }
 
-// GetWGInterface 获取指定节点上某 WireGuard 接口的配置文件内容与实时 wg show dump 输出.
+// GetWGInterface 获取指定节点上某 WireGuard 接口的配置文件内容与实时 wg show 输出.
 func (d *Deployer) GetWGInterface(ctx context.Context, sshCfg sshclient.ConnectConfig, ifName string) (*WGInterfaceDetail, error) {
 	if err := security.ValidateWGInterfaceName(ifName); err != nil {
 		return nil, err
@@ -106,11 +106,11 @@ func (d *Deployer) GetWGInterface(ctx context.Context, sshCfg sshclient.ConnectC
 	if cfgErr != nil {
 		return nil, fmt.Errorf("failed to read %s: %s %s", confPath, cfgOut, cfgErrOut)
 	}
-	dumpOut, _, _ := exec.Run(ctx, fmt.Sprintf("wg show %s dump 2>&1 || true", ifName))
+	showOut, _, _ := exec.Run(ctx, fmt.Sprintf("wg show %s 2>&1 || true", ifName))
 
 	return &WGInterfaceDetail{
 		ConfigContent: cfgOut,
-		RuntimeDump:   dumpOut,
+		RuntimeDump:   showOut,
 	}, nil
 }
 
