@@ -678,6 +678,59 @@
       @confirm="executePeerAction"
       @cancel="resetPeerConfirm"
     />
+
+    <!-- 普通用户申请 Peer 成功提示对话框 -->
+    <BaseDialog
+      v-model="requestSuccessDialog.open"
+      title="Peer request submitted"
+      subtitle="Your peering application has been received and is awaiting administrator approval."
+      max-width="500px"
+    >
+      <div class="request-success-body">
+        <div class="notice notice-ok">
+          Your peer application is now listed under <strong>Awaiting Pass</strong>. Once approved by an administrator, the configuration will be deployed to the edge node and moved to <strong>Added Peers</strong>.
+        </div>
+
+        <dl class="success-summary">
+          <div class="summary-row">
+            <dt>DN42 ASN</dt>
+            <dd class="mono">AS{{ requestSuccessDialog.asn }}</dd>
+          </div>
+          <div v-if="requestSuccessDialog.nodeName" class="summary-row">
+            <dt>Edge node</dt>
+            <dd>{{ requestSuccessDialog.nodeName }}</dd>
+          </div>
+          <div v-if="requestSuccessDialog.ifName" class="summary-row">
+            <dt>Interface</dt>
+            <dd class="mono">{{ requestSuccessDialog.ifName }}</dd>
+          </div>
+          <div v-if="requestSuccessDialog.allocatedPort" class="summary-row">
+            <dt>Allocated UDP port</dt>
+            <dd class="mono">{{ requestSuccessDialog.allocatedPort }}</dd>
+          </div>
+        </dl>
+
+        <p class="promo-footnote">
+          Deploy your own AutoPeer:
+          <a
+            href="https://autopeer-dn42.products.nanami.tech/"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="mono"
+          >https://autopeer-dn42.products.nanami.tech/</a>
+        </p>
+      </div>
+
+      <template #footer>
+        <button
+          type="button"
+          class="btn btn-primary"
+          @click="requestSuccessDialog.open = false"
+        >
+          Done
+        </button>
+      </template>
+    </BaseDialog>
   </div>
 </template>
 
@@ -749,6 +802,14 @@ const routerType = ref('bird2')
 const configLoading = ref(false)
 const configError = ref('')
 const generatedConfig = ref(null)
+
+const requestSuccessDialog = reactive({
+  open: false,
+  asn: '',
+  nodeName: '',
+  ifName: '',
+  allocatedPort: null
+})
 
 const userAsns = computed(() => authState.asns || [])
 const passedPeers = computed(() => peers.value.filter((p) => Boolean(p.isPassed)))
@@ -946,6 +1007,15 @@ async function submitPeerForm() {
       const res = await peersApi.add(createPayload)
       const data = res.data || {}
       if (data.isPassed === false || data.deployStatus === 'awaiting_pass') {
+        const selectedNode = nodes.value.find((n) => n.id === Number(form.nodeId))
+        const normalizedAsn = String(form.asn || '').replace(/^as/i, '').trim()
+        requestSuccessDialog.asn = normalizedAsn
+        requestSuccessDialog.nodeName = selectedNode
+          ? `${selectedNode.name}${selectedNode.region ? ` (${selectedNode.region})` : ''}`
+          : ''
+        requestSuccessDialog.ifName = data.ifName || ''
+        requestSuccessDialog.allocatedPort = data.allocatedPort || null
+
         activePeerView.value = 'awaiting'
         deployNotice.value = {
           type: 'warn',
@@ -953,6 +1023,10 @@ async function submitPeerForm() {
           output: ''
         }
         pushToast('Peer application submitted (Awaiting Pass)', 'info')
+        closeForm()
+        requestSuccessDialog.open = true
+        await loadAll()
+        return
       } else {
         activePeerView.value = 'passed'
         deployNotice.value = {
@@ -1459,6 +1533,49 @@ onMounted(loadAll)
   font-size: 0.8rem;
   white-space: pre-wrap;
   overflow-x: auto;
+}
+
+.request-success-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.success-summary {
+  margin: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.88rem;
+}
+
+.summary-row:last-child {
+  border-bottom: none;
+}
+
+.summary-row dt {
+  color: var(--muted);
+}
+
+.summary-row dd {
+  margin: 0;
+  font-weight: 500;
+}
+
+.promo-footnote {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: break-all;
 }
 
 @media (max-width: 820px) {
