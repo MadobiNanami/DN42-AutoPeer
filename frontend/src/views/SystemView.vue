@@ -1,13 +1,13 @@
-<!-- 本页面为管理员专属系统运维页, 提供全局配置热更新与僵尸 Peer 清理调度. -->
+<!-- 本页面为管理员专属系统运维页, 通过下拉选择框切换 General、SMTP、WireGuard 与 Maintenance 子页面. -->
 <template>
   <div class="page-stack">
-    <!-- 全局系统设置 -->
+    <!-- 顶部标题与子页面选择框 -->
     <section class="section-block">
       <div class="section-head">
         <div>
           <h1>System settings</h1>
           <p class="muted">
-            Configure the public domain, zombie peer cleanup threshold, default RPKI servers, and Kioubit OAuth credentials.
+            Manage global portal configuration, email delivery, WireGuard defaults, and maintenance operations.
           </p>
         </div>
         <button
@@ -18,6 +18,39 @@
         >
           {{ loadingSettings ? 'Reloading...' : 'Reload' }}
         </button>
+      </div>
+
+      <div class="section-selector">
+        <div class="field selector-field">
+          <label class="field-label" for="sys-section-select">Settings section</label>
+          <select
+            id="sys-section-select"
+            v-model="activeSection"
+            class="input"
+            @change="handleSectionChange"
+          >
+            <option value="general">General</option>
+            <option value="smtp">SMTP</option>
+            <option value="wireguard">WireGuard</option>
+            <option value="maintenance">Maintenance</option>
+          </select>
+        </div>
+      </div>
+
+      <div v-if="loadError" class="notice notice-error load-error" role="alert">
+        {{ loadError }}
+      </div>
+    </section>
+
+    <!-- General 常规与全局设置 -->
+    <section v-if="activeSection === 'general'" class="section-block">
+      <div class="section-head">
+        <div>
+          <h2>General</h2>
+          <p class="muted">
+            Configure the site name, public domain, zombie peer cleanup threshold, WHOIS server, default RPKI servers, and Kioubit OAuth credentials.
+          </p>
+        </div>
       </div>
 
       <div v-if="settingsError" class="notice notice-error block-gap" role="alert">
@@ -138,7 +171,7 @@
     </section>
 
     <!-- SMTP 邮件服务配置 -->
-    <section class="section-block">
+    <section v-else-if="activeSection === 'smtp'" class="section-block">
       <div class="section-head">
         <div>
           <h2>SMTP email delivery</h2>
@@ -266,8 +299,8 @@
       </form>
     </section>
 
-    <!-- 全局 WireGuard Peer 默认参数 -->
-    <section class="section-block">
+    <!-- WireGuard 全局 Peer 默认参数 -->
+    <section v-else-if="activeSection === 'wireguard'" class="section-block">
       <div class="section-head">
         <div>
           <h2>WireGuard peer defaults</h2>
@@ -331,8 +364,8 @@
       </form>
     </section>
 
-    <!-- 僵尸 Peer 清理 -->
-    <section class="section-block">
+    <!-- Maintenance 运维清理 -->
+    <section v-else-if="activeSection === 'maintenance'" class="section-block">
       <div class="section-head">
         <div>
           <h2>Zombie peer cleanup</h2>
@@ -416,13 +449,44 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { systemApi } from '../api/system.js'
 import { setSiteName, loadSiteInfo } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
 
+const VALID_SECTIONS = new Set(['general', 'smtp', 'wireguard', 'maintenance'])
+
+function normalizeSection(raw) {
+  const value = String(raw || '').trim().toLowerCase()
+  return VALID_SECTIONS.has(value) ? value : 'general'
+}
+
+const route = useRoute()
+const router = useRouter()
+const activeSection = ref(normalizeSection(route.query.section))
+
+watch(
+  () => route.query.section,
+  (next) => {
+    const normalized = normalizeSection(next)
+    if (normalized !== activeSection.value) {
+      activeSection.value = normalized
+    }
+  }
+)
+
+function handleSectionChange() {
+  const next = normalizeSection(activeSection.value)
+  activeSection.value = next
+  if (route.query.section !== next) {
+    router.replace({ query: { ...route.query, section: next } })
+  }
+}
+
 const loadingSettings = ref(false)
+const loadError = ref('')
 const savingSettings = ref(false)
 const settingsError = ref('')
 const secretConfigured = ref(false)
@@ -493,7 +557,7 @@ function formatTime(iso) {
 
 async function loadSettings() {
   loadingSettings.value = true
-  settingsError.value = ''
+  loadError.value = ''
   try {
     const res = await systemApi.getSettings()
     const s = res.data?.settings || {}
@@ -525,7 +589,7 @@ async function loadSettings() {
     wgForm.postUpText = (wg.postUp || []).join('\n')
     wgForm.postDownText = (wg.postDown || []).join('\n')
   } catch (err) {
-    settingsError.value = err.message || 'Failed to load system settings'
+    loadError.value = err.message || 'Failed to load system settings'
   } finally {
     loadingSettings.value = false
   }
@@ -727,6 +791,18 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.section-selector {
+  margin-bottom: 4px;
+}
+
+.selector-field {
+  max-width: 340px;
+}
+
+.load-error {
+  margin-top: 16px;
 }
 
 .settings-form {
