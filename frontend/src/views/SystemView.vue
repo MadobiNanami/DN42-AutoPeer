@@ -1,7 +1,6 @@
-<!-- 本页面为管理员专属系统运维页, 通过下拉选择框切换 General、SMTP、WireGuard 与 Maintenance 子页面. -->
+<!-- 本页面为管理员专属系统运维页, 通过标签页切换 General、SMTP、WireGuard 与 Maintenance 子页面. -->
 <template>
   <div class="page-stack">
-    <!-- 顶部标题与子页面选择框 -->
     <section class="section-block">
       <div class="section-head">
         <div>
@@ -20,410 +19,428 @@
         </button>
       </div>
 
-      <div class="section-selector">
-        <div class="field selector-field">
-          <label class="field-label" for="sys-section-select">Settings section</label>
-          <select
-            id="sys-section-select"
-            v-model="activeSection"
-            class="input"
-            @change="handleSectionChange"
-          >
-            <option value="general">General</option>
-            <option value="smtp">SMTP</option>
-            <option value="wireguard">WireGuard</option>
-            <option value="maintenance">Maintenance</option>
-          </select>
-        </div>
-      </div>
+      <nav class="sub-tabs" aria-label="Settings section">
+        <button
+          type="button"
+          class="sub-tab"
+          :class="{ active: activeSection === 'general' }"
+          @click="selectSection('general')"
+        >
+          General
+        </button>
+        <button
+          type="button"
+          class="sub-tab"
+          :class="{ active: activeSection === 'smtp' }"
+          @click="selectSection('smtp')"
+        >
+          SMTP
+        </button>
+        <button
+          type="button"
+          class="sub-tab"
+          :class="{ active: activeSection === 'wireguard' }"
+          @click="selectSection('wireguard')"
+        >
+          WireGuard
+        </button>
+        <button
+          type="button"
+          class="sub-tab"
+          :class="{ active: activeSection === 'maintenance' }"
+          @click="selectSection('maintenance')"
+        >
+          Maintenance
+        </button>
+      </nav>
 
-      <div v-if="loadError" class="notice notice-error load-error" role="alert">
+      <div v-if="loadError" class="notice notice-error block-gap" role="alert">
         {{ loadError }}
       </div>
-    </section>
 
-    <!-- General 常规与全局设置 -->
-    <section v-if="activeSection === 'general'" class="section-block">
-      <div class="section-head">
-        <div>
-          <h2>General</h2>
-          <p class="muted">
-            Configure the site name, public domain, zombie peer cleanup threshold, WHOIS server, default RPKI servers, and Kioubit OAuth credentials.
-          </p>
+      <!-- General 常规与全局设置 -->
+      <div v-if="activeSection === 'general'" class="tab-panel">
+        <div class="section-head">
+          <div>
+            <h2>General</h2>
+            <p class="muted">
+              Configure the site name, public domain, zombie peer cleanup threshold, WHOIS server, default RPKI servers, and Kioubit OAuth credentials.
+            </p>
+          </div>
         </div>
-      </div>
 
-      <div v-if="settingsError" class="notice notice-error block-gap" role="alert">
-        {{ settingsError }}
-      </div>
+        <div v-if="settingsError" class="notice notice-error block-gap" role="alert">
+          {{ settingsError }}
+        </div>
 
-      <form class="settings-form" @submit.prevent="saveSettings">
-        <div class="grid-3">
-          <div class="field">
-            <label class="field-label" for="sys-sitename">Site name</label>
-            <input
-              id="sys-sitename"
-              v-model.trim="settingsForm.siteName"
-              class="input"
-              maxlength="64"
-              placeholder="DN42-AutoPeer"
-              required
-            />
-            <span class="field-hint">Displayed across the portal header, page title, and outbound emails.</span>
+        <form class="settings-form" @submit.prevent="saveSettings">
+          <div class="grid-3">
+            <div class="field">
+              <label class="field-label" for="sys-sitename">Site name</label>
+              <input
+                id="sys-sitename"
+                v-model.trim="settingsForm.siteName"
+                class="input"
+                maxlength="64"
+                placeholder="DN42-AutoPeer"
+                required
+              />
+              <span class="field-hint">Displayed across the portal header, page title, and outbound emails.</span>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="sys-domain">Public domain</label>
+              <input
+                id="sys-domain"
+                v-model.trim="settingsForm.domain"
+                class="input mono"
+                placeholder="https://autopeer.example.com"
+              />
+              <span class="field-hint">
+                OAuth callback URL: <span class="mono">{{ derivedCallbackUrl }}</span>
+              </span>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="sys-zombie">Zombie cleanup threshold (days)</label>
+              <input
+                id="sys-zombie"
+                v-model.number="settingsForm.zombieDays"
+                type="number"
+                min="1"
+                max="365"
+                class="input mono"
+                required
+              />
+              <span class="field-hint">Active peers inactive beyond this threshold are suspended and have ports released.</span>
+            </div>
           </div>
 
           <div class="field">
-            <label class="field-label" for="sys-domain">Public domain</label>
+            <label class="field-label" for="sys-whois">DN42 WHOIS server (host or host:port)</label>
             <input
-              id="sys-domain"
-              v-model.trim="settingsForm.domain"
+              id="sys-whois"
+              v-model.trim="settingsForm.whoisServer"
               class="input mono"
-              placeholder="https://autopeer.example.com"
+              placeholder="whois.dn42.dev:43"
             />
             <span class="field-hint">
-              OAuth callback URL: <span class="mono">{{ derivedCallbackUrl }}</span>
+              Used for Registry E-Mail and PGP ASN ownership lookups when no local DN42 registry cache is present (defaults to port 43 if omitted).
             </span>
           </div>
 
           <div class="field">
-            <label class="field-label" for="sys-zombie">Zombie cleanup threshold (days)</label>
-            <input
-              id="sys-zombie"
-              v-model.number="settingsForm.zombieDays"
-              type="number"
-              min="1"
-              max="365"
-              class="input mono"
-              required
-            />
-            <span class="field-hint">Active peers inactive beyond this threshold are suspended and have ports released.</span>
-          </div>
-        </div>
-
-        <div class="field">
-          <label class="field-label" for="sys-whois">DN42 WHOIS server (host or host:port)</label>
-          <input
-            id="sys-whois"
-            v-model.trim="settingsForm.whoisServer"
-            class="input mono"
-            placeholder="whois.dn42.dev:43"
-          />
-          <span class="field-hint">
-            Used for Registry E-Mail and PGP ASN ownership lookups when no local DN42 registry cache is present (defaults to port 43 if omitted).
-          </span>
-        </div>
-
-        <div class="field">
-          <label class="field-label" for="sys-rpki">Default RPKI servers (one host:port per line or comma-separated)</label>
-          <textarea
-            id="sys-rpki"
-            v-model="settingsForm.rpkiText"
-            class="input mono textarea"
-            rows="3"
-            placeholder="rpki1.dn42.us:8082"
-          ></textarea>
-        </div>
-
-        <div class="grid-2">
-          <div class="field">
-            <label class="field-label" for="sys-oauth-id">Kioubit OAuth client ID</label>
-            <input
-              id="sys-oauth-id"
-              v-model.trim="settingsForm.kioubitClientId"
-              class="input mono"
-              placeholder="client-id"
-            />
+            <label class="field-label" for="sys-rpki">Default RPKI servers (one host:port per line or comma-separated)</label>
+            <textarea
+              id="sys-rpki"
+              v-model="settingsForm.rpkiText"
+              class="input mono textarea"
+              rows="3"
+              placeholder="rpki1.dn42.us:8082"
+            ></textarea>
           </div>
 
-          <div class="field">
-            <label class="field-label" for="sys-oauth-secret">Kioubit OAuth client secret</label>
-            <input
-              id="sys-oauth-secret"
-              v-model.trim="settingsForm.kioubitClientSecret"
-              type="password"
-              class="input mono"
-              :placeholder="secretConfigured ? 'Configured (leave blank to keep current)' : 'Enter client secret'"
-            />
-          </div>
-        </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label" for="sys-oauth-id">Kioubit OAuth client ID</label>
+              <input
+                id="sys-oauth-id"
+                v-model.trim="settingsForm.kioubitClientId"
+                class="input mono"
+                placeholder="client-id"
+              />
+            </div>
 
-        <div class="grid-3">
-          <div class="field">
-            <label class="field-label" for="sys-auth-url">Kioubit authorize URL</label>
-            <input id="sys-auth-url" v-model.trim="settingsForm.kioubitAuthUrl" class="input mono" />
+            <div class="field">
+              <label class="field-label" for="sys-oauth-secret">Kioubit OAuth client secret</label>
+              <input
+                id="sys-oauth-secret"
+                v-model.trim="settingsForm.kioubitClientSecret"
+                type="password"
+                class="input mono"
+                :placeholder="secretConfigured ? 'Configured (leave blank to keep current)' : 'Enter client secret'"
+              />
+            </div>
           </div>
-          <div class="field">
-            <label class="field-label" for="sys-token-url">Kioubit token URL</label>
-            <input id="sys-token-url" v-model.trim="settingsForm.kioubitTokenUrl" class="input mono" />
-          </div>
-          <div class="field">
-            <label class="field-label" for="sys-userinfo-url">Kioubit userinfo URL</label>
-            <input id="sys-userinfo-url" v-model.trim="settingsForm.kioubitUserInfoUrl" class="input mono" />
-          </div>
-        </div>
 
-        <div class="form-actions">
-          <button type="submit" class="btn btn-primary" :disabled="savingSettings">
-            {{ savingSettings ? 'Saving...' : 'Save settings' }}
-          </button>
-        </div>
-      </form>
-    </section>
+          <div class="grid-3">
+            <div class="field">
+              <label class="field-label" for="sys-auth-url">Kioubit authorize URL</label>
+              <input id="sys-auth-url" v-model.trim="settingsForm.kioubitAuthUrl" class="input mono" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="sys-token-url">Kioubit token URL</label>
+              <input id="sys-token-url" v-model.trim="settingsForm.kioubitTokenUrl" class="input mono" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="sys-userinfo-url">Kioubit userinfo URL</label>
+              <input id="sys-userinfo-url" v-model.trim="settingsForm.kioubitUserInfoUrl" class="input mono" />
+            </div>
+          </div>
 
-    <!-- SMTP 邮件服务配置 -->
-    <section v-else-if="activeSection === 'smtp'" class="section-block">
-      <div class="section-head">
-        <div>
-          <h2>SMTP email delivery</h2>
-          <p class="muted">
-            Configure outbound SMTP credentials for registration email verification and DN42 Registry ASN email challenges.
-          </p>
-        </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" :disabled="savingSettings">
+              {{ savingSettings ? 'Saving...' : 'Save settings' }}
+            </button>
+          </div>
+        </form>
       </div>
 
-      <div v-if="smtpError" class="notice notice-error block-gap" role="alert">
-        {{ smtpError }}
-      </div>
-      <div v-if="smtpSuccess" class="notice notice-ok block-gap">
-        {{ smtpSuccess }}
-      </div>
-
-      <form class="settings-form" @submit.prevent="saveSmtpSettings">
-        <div class="check-group">
-          <label class="check-row">
-            <input v-model="smtpForm.enabled" type="checkbox" />
-            <span>Enable SMTP email delivery</span>
-          </label>
-          <label class="check-row">
-            <input v-model="smtpForm.skipTlsVerify" type="checkbox" />
-            <span>Skip TLS certificate verification</span>
-          </label>
-        </div>
-
-        <div class="grid-3">
-          <div class="field">
-            <label class="field-label" for="smtp-host">SMTP host</label>
-            <input
-              id="smtp-host"
-              v-model.trim="smtpForm.host"
-              class="input mono"
-              placeholder="smtp.example.com"
-            />
-          </div>
-          <div class="field">
-            <label class="field-label" for="smtp-port">Port</label>
-            <input
-              id="smtp-port"
-              v-model.number="smtpForm.port"
-              type="number"
-              min="1"
-              max="65535"
-              class="input mono"
-              placeholder="587"
-            />
-          </div>
-          <div class="field">
-            <label class="field-label" for="smtp-enc">Encryption</label>
-            <select id="smtp-enc" v-model="smtpForm.encryption" class="input">
-              <option value="starttls">STARTTLS (587)</option>
-              <option value="tls">Implicit TLS (465)</option>
-              <option value="none">None (plain relay)</option>
-            </select>
+      <!-- SMTP 邮件服务配置 -->
+      <div v-else-if="activeSection === 'smtp'" class="tab-panel">
+        <div class="section-head">
+          <div>
+            <h2>SMTP email delivery</h2>
+            <p class="muted">
+              Configure outbound SMTP credentials for registration email verification and DN42 Registry ASN email challenges.
+            </p>
           </div>
         </div>
 
-        <div class="grid-2">
+        <div v-if="smtpError" class="notice notice-error block-gap" role="alert">
+          {{ smtpError }}
+        </div>
+        <div v-if="smtpSuccess" class="notice notice-ok block-gap">
+          {{ smtpSuccess }}
+        </div>
+
+        <form class="settings-form" @submit.prevent="saveSmtpSettings">
+          <div class="check-group">
+            <label class="check-row">
+              <input v-model="smtpForm.enabled" type="checkbox" />
+              <span>Enable SMTP email delivery</span>
+            </label>
+            <label class="check-row">
+              <input v-model="smtpForm.skipTlsVerify" type="checkbox" />
+              <span>Skip TLS certificate verification</span>
+            </label>
+          </div>
+
+          <div class="grid-3">
+            <div class="field">
+              <label class="field-label" for="smtp-host">SMTP host</label>
+              <input
+                id="smtp-host"
+                v-model.trim="smtpForm.host"
+                class="input mono"
+                placeholder="smtp.example.com"
+              />
+            </div>
+            <div class="field">
+              <label class="field-label" for="smtp-port">Port</label>
+              <input
+                id="smtp-port"
+                v-model.number="smtpForm.port"
+                type="number"
+                min="1"
+                max="65535"
+                class="input mono"
+                placeholder="587"
+              />
+            </div>
+            <div class="field">
+              <label class="field-label" for="smtp-enc">Encryption</label>
+              <select id="smtp-enc" v-model="smtpForm.encryption" class="input">
+                <option value="starttls">STARTTLS (587)</option>
+                <option value="tls">Implicit TLS (465)</option>
+                <option value="none">None (plain relay)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label" for="smtp-user">Username (optional)</label>
+              <input
+                id="smtp-user"
+                v-model.trim="smtpForm.username"
+                class="input mono"
+                placeholder="noreply@example.com"
+              />
+            </div>
+            <div class="field">
+              <label class="field-label" for="smtp-pass">Password (optional)</label>
+              <input
+                id="smtp-pass"
+                v-model="smtpForm.password"
+                type="password"
+                class="input mono"
+                :placeholder="smtpPasswordConfigured ? 'Configured (leave blank to keep current)' : 'Enter SMTP password'"
+              />
+            </div>
+          </div>
+
           <div class="field">
-            <label class="field-label" for="smtp-user">Username (optional)</label>
+            <label class="field-label" for="smtp-from-addr">From address</label>
             <input
-              id="smtp-user"
-              v-model.trim="smtpForm.username"
+              id="smtp-from-addr"
+              v-model.trim="smtpForm.fromAddress"
+              type="email"
               class="input mono"
               placeholder="noreply@example.com"
             />
+            <span class="field-hint">Outbound messages use your configured Site name as the sender display name.</span>
           </div>
-          <div class="field">
-            <label class="field-label" for="smtp-pass">Password (optional)</label>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" :disabled="savingSmtp">
+              {{ savingSmtp ? 'Saving...' : 'Save SMTP settings' }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="testingSmtp || !smtpForm.host"
+              @click="testSmtpConnection"
+            >
+              {{ testingSmtp ? 'Testing...' : 'Test SMTP connection' }}
+            </button>
+          </div>
+        </form>
+
+        <form class="test-email-row" @submit.prevent="sendTestEmail">
+          <div class="field test-email-field">
+            <label class="field-label" for="smtp-test-to">Test recipient email</label>
             <input
-              id="smtp-pass"
-              v-model="smtpForm.password"
-              type="password"
+              id="smtp-test-to"
+              v-model.trim="testEmailTo"
+              type="email"
               class="input mono"
-              :placeholder="smtpPasswordConfigured ? 'Configured (leave blank to keep current)' : 'Enter SMTP password'"
+              placeholder="admin@example.com"
+              required
             />
           </div>
-        </div>
-
-        <div class="field">
-          <label class="field-label" for="smtp-from-addr">From address</label>
-          <input
-            id="smtp-from-addr"
-            v-model.trim="smtpForm.fromAddress"
-            type="email"
-            class="input mono"
-            placeholder="noreply@example.com"
-          />
-          <span class="field-hint">Outbound messages use your configured Site name as the sender display name.</span>
-        </div>
-
-        <div class="form-actions">
-          <button type="submit" class="btn btn-primary" :disabled="savingSmtp">
-            {{ savingSmtp ? 'Saving...' : 'Save SMTP settings' }}
+          <button type="submit" class="btn btn-secondary" :disabled="sendingTest || !testEmailTo">
+            {{ sendingTest ? 'Sending...' : 'Send test email' }}
           </button>
-          <button
-            type="button"
-            class="btn btn-secondary"
-            :disabled="testingSmtp || !smtpForm.host"
-            @click="testSmtpConnection"
-          >
-            {{ testingSmtp ? 'Testing...' : 'Test SMTP connection' }}
-          </button>
-        </div>
-      </form>
-
-      <form class="test-email-row" @submit.prevent="sendTestEmail">
-        <div class="field test-email-field">
-          <label class="field-label" for="smtp-test-to">Test recipient email</label>
-          <input
-            id="smtp-test-to"
-            v-model.trim="testEmailTo"
-            type="email"
-            class="input mono"
-            placeholder="admin@example.com"
-            required
-          />
-        </div>
-        <button type="submit" class="btn btn-secondary" :disabled="sendingTest || !testEmailTo">
-          {{ sendingTest ? 'Sending...' : 'Send test email' }}
-        </button>
-      </form>
-    </section>
-
-    <!-- WireGuard 全局 Peer 默认参数 -->
-    <section v-else-if="activeSection === 'wireguard'" class="section-block">
-      <div class="section-head">
-        <div>
-          <h2>WireGuard peer defaults</h2>
-          <p class="muted">
-            Global AllowedIPs and extra PostUp/PostDown hooks automatically written into every peer WireGuard configuration file.
-          </p>
-        </div>
+        </form>
       </div>
 
-      <div v-if="wgError" class="notice notice-error block-gap" role="alert">
-        {{ wgError }}
-      </div>
-      <div v-if="wgSuccess" class="notice notice-ok block-gap">
-        {{ wgSuccess }}
-      </div>
-
-      <form class="settings-form" @submit.prevent="saveWgDefaults">
-        <div class="field">
-          <label class="field-label" for="wg-allowed-ips">Global AllowedIPs (comma-separated CIDRs)</label>
-          <input
-            id="wg-allowed-ips"
-            v-model.trim="wgForm.allowedIps"
-            class="input mono"
-            placeholder="10.0.0.0/8, 172.20.0.0/14, 172.31.0.0/16, fd00::/8, fe80::/64"
-            required
-          />
-          <span class="field-hint">Written to the [Peer] AllowedIPs directive when deploying peers or creating WireGuard interfaces.</span>
-        </div>
-
-        <div class="grid-2">
-          <div class="field">
-            <label class="field-label" for="wg-postup">Global PostUp commands (one per line, optional)</label>
-            <textarea
-              id="wg-postup"
-              v-model="wgForm.postUpText"
-              class="input mono textarea"
-              rows="4"
-              placeholder="ip link set dev %i mtu 1420"
-            ></textarea>
-            <span class="field-hint">Appended as PostUp = ... under [Interface]. Use %i for the interface name.</span>
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="wg-postdown">Global PostDown commands (one per line, optional)</label>
-            <textarea
-              id="wg-postdown"
-              v-model="wgForm.postDownText"
-              class="input mono textarea"
-              rows="4"
-              placeholder="ip link delete dev %i || true"
-            ></textarea>
-            <span class="field-hint">Appended as PostDown = ... under [Interface].</span>
+      <!-- WireGuard 全局 Peer 默认参数 -->
+      <div v-else-if="activeSection === 'wireguard'" class="tab-panel">
+        <div class="section-head">
+          <div>
+            <h2>WireGuard peer defaults</h2>
+            <p class="muted">
+              Global AllowedIPs and extra PostUp/PostDown hooks automatically written into every peer WireGuard configuration file.
+            </p>
           </div>
         </div>
 
-        <div class="form-actions">
-          <button type="submit" class="btn btn-primary" :disabled="savingWg">
-            {{ savingWg ? 'Saving...' : 'Save WireGuard defaults' }}
-          </button>
+        <div v-if="wgError" class="notice notice-error block-gap" role="alert">
+          {{ wgError }}
         </div>
-      </form>
-    </section>
+        <div v-if="wgSuccess" class="notice notice-ok block-gap">
+          {{ wgSuccess }}
+        </div>
 
-    <!-- Maintenance 运维清理 -->
-    <section v-else-if="activeSection === 'maintenance'" class="section-block">
-      <div class="section-head">
-        <div>
-          <h2>Zombie peer cleanup</h2>
-          <p class="muted">
-            Preview or suspend active peers whose WireGuard handshake and BGP session have been stale for more than {{ settingsForm.zombieDays }} days.
-          </p>
-        </div>
-        <div class="head-actions">
-          <button
-            type="button"
-            class="btn btn-secondary"
-            :disabled="dryScanRunning || suspendDialog.loading"
-            @click="runDryScan"
-          >
-            {{ dryScanRunning ? 'Scanning...' : 'Run dry scan' }}
-          </button>
-          <button
-            type="button"
-            class="btn btn-danger"
-            :disabled="dryScanRunning || suspendDialog.loading"
-            @click="openSuspendConfirm"
-          >
-            Suspend stale peers
-          </button>
-        </div>
+        <form class="settings-form" @submit.prevent="saveWgDefaults">
+          <div class="field">
+            <label class="field-label" for="wg-allowed-ips">Global AllowedIPs (comma-separated CIDRs)</label>
+            <input
+              id="wg-allowed-ips"
+              v-model.trim="wgForm.allowedIps"
+              class="input mono"
+              placeholder="10.0.0.0/8, 172.20.0.0/14, 172.31.0.0/16, fd00::/8, fe80::/64"
+              required
+            />
+            <span class="field-hint">Written to the [Peer] AllowedIPs directive when deploying peers or creating WireGuard interfaces.</span>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label" for="wg-postup">Global PostUp commands (one per line, optional)</label>
+              <textarea
+                id="wg-postup"
+                v-model="wgForm.postUpText"
+                class="input mono textarea"
+                rows="4"
+                placeholder="ip link set dev %i mtu 1420"
+              ></textarea>
+              <span class="field-hint">Appended as PostUp = ... under [Interface]. Use %i for the interface name.</span>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="wg-postdown">Global PostDown commands (one per line, optional)</label>
+              <textarea
+                id="wg-postdown"
+                v-model="wgForm.postDownText"
+                class="input mono textarea"
+                rows="4"
+                placeholder="ip link delete dev %i || true"
+              ></textarea>
+              <span class="field-hint">Appended as PostDown = ... under [Interface].</span>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" :disabled="savingWg">
+              {{ savingWg ? 'Saving...' : 'Save WireGuard defaults' }}
+            </button>
+          </div>
+        </form>
       </div>
 
-      <div v-if="cleanupError" class="notice notice-error block-gap" role="alert">
-        {{ cleanupError }}
-      </div>
-
-      <div v-if="cleanupResult" class="block-gap">
-        <div class="notice" :class="cleanupResult.affectedCount > 0 ? 'notice-warn' : 'notice-ok'">
-          {{ cleanupResult.dryRun ? 'Dry scan complete' : 'Cleanup complete' }}:
-          {{ cleanupResult.affectedCount }} stale peer(s) matched (threshold: {{ cleanupResult.thresholdDays }} days).
+      <!-- Maintenance 运维清理 -->
+      <div v-else-if="activeSection === 'maintenance'" class="tab-panel">
+        <div class="section-head">
+          <div>
+            <h2>Zombie peer cleanup</h2>
+            <p class="muted">
+              Preview or suspend active peers whose WireGuard handshake and BGP session have been stale for more than {{ settingsForm.zombieDays }} days.
+            </p>
+          </div>
+          <div class="head-actions">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="dryScanRunning || suspendDialog.loading"
+              @click="runDryScan"
+            >
+              {{ dryScanRunning ? 'Scanning...' : 'Run dry scan' }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-danger"
+              :disabled="dryScanRunning || suspendDialog.loading"
+              @click="openSuspendConfirm"
+            >
+              Suspend stale peers
+            </button>
+          </div>
         </div>
 
-        <div v-if="cleanupResult.affectedPeers?.length > 0" class="data-table-wrap table-top-gap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Peer ID</th>
-                <th>ASN</th>
-                <th>Interface</th>
-                <th>Last active</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="p in cleanupResult.affectedPeers" :key="p.peerId">
-                <td class="mono">#{{ p.peerId }}</td>
-                <td class="mono">AS{{ p.asn }}</td>
-                <td class="mono">{{ p.ifName }}</td>
-                <td class="mono muted">{{ formatTime(p.lastActiveAt) }}</td>
-                <td><span class="badge">{{ p.action }}</span></td>
-              </tr>
-            </tbody>
-          </table>
+        <div v-if="cleanupError" class="notice notice-error block-gap" role="alert">
+          {{ cleanupError }}
+        </div>
+
+        <div v-if="cleanupResult" class="block-gap">
+          <div class="notice" :class="cleanupResult.affectedCount > 0 ? 'notice-warn' : 'notice-ok'">
+            {{ cleanupResult.dryRun ? 'Dry scan complete' : 'Cleanup complete' }}:
+            {{ cleanupResult.affectedCount }} stale peer(s) matched (threshold: {{ cleanupResult.thresholdDays }} days).
+          </div>
+
+          <div v-if="cleanupResult.affectedPeers?.length > 0" class="data-table-wrap table-top-gap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Peer ID</th>
+                  <th>ASN</th>
+                  <th>Interface</th>
+                  <th>Last active</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="p in cleanupResult.affectedPeers" :key="p.peerId">
+                  <td class="mono">#{{ p.peerId }}</td>
+                  <td class="mono">AS{{ p.asn }}</td>
+                  <td class="mono">{{ p.ifName }}</td>
+                  <td class="mono muted">{{ formatTime(p.lastActiveAt) }}</td>
+                  <td><span class="badge">{{ p.action }}</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
@@ -477,8 +494,8 @@ watch(
   }
 )
 
-function handleSectionChange() {
-  const next = normalizeSection(activeSection.value)
+function selectSection(section) {
+  const next = normalizeSection(section)
   activeSection.value = next
   if (route.query.section !== next) {
     router.replace({ query: { ...route.query, section: next } })
@@ -793,16 +810,35 @@ onMounted(() => {
   align-items: center;
 }
 
-.section-selector {
-  margin-bottom: 4px;
+.sub-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 18px;
 }
 
-.selector-field {
-  max-width: 340px;
+.sub-tab {
+  padding: 8px 14px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-weight: 500;
+  cursor: pointer;
 }
 
-.load-error {
-  margin-top: 16px;
+.sub-tab:hover {
+  color: var(--ink);
+}
+
+.sub-tab.active {
+  color: var(--signal);
+  border-bottom-color: var(--signal);
+}
+
+.tab-panel {
+  padding-top: 4px;
 }
 
 .settings-form {
