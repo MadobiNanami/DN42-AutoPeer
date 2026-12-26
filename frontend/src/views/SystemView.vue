@@ -1,4 +1,4 @@
-<!-- 本页面为管理员专属系统运维页, 提供全局配置热更新、僵尸 Peer 清理调度与审计日志分页检索. -->
+<!-- 本页面为管理员专属系统运维页, 提供全局配置热更新与僵尸 Peer 清理调度. -->
 <template>
   <div class="page-stack">
     <!-- 全局系统设置 -->
@@ -395,105 +395,6 @@
       </div>
     </section>
 
-    <!-- 审计日志 -->
-    <section class="section-block">
-      <div class="section-head">
-        <div>
-          <h2>Audit log</h2>
-          <p class="muted">
-            Chronological record of authentication, node provisioning, peer lifecycle, and SSH deployment events.
-          </p>
-        </div>
-        <div class="head-actions">
-          <select
-            v-model="auditTargetType"
-            class="input audit-filter"
-            aria-label="Filter by target type"
-            @change="resetAuditPage"
-          >
-            <option value="">All target types</option>
-            <option value="user">user</option>
-            <option value="node">node</option>
-            <option value="peer">peer</option>
-            <option value="wg">wg</option>
-            <option value="sshkey">sshkey</option>
-            <option value="system">system</option>
-          </select>
-          <button
-            type="button"
-            class="btn btn-secondary"
-            :disabled="loadingAudit"
-            @click="loadAuditLogs"
-          >
-            {{ loadingAudit ? 'Loading...' : 'Refresh' }}
-          </button>
-        </div>
-      </div>
-
-      <div v-if="auditError" class="notice notice-error block-gap" role="alert">
-        {{ auditError }}
-      </div>
-
-      <div v-if="!loadingAudit && auditLogs.length === 0" class="empty-state">
-        <p class="empty-title">No audit entries match this filter</p>
-      </div>
-
-      <div v-else-if="auditLogs.length > 0">
-        <div class="data-table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Time (UTC)</th>
-                <th>Action</th>
-                <th>Target</th>
-                <th>User</th>
-                <th>Result</th>
-                <th>Detail</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="entry in auditLogs" :key="entry.id">
-                <td class="mono muted time-cell">{{ formatTime(entry.createdAt) }}</td>
-                <td class="mono">{{ entry.action }}</td>
-                <td class="mono">{{ entry.targetType }}#{{ entry.targetId }}</td>
-                <td class="mono">#{{ entry.userId }}</td>
-                <td>
-                  <span class="badge" :class="entry.success ? 'badge-ok' : 'badge-danger'">
-                    {{ entry.success ? 'OK' : 'Failed' }}
-                  </span>
-                </td>
-                <td class="mono detail-cell">{{ entry.detail || '-' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div class="pager">
-          <span class="muted mono">
-            Page {{ auditPage }} of {{ totalPages }} ({{ auditTotal }} total)
-          </span>
-          <div class="head-actions">
-            <button
-              type="button"
-              class="btn btn-secondary btn-compact"
-              :disabled="auditPage <= 1 || loadingAudit"
-              @click="changeAuditPage(auditPage - 1)"
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              class="btn btn-secondary btn-compact"
-              :disabled="auditPage >= totalPages || loadingAudit"
-              @click="changeAuditPage(auditPage + 1)"
-            >
-              Next
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <!-- 僵尸 Peer 挂起二次确认对话框 -->
     <ConfirmDialog
       v-model="suspendDialog.open"
@@ -575,16 +476,6 @@ const suspendDialog = reactive({
   loading: false,
   error: ''
 })
-
-const loadingAudit = ref(false)
-const auditError = ref('')
-const auditLogs = ref([])
-const auditTotal = ref(0)
-const auditPage = ref(1)
-const auditPageSize = 20
-const auditTargetType = ref('')
-
-const totalPages = computed(() => Math.max(1, Math.ceil(auditTotal.value / auditPageSize)))
 
 const derivedCallbackUrl = computed(() => {
   const raw = settingsForm.domain.trim().replace(/\/+$/, '')
@@ -675,7 +566,7 @@ async function saveSettings() {
     secretConfigured.value = Boolean(s.kioubitClientSecretConfigured)
     settingsForm.kioubitClientSecret = ''
     pushToast('Settings saved', 'ok')
-    await Promise.all([loadSiteInfo(), loadAuditLogs()])
+    await loadSiteInfo()
   } catch (err) {
     settingsError.value = err.message || 'Failed to save settings'
   } finally {
@@ -710,7 +601,7 @@ async function saveSmtpSettings() {
     smtpForm.password = ''
     smtpSuccess.value = 'SMTP settings saved.'
     pushToast('SMTP settings saved', 'ok')
-    await Promise.all([loadSiteInfo(), loadAuditLogs()])
+    await loadSiteInfo()
   } catch (err) {
     smtpError.value = err.message || 'Failed to save SMTP settings'
   } finally {
@@ -728,7 +619,6 @@ async function testSmtpConnection() {
     const d = res.data || {}
     smtpSuccess.value = `SMTP connection verified (${d.host || smtpForm.host}:${d.port || smtpForm.port}, ${d.encryption || smtpForm.encryption}).`
     pushToast('SMTP connection verified', 'ok')
-    await loadAuditLogs()
   } catch (err) {
     smtpError.value = err.message || 'SMTP connection test failed'
   } finally {
@@ -744,7 +634,6 @@ async function sendTestEmail() {
     await systemApi.testEmail(testEmailTo.value)
     smtpSuccess.value = `Test email sent to ${testEmailTo.value}.`
     pushToast('Test email sent', 'ok')
-    await loadAuditLogs()
   } catch (err) {
     smtpError.value = err.message || 'Failed to send test email'
   } finally {
@@ -777,7 +666,6 @@ async function saveWgDefaults() {
     wgForm.postDownText = (wg.postDown || []).join('\n')
     wgSuccess.value = 'WireGuard peer defaults saved.'
     pushToast('WireGuard defaults saved', 'ok')
-    await loadAuditLogs()
   } catch (err) {
     wgError.value = err.message || 'Failed to save WireGuard defaults'
   } finally {
@@ -819,7 +707,6 @@ async function executeSuspendStalePeers() {
     const res = await systemApi.cleanupZombies(false)
     cleanupResult.value = res.data
     pushToast('Stale peers suspended', 'ok')
-    await loadAuditLogs()
     suspendDialog.loading = false
     resetSuspendConfirm()
   } catch (err) {
@@ -828,37 +715,8 @@ async function executeSuspendStalePeers() {
   }
 }
 
-async function loadAuditLogs() {
-  loadingAudit.value = true
-  auditError.value = ''
-  try {
-    const params = { page: auditPage.value, pageSize: auditPageSize }
-    if (auditTargetType.value) {
-      params.targetType = auditTargetType.value
-    }
-    const res = await systemApi.auditLog(params)
-    auditLogs.value = res.data?.logs || []
-    auditTotal.value = res.data?.total || 0
-  } catch (err) {
-    auditError.value = err.message || 'Failed to load audit logs'
-  } finally {
-    loadingAudit.value = false
-  }
-}
-
-function resetAuditPage() {
-  auditPage.value = 1
-  loadAuditLogs()
-}
-
-function changeAuditPage(nextPage) {
-  auditPage.value = nextPage
-  loadAuditLogs()
-}
-
 onMounted(() => {
   loadSettings()
-  loadAuditLogs()
 })
 </script>
 
@@ -930,52 +788,6 @@ onMounted(() => {
 
 .table-top-gap {
   margin-top: 12px;
-}
-
-.audit-filter {
-  width: 170px;
-}
-
-.time-cell {
-  white-space: nowrap;
-  font-size: 0.82rem;
-}
-
-.detail-cell {
-  font-size: 0.82rem;
-  max-width: 340px;
-  word-break: break-word;
-}
-
-.badge-danger {
-  border-color: #f3c4c0;
-  background-color: var(--danger-soft);
-  color: var(--danger);
-}
-
-.pager {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 14px;
-  font-size: 0.875rem;
-}
-
-.btn-compact {
-  min-height: 32px;
-  padding: 0 10px;
-  font-size: 0.825rem;
-}
-
-.empty-state {
-  padding: 28px 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-
-.empty-title {
-  font-weight: 600;
 }
 
 @media (max-width: 820px) {

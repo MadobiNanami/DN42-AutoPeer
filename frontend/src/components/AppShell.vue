@@ -53,6 +53,14 @@
           >
             System
           </router-link>
+          <router-link
+            v-if="isAdmin"
+            to="/audit-log"
+            class="rail-link"
+            active-class="active"
+          >
+            Audit Log
+          </router-link>
           <router-link to="/account" class="rail-link" active-class="active">
             Account
           </router-link>

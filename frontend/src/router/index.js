@@ -8,6 +8,7 @@ import PeersView from '../views/PeersView.vue'
 import ProbeView from '../views/ProbeView.vue'
 import WireGuardView from '../views/WireGuardView.vue'
 import SystemView from '../views/SystemView.vue'
+import AuditLogView from '../views/AuditLogView.vue'
 import AsnView from '../views/AsnView.vue'
 import SshKeysView from '../views/SshKeysView.vue'
 import UserManagerView from '../views/UserManagerView.vue'
@@ -81,6 +82,12 @@ const routes = [
         path: 'system',
         name: 'system',
         component: SystemView,
+        meta: { requiresAdmin: true }
+      },
+      {
+        path: 'audit-log',
+        name: 'audit-log',
+        component: AuditLogView,
         meta: { requiresAdmin: true }
       },
       {
