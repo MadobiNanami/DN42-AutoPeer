@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"autopeer/config"
 	"autopeer/global"
@@ -163,5 +164,103 @@ func TestDeliverViaLocalMockSMTP(t *testing.T) {
 	msg := <-received
 	if !strings.Contains(msg, "MyDN42-Peer") || !strings.Contains(msg, "To: <alice@dn42.example>") || !strings.Contains(msg, "Content-Type: text/html") {
 		t.Fatalf("unexpected raw SMTP message: %s", msg)
+	}
+}
+
+// TestNewPeerRequestNotificationTemplateAndGate 验证 newpeer.html 模板渲染、HTML 转义及依赖统一 SMTP 启用状态的前置校验.
+func TestNewPeerRequestNotificationTemplateAndGate(t *testing.T) {
+	cfg := &config.Config{
+		SiteName: "Nanami DN42",
+		Domain:   "https://peer.dn42.example",
+		SMTP: config.SMTPConfig{
+			Enabled:              false,
+			Host:                 "smtp.dn42.example",
+			Port:                 587,
+			FromAddress:          "noreply@dn42.example",
+			NotifyNewPeerRequest: true,
+			NotifyNewPeerEmail:   "noc@dn42.example",
+		},
+	}
+
+	sender := NewSender(cfg)
+	if sender.IsEnabled() {
+		t.Fatalf("expected sender.IsEnabled() == false when SMTP.Enabled is false")
+	}
+	if _, ok := sender.CanNotifyNewPeerRequest(); ok {
+		t.Fatalf("expected CanNotifyNewPeerRequest() == false when SMTP is disabled")
+	}
+
+	cfg.SMTP.Enabled = true
+	if !sender.IsEnabled() {
+		t.Fatalf("expected sender.IsEnabled() == true when SMTP is enabled and configured")
+	}
+	target, ok := sender.CanNotifyNewPeerRequest()
+	if !ok || target != "noc@dn42.example" {
+		t.Fatalf("expected CanNotifyNewPeerRequest() == (noc@dn42.example, true), got (%q, %t)", target, ok)
+	}
+
+	var capturedTo, capturedSubject, capturedHTML string
+	sender.SetSendHook(func(_ context.Context, _ config.SMTPConfig, to, subject, htmlBody string) error {
+		capturedTo = to
+		capturedSubject = subject
+		capturedHTML = htmlBody
+		return nil
+	})
+
+	err := sender.SendNewPeerRequestNotification(context.Background(), target, NewPeerRequestNotification{
+		PeerID:              42,
+		Username:            "<b>alice</b>",
+		ASN:                 4242422026,
+		NodeName:            "jp-tyo-01",
+		NodeRegion:          "AP-JP",
+		IfName:              "dn42_2026",
+		LocalWGPort:         22026,
+		WGEndpoint:          "198.51.100.42:51820",
+		WGPubKey:            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		PeerIPv4:            "172.22.42.2",
+		PeerIPv6:            "fd42:2026::2",
+		PeerLinkLocal:       "fe80::2026",
+		MTU:                 1420,
+		PersistentKeepalive: 25,
+		MPBGP:               true,
+		ExtendedNextHop:     true,
+		CreatedAt:           time.Date(2026, 12, 26, 11, 30, 0, 0, time.UTC),
+	}, cfg.GetEffectiveSiteName(), cfg.GetBaseURL())
+	if err != nil {
+		t.Fatalf("SendNewPeerRequestNotification failed: %v", err)
+	}
+
+	if capturedTo != "noc@dn42.example" {
+		t.Fatalf("unexpected recipient: %q", capturedTo)
+	}
+	if !strings.Contains(capturedSubject, "AS4242422026") || !strings.Contains(capturedSubject, "jp-tyo-01") {
+		t.Fatalf("unexpected subject: %q", capturedSubject)
+	}
+	if strings.Contains(capturedHTML, "<b>alice</b>") || !strings.Contains(capturedHTML, "&lt;b&gt;alice&lt;/b&gt;") {
+		t.Fatalf("expected escaped username in newpeer.html")
+	}
+	sw := global.GetSoftwareInfo()
+	for _, want := range []string{
+		"#42",
+		"AS4242422026",
+		"jp-tyo-01",
+		"AP-JP",
+		"dn42_2026",
+		"22026",
+		"198.51.100.42:51820",
+		"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		"172.22.42.2",
+		"fd42:2026::2",
+		"fe80::2026",
+		"1420",
+		"25s",
+		"MP-BGP: Enabled",
+		"Extended Next Hop: Enabled",
+		"Powered by",
+		sw.Name,
+	} {
+		if !strings.Contains(capturedHTML, want) {
+			t.Fatalf("rendered newpeer.html missing %q", want)
+		}
 	}
 }

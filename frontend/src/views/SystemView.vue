@@ -282,6 +282,46 @@
             <span class="field-hint">Outbound messages use your configured Site name as the sender display name.</span>
           </div>
 
+          <div class="smtp-features-block">
+            <div class="smtp-features-head">
+              <h3>SMTP notifications</h3>
+              <p class="muted smtp-features-desc">
+                {{
+                  isSmtpEnabled
+                    ? 'Configure optional automated email notifications powered by SMTP.'
+                    : 'Enable SMTP email delivery above before enabling any SMTP notification features.'
+                }}
+              </p>
+            </div>
+
+            <div class="check-group">
+              <label class="check-row" :class="{ 'check-row-disabled': !isSmtpEnabled }">
+                <input
+                  v-model="smtpForm.notifyNewPeerRequest"
+                  type="checkbox"
+                  :disabled="!isSmtpEnabled"
+                />
+                <span>Notify administrator by email on new peer requests</span>
+              </label>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="smtp-notify-peer-email">New peer request notification email</label>
+              <input
+                id="smtp-notify-peer-email"
+                v-model.trim="smtpForm.notifyNewPeerEmail"
+                type="email"
+                class="input mono"
+                placeholder="admin@example.com"
+                :disabled="!isSmtpEnabled || !smtpForm.notifyNewPeerRequest"
+                :required="isSmtpEnabled && smtpForm.notifyNewPeerRequest"
+              />
+              <span class="field-hint">
+                Receives an email with the submitted peer details whenever a user submits a new peer request for review.
+              </span>
+            </div>
+          </div>
+
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="savingSmtp">
               {{ savingSmtp ? 'Saving...' : 'Save SMTP settings' }}
@@ -533,7 +573,18 @@ const smtpForm = reactive({
   password: '',
   fromAddress: '',
   encryption: 'starttls',
-  skipTlsVerify: false
+  skipTlsVerify: false,
+  notifyNewPeerRequest: false,
+  notifyNewPeerEmail: ''
+})
+
+// 统一判断 SMTP 功能是否启用; 后续在 SMTP 页面新增的所有扩展功能均直接引用此参数判断是否可启用.
+const isSmtpEnabled = computed(() => Boolean(smtpForm.enabled))
+
+watch(isSmtpEnabled, (enabled) => {
+  if (!enabled) {
+    smtpForm.notifyNewPeerRequest = false
+  }
 })
 
 const settingsForm = reactive({
@@ -599,6 +650,8 @@ async function loadSettings() {
     smtpForm.fromAddress = sm.fromAddress || ''
     smtpForm.encryption = sm.encryption || 'starttls'
     smtpForm.skipTlsVerify = Boolean(sm.skipTlsVerify)
+    smtpForm.notifyNewPeerRequest = Boolean(sm.enabled && sm.notifyNewPeerRequest)
+    smtpForm.notifyNewPeerEmail = sm.notifyNewPeerEmail || ''
     smtpPasswordConfigured.value = Boolean(sm.passwordConfigured)
 
     const wg = s.wireguard || {}
@@ -663,7 +716,9 @@ function buildSmtpPayload() {
     username: smtpForm.username,
     fromAddress: smtpForm.fromAddress,
     encryption: smtpForm.encryption,
-    skipTlsVerify: Boolean(smtpForm.skipTlsVerify)
+    skipTlsVerify: Boolean(smtpForm.skipTlsVerify),
+    notifyNewPeerRequest: isSmtpEnabled.value ? Boolean(smtpForm.notifyNewPeerRequest) : false,
+    notifyNewPeerEmail: smtpForm.notifyNewPeerEmail
   }
   if (smtpForm.password) {
     smtpPayload.password = smtpForm.password
@@ -678,6 +733,8 @@ async function saveSmtpSettings() {
   try {
     const res = await systemApi.updateSettings({ smtp: buildSmtpPayload() })
     const sm = res.data?.settings?.smtp || {}
+    smtpForm.notifyNewPeerRequest = Boolean(sm.enabled && sm.notifyNewPeerRequest)
+    smtpForm.notifyNewPeerEmail = sm.notifyNewPeerEmail || ''
     smtpPasswordConfigured.value = Boolean(sm.passwordConfigured)
     smtpForm.password = ''
     smtpSuccess.value = 'SMTP settings saved.'
@@ -859,6 +916,30 @@ onMounted(() => {
   gap: 8px;
   font-size: 0.9rem;
   cursor: pointer;
+}
+
+.check-row-disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.smtp-features-block {
+  margin-top: 6px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.smtp-features-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.smtp-features-desc {
+  font-size: 0.875rem;
 }
 
 .test-email-row {

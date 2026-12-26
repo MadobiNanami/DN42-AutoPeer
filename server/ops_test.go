@@ -1007,3 +1007,171 @@ func TestAdminAddedPeerOwnerMatchesASN(t *testing.T) {
 		t.Fatalf("expected peer id=%d ownership transferred to memberUser id=%d after SyncOAuthASNs, got %+v", p3ID, memberUser.ID, p3After)
 	}
 }
+
+// TestSMTPNewPeerRequestNotification 验证 SMTP 未启用时禁止开启新 Peer 申请邮件通知, 开启后普通用户提交 Peer 申请会自动向目标邮箱发送包含 Peer 信息的通知邮件, 关闭 SMTP 时自动禁用扩展通知.
+func TestSMTPNewPeerRequestNotification(t *testing.T) {
+	srv := newTestServer(t, nil)
+	mailCap := &testMailCapture{}
+	srv.GetMailer().SetSendHook(mailCap.record)
+
+	mockSSH := &opsMockSSH{}
+	srv.SetDeployer(deployer.New(
+		filepath.Join("..", "template", "bird"),
+		[]string{"rpki1.dn42.us:8082"},
+		func(_ context.Context, _ sshclient.ConnectConfig) (sshclient.Executor, error) {
+			return mockSSH, nil
+		},
+	))
+
+	registerAndVerifyUser(t, srv, mailCap, "notifyadmin", "AdminPass123!", "notifyadmin@dn42.example")
+	registerAndVerifyUser(t, srv, mailCap, "notifyuser", "UserPass123!", "notifyuser@dn42.example")
+
+	_, adminLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "notifyadmin", "password": "AdminPass123!",
+	})
+	adminToken := adminLogin.Data.(map[string]any)["token"].(string)
+
+	_, userLogin := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+		"username": "notifyuser", "password": "UserPass123!",
+	})
+	userToken := userLogin.Data.(map[string]any)["token"].(string)
+
+	// 1. SMTP 未启用时禁止开启新 Peer 申请邮件通知.
+	code, resp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/system/settings", adminToken, map[string]any{
+		"smtp": map[string]any{
+			"enabled":              false,
+			"notifyNewPeerRequest": true,
+			"notifyNewPeerEmail":   "noc@dn42.example",
+		},
+	})
+	if code != http.StatusBadRequest || resp.Success {
+		t.Fatalf("expected 400 when enabling notifyNewPeerRequest with SMTP disabled, got code=%d resp=%+v", code, resp)
+	}
+
+	// 2. 开启通知但未填写目标邮箱时必须返回 400.
+	code, resp = doJSONRequest(t, srv, http.MethodPut, "/api/v1/system/settings", adminToken, map[string]any{
+		"smtp": map[string]any{
+			"enabled":              true,
+			"host":                 "smtp.dn42.example",
+			"port":                 587,
+			"fromAddress":          "noreply@dn42.example",
+			"encryption":           "starttls",
+			"notifyNewPeerRequest": true,
+			"notifyNewPeerEmail":   "",
+		},
+	})
+	if code != http.StatusBadRequest || resp.Success {
+		t.Fatalf("expected 400 when notifyNewPeerEmail is missing, got code=%d resp=%+v", code, resp)
+	}
+
+	// 3. 启用 SMTP 并启用新 Peer 申请邮件通知.
+	code, resp = doJSONRequest(t, srv, http.MethodPut, "/api/v1/system/settings", adminToken, map[string]any{
+		"smtp": map[string]any{
+			"enabled":              true,
+			"host":                 "smtp.dn42.example",
+			"port":                 587,
+			"fromAddress":          "noreply@dn42.example",
+			"encryption":           "starttls",
+			"notifyNewPeerRequest": true,
+			"notifyNewPeerEmail":   "noc@dn42.example",
+		},
+	})
+	if code != http.StatusOK || !resp.Success {
+		t.Fatalf("failed to enable SMTP peer notification: code=%d resp=%+v", code, resp)
+	}
+	smtpView := resp.Data.(map[string]any)["settings"].(map[string]any)["smtp"].(map[string]any)
+	if smtpView["notifyNewPeerRequest"] != true || smtpView["notifyNewPeerEmail"] != "noc@dn42.example" {
+		t.Fatalf("unexpected smtp settings response: %+v", smtpView)
+	}
+
+	// 准备节点与普通用户绑定的 ASN.
+	_, keyResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/utils/sshKey/generate", adminToken, map[string]any{
+		"algorithm": "ed25519", "comment": "notify-node", "saveAsManaged": true,
+	})
+	sshKeyID := keyResp.Data.(map[string]any)["sshKeyId"].(string)
+
+	nodePub := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	nodePriv := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	peerPub := base64.StdEncoding.EncodeToString([]byte("fedcba9876543210fedcba9876543210"))
+
+	code, nodeResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/nodes/add", adminToken, map[string]any{
+		"name":           "hk-edge-01",
+		"region":         "AP-HK",
+		"sshHost":        "203.0.113.70",
+		"sshPort":        22,
+		"sshUser":        "root",
+		"sshKeyId":       sshKeyID,
+		"dn42Asn":        "AS4242421000",
+		"localDn42Ipv4":  "172.22.100.1",
+		"localDn42Ipv6":  "fd42:1000::1",
+		"localLinkLocal": "fe80::1000",
+		"wgPubKey":       nodePub,
+		"wgPrivKey":      nodePriv,
+		"portRangeStart": 23000,
+		"portRangeEnd":   23999,
+		"maxPeers":       50,
+		"autoInitBird":   false,
+	})
+	if code != http.StatusOK || !nodeResp.Success {
+		t.Fatalf("nodes/add failed: code=%d resp=%+v", code, nodeResp)
+	}
+	nodeID := int64(nodeResp.Data.(map[string]any)["nodeId"].(float64))
+
+	nu, _ := srv.db.GetUserByUsername("notifyuser")
+	_ = srv.db.UpsertUserASN(&database.UserASN{
+		UserID: nu.ID, ASN: 4242423101, Mntner: "NOTIFY-MNT", VerifiedBy: "email",
+	})
+
+	mailCap.mu.Lock()
+	beforeCount := len(mailCap.mails)
+	mailCap.mu.Unlock()
+
+	// 4. 普通用户提交新 Peer 申请 -> 异步发送通知邮件至 noc@dn42.example.
+	code, peerResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", userToken, map[string]any{
+		"nodeId":        nodeID,
+		"asn":           "AS4242423101",
+		"wgEndpoint":    "198.51.100.88:51820",
+		"wgPubKey":      peerPub,
+		"ipv4":          "172.22.100.2",
+		"ipv6":          "fd42:3101::2",
+		"linkLocalIpv6": "fe80::3101",
+	})
+	if code != http.StatusOK || !peerResp.Success {
+		t.Fatalf("user peers/add failed: code=%d resp=%+v", code, peerResp)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	var notified capturedMail
+	for time.Now().Before(deadline) {
+		mailCap.mu.Lock()
+		if len(mailCap.mails) > beforeCount {
+			notified = mailCap.mails[len(mailCap.mails)-1]
+			mailCap.mu.Unlock()
+			break
+		}
+		mailCap.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if notified.To != "noc@dn42.example" {
+		t.Fatalf("expected notification email to noc@dn42.example, got %+v", notified)
+	}
+	for _, want := range []string{"AS4242423101", "hk-edge-01", "AP-HK", "notifyuser", "198.51.100.88:51820", peerPub, "172.22.100.2", "fe80::3101"} {
+		if !strings.Contains(notified.HTMLBody, want) {
+			t.Fatalf("notification email body missing %q", want)
+		}
+	}
+
+	// 5. 关闭 SMTP 时, 扩展通知开关自动置为 false.
+	code, disableResp := doJSONRequest(t, srv, http.MethodPut, "/api/v1/system/settings", adminToken, map[string]any{
+		"smtp": map[string]any{
+			"enabled": false,
+		},
+	})
+	if code != http.StatusOK || !disableResp.Success {
+		t.Fatalf("failed to disable SMTP: code=%d resp=%+v", code, disableResp)
+	}
+	disabledSMTP := disableResp.Data.(map[string]any)["settings"].(map[string]any)["smtp"].(map[string]any)
+	if disabledSMTP["enabled"] != false || disabledSMTP["notifyNewPeerRequest"] != false {
+		t.Fatalf("expected notifyNewPeerRequest auto-disabled when SMTP disabled, got %+v", disabledSMTP)
+	}
+}

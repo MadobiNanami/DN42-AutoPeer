@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>New Peer Request - {{ site_name }}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f6f8fa;font-family:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#14212b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f6f8fa;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="560" cellspacing="0" cellpadding="0" style="max-width:560px;width:100%;background-color:#ffffff;border:1px solid #d4dee7;border-radius:4px;overflow:hidden;">
+          <tr>
+            <td style="background-color:#14212b;padding:20px 28px;color:#eef3f7;">
+              <div style="font-size:16px;font-weight:600;letter-spacing:-0.01em;">{{ site_name }}</div>
+              <div style="font-size:12px;color:#9db0c0;margin-top:4px;">New DN42 peer request notification</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px;">
+              <p style="margin:0 0 14px;font-size:15px;line-height:1.55;">Hello Administrator,</p>
+              <p style="margin:0 0 20px;font-size:15px;line-height:1.55;color:#526475;">
+                User <strong style="color:#14212b;">{{ username }}</strong> has submitted a new peer request for
+                <strong style="font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;">AS{{ asn }}</strong>
+                on edge node <strong style="color:#14212b;">{{ node_name }}</strong> ({{ node_region }}). It is awaiting your review in the console.
+              </p>
+
+              <div style="background-color:#f6f8fa;border:1px solid #b4c4d3;border-left:4px solid #0b5cad;border-radius:4px;padding:14px 18px;margin:0 0 20px;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-size:13px;line-height:1.55;">
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">Peer ID</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;font-weight:600;">#{{ peer_id }}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">Applicant</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;">{{ username }}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">DN42 ASN</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;font-weight:600;">AS{{ asn }}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">Edge Node</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;">{{ node_name }} ({{ node_region }})</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">Interface / Port</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;">{{ if_name }} &middot; UDP {{ local_wg_port }}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">WG Endpoint</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;word-break:break-all;">{{ wg_endpoint }}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">WG Public Key</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;word-break:break-all;">{{ wg_pubkey }}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">Tunnel IPv4</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;">{{ peer_ipv4 }}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">Tunnel IPv6</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;word-break:break-all;">{{ peer_ipv6 }}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">Link-Local IPv6</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;word-break:break-all;">{{ peer_link_local }}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">MTU / Keepalive</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;">{{ mtu }} / {{ persistent_keepalive }}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">BGP Options</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;">MP-BGP: {{ mp_bgp }} &middot; Extended Next Hop: {{ extended_next_hop }}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 12px 5px 0;color:#526475;white-space:nowrap;vertical-align:top;">Submitted (UTC)</td>
+                    <td style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#14212b;">{{ created_at }}</td>
+                  </tr>
+                </table>
+              </div>
+
+              <p style="margin:0 0 8px;font-size:13px;line-height:1.55;color:#526475;">
+                Sign in to the {{ site_name }} console and open the Peers page to approve or reject this request.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px 28px;background-color:#f6f8fa;border-top:1px solid #d4dee7;font-size:12px;line-height:1.6;color:#526475;">
+              <div>{{ site_name }} &mdash; {{ domain }}</div>
+              <div style="margin-top:4px;font-size:11px;color:#6c7e90;">
+                Powered by <strong>{{ software_name }}</strong> v{{ software_version }} (build {{ software_build_ver }}) &middot; &copy; {{ year }} {{ software_developer }}
+              </div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

@@ -68,14 +68,22 @@ type DN42Config struct {
 
 // SMTPConfig SMTP 邮件发送服务配置.
 type SMTPConfig struct {
-	Enabled       bool   `json:"enabled"`
-	Host          string `json:"host"`
-	Port          int    `json:"port"`
-	Username      string `json:"username"`
-	Password      string `json:"password"`
-	FromAddress   string `json:"fromAddress"`
-	Encryption    string `json:"encryption"`
-	SkipTLSVerify bool   `json:"skipTlsVerify"`
+	Enabled              bool   `json:"enabled"`
+	Host                 string `json:"host"`
+	Port                 int    `json:"port"`
+	Username             string `json:"username"`
+	Password             string `json:"password"`
+	FromAddress          string `json:"fromAddress"`
+	Encryption           string `json:"encryption"`
+	SkipTLSVerify        bool   `json:"skipTlsVerify"`
+	NotifyNewPeerRequest bool   `json:"notifyNewPeerRequest"`
+	NotifyNewPeerEmail   string `json:"notifyNewPeerEmail"`
+}
+
+// IsEnabled 统一判断基础 SMTP 发信功能是否已启用且具备必要配置 (host 与 fromAddress);
+// 后续所有依赖 SMTP 的扩展功能均应调用此方法作为前置判断条件.
+func (s SMTPConfig) IsEnabled() bool {
+	return s.Enabled && strings.TrimSpace(s.Host) != "" && strings.TrimSpace(s.FromAddress) != ""
 }
 
 // DefaultWireGuardAllowedIPs 默认允许通过 DN42 Peer WireGuard 隧道的网段列表.
@@ -221,6 +229,7 @@ func Load(path string) (*Config, error) {
 	cfg.SMTP.Host = strings.TrimSpace(cfg.SMTP.Host)
 	cfg.SMTP.Username = strings.TrimSpace(cfg.SMTP.Username)
 	cfg.SMTP.FromAddress = strings.TrimSpace(cfg.SMTP.FromAddress)
+	cfg.SMTP.NotifyNewPeerEmail = strings.TrimSpace(cfg.SMTP.NotifyNewPeerEmail)
 	cfg.SMTP.Encryption = strings.ToLower(strings.TrimSpace(cfg.SMTP.Encryption))
 	if cfg.SMTP.Encryption == "" {
 		cfg.SMTP.Encryption = "starttls"
@@ -241,8 +250,16 @@ func Load(path string) (*Config, error) {
 	if cfg.SMTP.Port > 65535 {
 		return nil, fmt.Errorf("invalid smtp port: %d", cfg.SMTP.Port)
 	}
-	if cfg.SMTP.Enabled && (cfg.SMTP.Host == "" || cfg.SMTP.FromAddress == "") {
+	if cfg.SMTP.Enabled && !cfg.SMTP.IsEnabled() {
 		return nil, fmt.Errorf("incomplete smtp config: host and fromAddress are required when smtp.enabled is true")
+	}
+	if cfg.SMTP.NotifyNewPeerRequest {
+		if !cfg.SMTP.IsEnabled() {
+			return nil, fmt.Errorf("smtp.notifyNewPeerRequest cannot be enabled when SMTP is disabled")
+		}
+		if cfg.SMTP.NotifyNewPeerEmail == "" {
+			return nil, fmt.Errorf("smtp.notifyNewPeerEmail is required when smtp.notifyNewPeerRequest is true")
+		}
 	}
 
 	return &cfg, nil

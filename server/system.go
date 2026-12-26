@@ -100,15 +100,17 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 		KioubitTokenURL     *string   `json:"kioubitTokenUrl"`
 		KioubitUserInfoURL  *string   `json:"kioubitUserInfoUrl"`
 		DefaultRPKIServers  *[]string `json:"defaultRpkiServers"`
-		SMTP                *struct {
-			Enabled       *bool   `json:"enabled"`
-			Host          *string `json:"host"`
-			Port          *int    `json:"port"`
-			Username      *string `json:"username"`
-			Password      *string `json:"password"`
-			FromAddress   *string `json:"fromAddress"`
-			Encryption    *string `json:"encryption"`
-			SkipTLSVerify *bool   `json:"skipTlsVerify"`
+		SMTP *struct {
+			Enabled              *bool   `json:"enabled"`
+			Host                 *string `json:"host"`
+			Port                 *int    `json:"port"`
+			Username             *string `json:"username"`
+			Password             *string `json:"password"`
+			FromAddress          *string `json:"fromAddress"`
+			Encryption           *string `json:"encryption"`
+			SkipTLSVerify        *bool   `json:"skipTlsVerify"`
+			NotifyNewPeerRequest *bool   `json:"notifyNewPeerRequest"`
+			NotifyNewPeerEmail   *string `json:"notifyNewPeerEmail"`
 		} `json:"smtp"`
 		WireGuard *struct {
 			AllowedIPs *string   `json:"allowedIps"`
@@ -267,8 +269,35 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, r *http.Request) {
 		if req.SMTP.SkipTLSVerify != nil {
 			nextSMTP.SkipTLSVerify = *req.SMTP.SkipTLSVerify
 		}
-		if nextSMTP.Enabled && (nextSMTP.Host == "" || nextSMTP.FromAddress == "") {
+		if req.SMTP.NotifyNewPeerEmail != nil {
+			v := strings.TrimSpace(*req.SMTP.NotifyNewPeerEmail)
+			if v != "" {
+				if err := security.ValidateEmail(v); err != nil {
+					writeError(w, http.StatusBadRequest, "invalid smtp.notifyNewPeerEmail")
+					return
+				}
+			}
+			nextSMTP.NotifyNewPeerEmail = v
+		}
+		if nextSMTP.Enabled && !nextSMTP.IsEnabled() {
 			writeError(w, http.StatusBadRequest, "smtp.host and smtp.fromAddress are required when SMTP is enabled")
+			return
+		}
+
+		// 统一通过 nextSMTP.IsEnabled() 判断基础 SMTP 是否启用; 未启用时禁止开启任何 SMTP 扩展功能.
+		smtpFeatureEnabled := nextSMTP.IsEnabled()
+		if req.SMTP.NotifyNewPeerRequest != nil {
+			if *req.SMTP.NotifyNewPeerRequest && !smtpFeatureEnabled {
+				writeError(w, http.StatusBadRequest, "SMTP must be enabled before enabling new peer request email notifications")
+				return
+			}
+			nextSMTP.NotifyNewPeerRequest = *req.SMTP.NotifyNewPeerRequest
+		}
+		if !smtpFeatureEnabled {
+			nextSMTP.NotifyNewPeerRequest = false
+		}
+		if nextSMTP.NotifyNewPeerRequest && nextSMTP.NotifyNewPeerEmail == "" {
+			writeError(w, http.StatusBadRequest, "smtp.notifyNewPeerEmail is required when new peer request notification is enabled")
 			return
 		}
 		s.cfg.SMTP = nextSMTP
@@ -341,14 +370,16 @@ func (s *Server) buildSettingsView() map[string]any {
 		"kioubitUserInfoUrl":            s.cfg.OAuth.Kioubit.UserInfoURL,
 		"tokenExpireHours":              s.cfg.Auth.TokenExpireHours,
 		"smtp": map[string]any{
-			"enabled":            s.cfg.SMTP.Enabled,
-			"host":               s.cfg.SMTP.Host,
-			"port":               s.cfg.SMTP.Port,
-			"username":           s.cfg.SMTP.Username,
-			"passwordConfigured": s.cfg.SMTP.Password != "",
-			"fromAddress":        s.cfg.SMTP.FromAddress,
-			"encryption":         s.cfg.SMTP.Encryption,
-			"skipTlsVerify":      s.cfg.SMTP.SkipTLSVerify,
+			"enabled":              s.cfg.SMTP.Enabled,
+			"host":                 s.cfg.SMTP.Host,
+			"port":                 s.cfg.SMTP.Port,
+			"username":             s.cfg.SMTP.Username,
+			"passwordConfigured":   s.cfg.SMTP.Password != "",
+			"fromAddress":          s.cfg.SMTP.FromAddress,
+			"encryption":           s.cfg.SMTP.Encryption,
+			"skipTlsVerify":        s.cfg.SMTP.SkipTLSVerify,
+			"notifyNewPeerRequest": s.cfg.SMTP.NotifyNewPeerRequest,
+			"notifyNewPeerEmail":   s.cfg.SMTP.NotifyNewPeerEmail,
 		},
 		"wireguard": map[string]any{
 			"allowedIps": effectiveAllowedIPs(s.cfg.WireGuard.AllowedIPs),

@@ -47,7 +47,7 @@ func (s *Sender) SetSendHook(hook SendHook) {
 	s.sendHook = hook
 }
 
-// IsEnabled 返回当前 SMTP 发信服务是否已启用且具备发信条件.
+// IsEnabled 统一判断当前 SMTP 发信服务是否已启用且具备发信条件; 后续所有 SMTP 扩展功能均通过此方法判定前置条件.
 func (s *Sender) IsEnabled() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -57,7 +57,45 @@ func (s *Sender) IsEnabled() bool {
 	if s.cfg == nil {
 		return false
 	}
-	return s.cfg.SMTP.Enabled && strings.TrimSpace(s.cfg.SMTP.Host) != "" && strings.TrimSpace(s.cfg.SMTP.FromAddress) != ""
+	return s.cfg.SMTP.IsEnabled()
+}
+
+// NewPeerRequestNotification 封装发送给管理员的新 Peer 申请通知邮件所需的业务信息.
+type NewPeerRequestNotification struct {
+	PeerID              int64
+	Username            string
+	ASN                 int64
+	NodeName            string
+	NodeRegion          string
+	IfName              string
+	LocalWGPort         int
+	WGEndpoint          string
+	WGPubKey            string
+	PeerIPv4            string
+	PeerIPv6            string
+	PeerLinkLocal       string
+	MTU                 int
+	PersistentKeepalive int
+	MPBGP               bool
+	ExtendedNextHop     bool
+	CreatedAt           time.Time
+}
+
+// CanNotifyNewPeerRequest 判断新 Peer 申请管理员邮件通知是否可用 (依赖统一的 IsEnabled 判断).
+func (s *Sender) CanNotifyNewPeerRequest() (string, bool) {
+	if !s.IsEnabled() {
+		return "", false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.cfg == nil || !s.cfg.SMTP.NotifyNewPeerRequest {
+		return "", false
+	}
+	target := strings.TrimSpace(s.cfg.SMTP.NotifyNewPeerEmail)
+	if target == "" {
+		return "", false
+	}
+	return target, true
 }
 
 // SendHTML 使用当前 SMTP 配置向目标收件人发送 HTML 格式邮件.
@@ -201,6 +239,71 @@ func (s *Sender) SendBindASNVerification(ctx context.Context, to, username strin
 		"expire_minutes":    strconv.Itoa(expireMinutes),
 		"domain":            domain,
 		"year":              strconv.Itoa(time.Now().UTC().Year()),
+	})
+}
+
+// SendNewPeerRequestNotification 使用 email/template/newpeer.html 向管理员发送新 Peer 申请通知邮件.
+func (s *Sender) SendNewPeerRequestNotification(ctx context.Context, to string, info NewPeerRequestNotification, siteName, domain string) error {
+	if siteName == "" {
+		siteName = "DN42-AutoPeer"
+	}
+	endpoint := strings.TrimSpace(info.WGEndpoint)
+	if endpoint == "" {
+		endpoint = "Passive / Not specified"
+	}
+	ipv4 := strings.TrimSpace(info.PeerIPv4)
+	if ipv4 == "" {
+		ipv4 = "-"
+	}
+	ipv6 := strings.TrimSpace(info.PeerIPv6)
+	if ipv6 == "" {
+		ipv6 = "-"
+	}
+	linkLocal := strings.TrimSpace(info.PeerLinkLocal)
+	if linkLocal == "" {
+		linkLocal = "-"
+	}
+	mtuStr := "Auto"
+	if info.MTU > 0 {
+		mtuStr = strconv.Itoa(info.MTU)
+	}
+	keepaliveStr := "Disabled"
+	if info.PersistentKeepalive > 0 {
+		keepaliveStr = fmt.Sprintf("%ds", info.PersistentKeepalive)
+	}
+	boolLabel := func(v bool) string {
+		if v {
+			return "Enabled"
+		}
+		return "Disabled"
+	}
+	createdAt := info.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+
+	subject := fmt.Sprintf("[%s] New peer request: AS%d on %s", siteName, info.ASN, info.NodeName)
+	return s.SendTemplate(ctx, to, subject, "newpeer.html", map[string]string{
+		"site_name":            siteName,
+		"domain":               domain,
+		"peer_id":              strconv.FormatInt(info.PeerID, 10),
+		"username":             info.Username,
+		"asn":                  strconv.FormatInt(info.ASN, 10),
+		"node_name":            info.NodeName,
+		"node_region":          info.NodeRegion,
+		"if_name":              info.IfName,
+		"local_wg_port":        strconv.Itoa(info.LocalWGPort),
+		"wg_endpoint":          endpoint,
+		"wg_pubkey":            strings.TrimSpace(info.WGPubKey),
+		"peer_ipv4":            ipv4,
+		"peer_ipv6":            ipv6,
+		"peer_link_local":      linkLocal,
+		"mtu":                  mtuStr,
+		"persistent_keepalive": keepaliveStr,
+		"mp_bgp":               boolLabel(info.MPBGP),
+		"extended_next_hop":    boolLabel(info.ExtendedNextHop),
+		"created_at":           createdAt.UTC().Format("2006-01-02 15:04:05 UTC"),
+		"year":                 strconv.Itoa(time.Now().UTC().Year()),
 	})
 }
 

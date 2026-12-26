@@ -13,6 +13,7 @@ import (
 	"autopeer/auth"
 	"autopeer/database"
 	"autopeer/deployer"
+	"autopeer/email"
 	"autopeer/postLog"
 	"autopeer/security"
 )
@@ -367,6 +368,7 @@ func (s *Server) handlePeersAdd(w http.ResponseWriter, r *http.Request) {
 		s.recordAudit(user.ID, "peer.create", "peer", created.ID, true,
 			fmt.Sprintf("node=%s asn=%d port=%d deployStatus=awaiting_pass", node.Name, created.ASN, created.LocalWGPort))
 		postLog.Info(fmt.Sprintf("peer request submitted (awaiting pass): id=%d node=%s asn=%d port=%d", created.ID, node.Name, created.ASN, created.LocalWGPort))
+		s.notifyAdminNewPeerRequest(user, node, created)
 
 		writeSuccess(w, "peer request submitted, awaiting administrator approval", map[string]any{
 			"peerId":        created.ID,
@@ -885,6 +887,44 @@ func (s *Server) handlePeersToggle(w http.ResponseWriter, r *http.Request) {
 		"status":        targetStatus,
 		"allocatedPort": newPort,
 	})
+}
+
+// notifyAdminNewPeerRequest 在启用了 SMTP 新 Peer 申请通知时异步向管理员目标邮箱发送提醒邮件.
+func (s *Server) notifyAdminNewPeerRequest(applicant *database.User, node *database.Node, peer *database.Peer) {
+	targetEmail, enabled := s.mailer.CanNotifyNewPeerRequest()
+	if !enabled {
+		return
+	}
+	info := email.NewPeerRequestNotification{
+		PeerID:              peer.ID,
+		Username:            applicant.Username,
+		ASN:                 peer.ASN,
+		NodeName:            node.Name,
+		NodeRegion:          node.Region,
+		IfName:              peer.IfName,
+		LocalWGPort:         peer.LocalWGPort,
+		WGEndpoint:          peer.PeerWGEndpoint,
+		WGPubKey:            peer.PeerWGPubKey,
+		PeerIPv4:            peer.PeerIPv4,
+		PeerIPv6:            peer.PeerIPv6,
+		PeerLinkLocal:       peer.PeerLinkLocal,
+		MTU:                 peer.MTU,
+		PersistentKeepalive: peer.PersistentKeepalive,
+		MPBGP:               peer.MPBGP,
+		ExtendedNextHop:     peer.ExtendedNextHop,
+		CreatedAt:           peer.CreatedAt,
+	}
+	siteName := s.siteName()
+	baseURL := s.cfg.GetBaseURL()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := s.mailer.SendNewPeerRequestNotification(ctx, targetEmail, info, siteName, baseURL); err != nil {
+			postLog.Warning(fmt.Sprintf("failed to send new peer request notification email (peerId=%d to=%s): %v", info.PeerID, targetEmail, err))
+			return
+		}
+		postLog.Info(fmt.Sprintf("sent new peer request notification email: peerId=%d asn=%d to=%s", info.PeerID, info.ASN, targetEmail))
+	}()
 }
 
 // handlePeersGenerateConfig 处理 GET /api/v1/peers/generateConfig 请求, 生成对端 BIRD 2 / FRR / OpenBGPD 配置模板.

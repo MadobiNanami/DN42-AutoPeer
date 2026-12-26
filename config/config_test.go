@@ -70,6 +70,8 @@ func TestLoadInvalidConfig(t *testing.T) {
 		{"short_secret", `{"server":{"port":8080},"auth":{"jwtSecret":"short"}}`},
 		{"incomplete_mysql", `{"server":{"port":8080},"database":{"type":"mysql"},"auth":{"jwtSecret":"1234567890123456"}}`},
 		{"invalid_domain", `{"domain":"ftp://bad.example","server":{"port":8080},"auth":{"jwtSecret":"1234567890123456"}}`},
+		{"notify_peer_with_smtp_disabled", `{"server":{"port":8080},"auth":{"jwtSecret":"1234567890123456"},"smtp":{"enabled":false,"notifyNewPeerRequest":true,"notifyNewPeerEmail":"admin@example.com"}}`},
+		{"notify_peer_missing_email", `{"server":{"port":8080},"auth":{"jwtSecret":"1234567890123456"},"smtp":{"enabled":true,"host":"smtp.example.com","fromAddress":"noreply@example.com","notifyNewPeerRequest":true,"notifyNewPeerEmail":""}}`},
 	}
 
 	for _, tc := range cases {
