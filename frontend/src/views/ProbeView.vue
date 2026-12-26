@@ -117,6 +117,7 @@
                 <th>Exported</th>
                 <th>Since</th>
                 <th>Last error</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -138,6 +139,15 @@
                 <td class="mono">{{ s.exported }}</td>
                 <td class="mono muted">{{ s.since || '-' }}</td>
                 <td class="mono muted">{{ s.lastError || '-' }}</td>
+                <td>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-compact"
+                    @click="openInspect(s)"
+                  >
+                    Inspect
+                  </button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -160,6 +170,7 @@
                 <th>Latest handshake</th>
                 <th>RX / TX</th>
                 <th>Endpoint</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -180,6 +191,15 @@
                 <td class="mono muted">{{ formatTime(t.latestHandshake) }}</td>
                 <td class="mono">{{ formatBytes(t.rxBytes) }} / {{ formatBytes(t.txBytes) }}</td>
                 <td class="mono muted">{{ t.endpoint || '-' }}</td>
+                <td>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-compact"
+                    @click="openInspect(t)"
+                  >
+                    Inspect
+                  </button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -256,11 +276,90 @@
         <pre class="code-plate mono">{{ lgResult.rawOutput }}</pre>
       </div>
     </section>
+
+    <!-- Peer 实时 BIRD / WireGuard 接口详情检视弹窗 -->
+    <BaseDialog
+      :model-value="Boolean(inspectTarget)"
+      :title="inspectTitle"
+      :subtitle="inspectSubtitle"
+      max-width="980px"
+      @update:model-value="handleInspectDialogChange"
+    >
+      <div v-if="inspectTarget" class="dialog-ops-bar">
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          :disabled="inspectLoading"
+          @click="fetchInspect(inspectTarget.peerId)"
+        >
+          {{ inspectLoading ? 'Refreshing...' : 'Refresh' }}
+        </button>
+        <span v-if="inspectDetail?.executedAt" class="muted mono inspect-meta">
+          Executed at {{ formatTime(inspectDetail.executedAt) }}
+        </span>
+      </div>
+
+      <div v-if="inspectError" class="notice notice-error block-gap" role="alert">
+        {{ inspectError }}
+      </div>
+      <div v-else-if="inspectLoading && !inspectDetail" class="muted">
+        Running BIRD 2 and WireGuard inspection commands on the edge node...
+      </div>
+
+      <div v-if="inspectDetail" class="inspect-stack">
+        <div class="inspect-grid">
+          <div class="code-block-wrap">
+            <div class="code-bar">
+              <span class="mono">{{ inspectDetail.birdCommand || 'birdc show protocols all' }}</span>
+              <button
+                type="button"
+                class="btn btn-secondary btn-compact"
+                :disabled="!inspectDetail.birdOutput"
+                @click="copyText(inspectDetail.birdOutput, 'BIRD output copied')"
+              >
+                Copy
+              </button>
+            </div>
+            <pre class="code-plate mono">{{ inspectDetail.birdOutput || 'No matching BIRD 2 protocol output.' }}</pre>
+          </div>
+
+          <div class="code-block-wrap">
+            <div class="code-bar">
+              <span class="mono">{{ inspectDetail.wgCommand || 'wg show' }}</span>
+              <button
+                type="button"
+                class="btn btn-secondary btn-compact"
+                :disabled="!inspectDetail.wgOutput"
+                @click="copyText(inspectDetail.wgOutput, 'WireGuard output copied')"
+              >
+                Copy
+              </button>
+            </div>
+            <pre class="code-plate mono">{{ inspectDetail.wgOutput || 'Interface is down or has no WireGuard output.' }}</pre>
+          </div>
+        </div>
+
+        <div v-if="inspectDetail.ipOutput" class="code-block-wrap">
+          <div class="code-bar">
+            <span class="mono">{{ inspectDetail.ipCommand || 'ip addr show' }}</span>
+            <button
+              type="button"
+              class="btn btn-secondary btn-compact"
+              @click="copyText(inspectDetail.ipOutput, 'Interface output copied')"
+            >
+              Copy
+            </button>
+          </div>
+          <pre class="code-plate mono">{{ inspectDetail.ipOutput }}</pre>
+        </div>
+      </div>
+    </BaseDialog>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import BaseDialog from '../components/BaseDialog.vue'
 import { probeApi } from '../api/probe.js'
 import { pushToast } from '../utils/toast.js'
 
@@ -300,6 +399,25 @@ const lgForm = reactive({
 const lgRunning = ref(false)
 const lgError = ref('')
 const lgResult = ref(null)
+
+const inspectTarget = ref(null)
+const inspectLoading = ref(false)
+const inspectError = ref('')
+const inspectDetail = ref(null)
+let inspectRequestSeq = 0
+
+const inspectTitle = computed(() => {
+  if (!inspectTarget.value) return ''
+  return `Inspect AS${inspectTarget.value.asn} (${inspectTarget.value.ifName})`
+})
+
+const inspectSubtitle = computed(() => {
+  if (!inspectTarget.value) return ''
+  const name = resolveNodeName(inspectTarget.value)
+  const region = resolveNodeRegion(inspectTarget.value)
+  const nodeLabel = region ? `${name} (${region})` : name
+  return `Live BIRD 2 protocol and WireGuard interface status on ${nodeLabel}.`
+})
 
 function formatLoad(item) {
   if (!item.isUp || item.load1 === undefined) return '-'
@@ -380,11 +498,52 @@ async function runLookingGlass() {
 
 async function copyOutput() {
   if (!lgResult.value?.rawOutput) return
+  await copyText(lgResult.value.rawOutput, 'Output copied')
+}
+
+async function copyText(text, successMsg) {
+  if (!text) return
   try {
-    await navigator.clipboard.writeText(lgResult.value.rawOutput)
-    pushToast('Output copied', 'ok')
+    await navigator.clipboard.writeText(text)
+    pushToast(successMsg || 'Copied', 'ok')
   } catch {
     pushToast('Clipboard copy failed', 'error')
+  }
+}
+
+// 打开目标 Peer 的实时 BIRD / WireGuard 检视弹窗并拉取最新命令输出.
+async function openInspect(entry) {
+  inspectTarget.value = entry
+  inspectDetail.value = null
+  inspectError.value = ''
+  await fetchInspect(entry.peerId)
+}
+
+async function fetchInspect(peerId) {
+  const seq = ++inspectRequestSeq
+  inspectLoading.value = true
+  inspectError.value = ''
+  try {
+    const res = await probeApi.inspect(peerId)
+    if (seq !== inspectRequestSeq) return
+    inspectDetail.value = res.data || null
+  } catch (err) {
+    if (seq !== inspectRequestSeq) return
+    inspectError.value = err.message || 'Failed to inspect peer on edge node'
+  } finally {
+    if (seq === inspectRequestSeq) {
+      inspectLoading.value = false
+    }
+  }
+}
+
+function handleInspectDialogChange(open) {
+  if (!open) {
+    inspectRequestSeq += 1
+    inspectTarget.value = null
+    inspectDetail.value = null
+    inspectError.value = ''
+    inspectLoading.value = false
   }
 }
 
@@ -487,8 +646,46 @@ onMounted(loadTelemetry)
   font-size: 0.825rem;
 }
 
+.dialog-ops-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.inspect-meta {
+  font-size: 0.82rem;
+}
+
+.inspect-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.inspect-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.code-block-wrap {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.code-block-wrap .code-plate {
+  flex: 1;
+}
+
 @media (max-width: 820px) {
-  .lg-grid {
+  .lg-grid,
+  .inspect-grid {
     grid-template-columns: 1fr;
   }
 }

@@ -220,6 +220,57 @@ func (s *Server) handleProbeWireGuard(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, "", map[string]any{"wgTunnels": tunnels})
 }
 
+// handleProbeInspect 处理 GET /api/v1/probe/inspect?peerId=... 请求, 在目标节点上实时查询指定 Peer 的 BIRD 2 协议与 WireGuard 接口运行态详情.
+func (s *Server) handleProbeInspect(w http.ResponseWriter, r *http.Request) {
+	peerID, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("peerId")), 10, 64)
+	if err != nil || peerID <= 0 {
+		writeError(w, http.StatusBadRequest, "valid peerId query parameter is required")
+		return
+	}
+
+	peer, code, msg := s.loadAuthorizedPeer(r, peerID)
+	if code != http.StatusOK {
+		writeError(w, code, msg)
+		return
+	}
+	if !peer.IsPassed {
+		writeError(w, http.StatusConflict, "peer is awaiting administrator approval and has not been deployed yet")
+		return
+	}
+
+	node, sshCfg, code, msg := s.loadNodeSSHByID(peer.NodeID)
+	if code != http.StatusOK {
+		writeError(w, code, msg)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	res, err := s.deployer.InspectPeer(ctx, sshCfg, peer.IfName, peer.MPBGP)
+	cancel()
+	if err != nil {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("failed to inspect peer on node %s: %v", node.Name, err))
+		return
+	}
+
+	writeSuccess(w, "", map[string]any{
+		"peerId":      peer.ID,
+		"nodeId":      node.ID,
+		"nodeName":    node.Name,
+		"nodeRegion":  node.Region,
+		"asn":         peer.ASN,
+		"ifName":      peer.IfName,
+		"mpBgp":       peer.MPBGP,
+		"status":      peer.Status,
+		"birdCommand": res.BirdCommand,
+		"birdOutput":  res.BirdOutput,
+		"wgCommand":   res.WGCommand,
+		"wgOutput":    res.WGOutput,
+		"ipCommand":   res.IPCommand,
+		"ipOutput":    res.IPOutput,
+		"executedAt":  res.ExecutedAt.UTC().Format(time.RFC3339),
+	})
+}
+
 // handleProbeLookingGlass 处理 POST /api/v1/probe/lookingGlass 请求, 在指定节点执行受限 ping / traceroute / route 查询.
 func (s *Server) handleProbeLookingGlass(w http.ResponseWriter, r *http.Request) {
 	var req struct {

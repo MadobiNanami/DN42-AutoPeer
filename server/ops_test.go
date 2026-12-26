@@ -1175,3 +1175,118 @@ func TestSMTPNewPeerRequestNotification(t *testing.T) {
 		t.Fatalf("expected notifyNewPeerRequest auto-disabled when SMTP disabled, got %+v", disabledSMTP)
 	}
 }
+
+// TestProbeInspectPeer 验证 /api/v1/probe/inspect 的权限隔离、未通过审核 Peer 拦截以及目标节点 BIRD/WireGuard/IP 实时输出.
+func TestProbeInspectPeer(t *testing.T) {
+	srv := newTestServer(t, nil)
+	mailCap := &testMailCapture{}
+	srv.GetMailer().SetSendHook(mailCap.record)
+
+	mockSSH := &opsMockSSH{}
+	srv.SetDeployer(deployer.New(
+		filepath.Join("..", "template", "bird"),
+		[]string{"rpki1.dn42.us:8082"},
+		func(_ context.Context, _ sshclient.ConnectConfig) (sshclient.Executor, error) {
+			return mockSSH, nil
+		},
+	))
+
+	registerAndVerifyUser(t, srv, mailCap, "inspadmin", "AdminPass123!", "inspadmin@dn42.example")
+	registerAndVerifyUser(t, srv, mailCap, "inspowner", "UserPass123!", "inspowner@dn42.example")
+	registerAndVerifyUser(t, srv, mailCap, "inspother", "UserPass123!", "inspother@dn42.example")
+
+	login := func(username, password string) string {
+		_, resp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/user/login", "", map[string]any{
+			"username": username, "password": password,
+		})
+		return resp.Data.(map[string]any)["token"].(string)
+	}
+	adminToken := login("inspadmin", "AdminPass123!")
+	ownerToken := login("inspowner", "UserPass123!")
+	otherToken := login("inspother", "UserPass123!")
+
+	_, keyResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/utils/sshKey/generate", adminToken, map[string]any{
+		"algorithm": "ed25519", "comment": "insp-node", "saveAsManaged": true,
+	})
+	sshKeyID := keyResp.Data.(map[string]any)["sshKeyId"].(string)
+
+	nodePub := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	nodePriv := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	peerPub := base64.StdEncoding.EncodeToString([]byte("fedcba9876543210fedcba9876543210"))
+
+	code, nodeResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/nodes/add", adminToken, map[string]any{
+		"name":           "sg-edge-01",
+		"region":         "AP-SG",
+		"sshHost":        "203.0.113.80",
+		"sshPort":        22,
+		"sshUser":        "root",
+		"sshKeyId":       sshKeyID,
+		"dn42Asn":        "AS4242421000",
+		"localDn42Ipv4":  "172.22.100.1",
+		"localDn42Ipv6":  "fd42:1000::1",
+		"localLinkLocal": "fe80::1000",
+		"wgPubKey":       nodePub,
+		"wgPrivKey":      nodePriv,
+		"portRangeStart": 24000,
+		"portRangeEnd":   24999,
+		"maxPeers":       50,
+		"autoInitBird":   false,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("nodes/add failed: code=%d resp=%+v", code, nodeResp)
+	}
+	nodeID := int64(nodeResp.Data.(map[string]any)["nodeId"].(float64))
+
+	ownerUser, _ := srv.db.GetUserByUsername("inspowner")
+	_ = srv.db.UpsertUserASN(&database.UserASN{
+		UserID: ownerUser.ID, ASN: 4242422001, Mntner: "INSP-MNT", VerifiedBy: "email",
+	})
+
+	// 1. 普通用户提交尚未审核通过的 Peer -> inspect 返回 409 Conflict.
+	code, reqResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/add", ownerToken, map[string]any{
+		"nodeId":        nodeID,
+		"asn":           "AS4242422001",
+		"wgEndpoint":    "198.51.100.20:51820",
+		"wgPubKey":      peerPub,
+		"linkLocalIpv6": "fe80::2001",
+	})
+	if code != http.StatusOK || !reqResp.Success {
+		t.Fatalf("user peers/add failed: code=%d resp=%+v", code, reqResp)
+	}
+	peerID := int64(reqResp.Data.(map[string]any)["peerId"].(float64))
+
+	code, pendingInsp := doJSONRequest(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/probe/inspect?peerId=%d", peerID), ownerToken, nil)
+	if code != http.StatusConflict || pendingInsp.Success {
+		t.Fatalf("expected 409 when inspecting unpassed peer, got code=%d resp=%+v", code, pendingInsp)
+	}
+
+	// 2. 管理员审核通过该 Peer.
+	code, passResp := doJSONRequest(t, srv, http.MethodPost, "/api/v1/peers/pass", adminToken, map[string]any{"peerId": peerID})
+	if code != http.StatusOK || !passResp.Success {
+		t.Fatalf("peers/pass failed: code=%d resp=%+v", code, passResp)
+	}
+
+	// 3. 非归属普通用户试图越权 inspect -> 返回 403 Forbidden.
+	code, forbidResp := doJSONRequest(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/probe/inspect?peerId=%d", peerID), otherToken, nil)
+	if code != http.StatusForbidden || forbidResp.Success {
+		t.Fatalf("expected 403 for non-owner inspect, got code=%d resp=%+v", code, forbidResp)
+	}
+
+	// 4. 归属用户与管理员均可正常 inspect 并获取 BIRD / WireGuard 输出.
+	for _, token := range []string{ownerToken, adminToken} {
+		code, inspResp := doJSONRequest(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/probe/inspect?peerId=%d", peerID), token, nil)
+		if code != http.StatusOK || !inspResp.Success {
+			t.Fatalf("probe/inspect failed: code=%d resp=%+v", code, inspResp)
+		}
+		data := inspResp.Data.(map[string]any)
+		if data["nodeName"] != "sg-edge-01" || data["nodeRegion"] != "AP-SG" || data["ifName"] != "dn42_2001" {
+			t.Fatalf("unexpected inspect metadata: %+v", data)
+		}
+		if !strings.Contains(data["birdOutput"].(string), "Established") {
+			t.Fatalf("expected Established in birdOutput, got %+v", data["birdOutput"])
+		}
+		if !strings.Contains(data["wgOutput"].(string), "listening port") {
+			t.Fatalf("expected wg show output in wgOutput, got %+v", data["wgOutput"])
+		}
+	}
+}

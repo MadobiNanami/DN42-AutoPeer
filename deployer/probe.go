@@ -43,6 +43,17 @@ type BirdBGPStatus struct {
 	Exported  int
 }
 
+// PeerInspectResult 封装单次针对目标 Peer 执行远端 BIRD / WireGuard / 接口地址诊断命令的实时输出.
+type PeerInspectResult struct {
+	BirdCommand string    `json:"birdCommand"`
+	BirdOutput  string    `json:"birdOutput"`
+	WGCommand   string    `json:"wgCommand"`
+	WGOutput    string    `json:"wgOutput"`
+	IPCommand   string    `json:"ipCommand"`
+	IPOutput    string    `json:"ipOutput"`
+	ExecutedAt  time.Time `json:"executedAt"`
+}
+
 // CollectNodeMetrics 通过固定只读 /proc 指令采集节点负载、内存与运行时长.
 func CollectNodeMetrics(ctx context.Context, exec sshclient.Executor) (*NodeSystemMetrics, string, error) {
 	start := time.Now()
@@ -254,4 +265,113 @@ func (d *Deployer) RunLookingGlass(ctx context.Context, sshCfg sshclient.Connect
 		return "", executedAt, fmt.Errorf("looking glass command failed: %w", runErr)
 	}
 	return combined, executedAt, nil
+}
+
+// InspectPeer 在目标边缘节点上针对指定 Peer 接口实时执行 BIRD 2 协议详情、WireGuard 运行态及接口地址查询 (绝不暴露任何私钥).
+func (d *Deployer) InspectPeer(ctx context.Context, sshCfg sshclient.ConnectConfig, ifName string, mpBGP bool) (*PeerInspectResult, error) {
+	ifName = strings.TrimSpace(ifName)
+	if err := security.ValidateWGInterfaceName(ifName); err != nil {
+		return nil, err
+	}
+
+	exec, err := d.dial(ctx, sshCfg)
+	if err != nil {
+		return nil, err
+	}
+	defer exec.Close()
+
+	executedAt := time.Now().UTC()
+	birdCmd, birdOut := collectPeerBirdInspect(ctx, exec, ifName, mpBGP)
+
+	wgCmd := fmt.Sprintf("wg show %s", ifName)
+	wgRaw, wgErrOut, _ := exec.Run(ctx, wgCmd+" 2>&1 || true")
+	wgOut := sanitizeWGInspectOutput(combineCommandOutput(wgRaw, wgErrOut))
+
+	ipCmd := fmt.Sprintf("ip addr show dev %s", ifName)
+	ipRaw, ipErrOut, _ := exec.Run(ctx, ipCmd+" 2>&1 || true")
+	ipOut := combineCommandOutput(ipRaw, ipErrOut)
+
+	return &PeerInspectResult{
+		BirdCommand: birdCmd,
+		BirdOutput:  birdOut,
+		WGCommand:   wgCmd,
+		WGOutput:    wgOut,
+		IPCommand:   ipCmd,
+		IPOutput:    ipOut,
+		ExecutedAt:  executedAt,
+	}, nil
+}
+
+// collectPeerBirdInspect 按 MP-BGP 与双栈分离协议命名规则查询目标 Peer 对应的 BIRD 2 协议详情.
+func collectPeerBirdInspect(ctx context.Context, exec sshclient.Executor, ifName string, mpBGP bool) (string, string) {
+	runProto := func(proto string) (string, bool) {
+		out, errOut, _ := exec.Run(ctx, fmt.Sprintf("birdc show protocols all %s 2>&1 || true", proto))
+		combined := combineCommandOutput(out, errOut)
+		matched := combined != "" && !strings.Contains(strings.ToLower(combined), "no protocols match")
+		return combined, matched
+	}
+
+	if mpBGP {
+		primaryCmd := fmt.Sprintf("birdc show protocols all %s", ifName)
+		out, matched := runProto(ifName)
+		if matched {
+			return primaryCmd, out
+		}
+		// 兼容已导入的非 MP-BGP 命名 (<ifName>_v4 / <ifName>_v6).
+		if splitCmd, splitOut, ok := collectSplitBirdInspect(runProto, ifName); ok {
+			return splitCmd, splitOut
+		}
+		return primaryCmd, out
+	}
+
+	if splitCmd, splitOut, ok := collectSplitBirdInspect(runProto, ifName); ok {
+		return splitCmd, splitOut
+	}
+	fallbackCmd := fmt.Sprintf("birdc show protocols all %s", ifName)
+	fallbackOut, _ := runProto(ifName)
+	return fallbackCmd, fallbackOut
+}
+
+func collectSplitBirdInspect(runProto func(string) (string, bool), ifName string) (string, string, bool) {
+	protos := []string{ifName + "_v4", ifName + "_v6"}
+	cmds := make([]string, 0, 2)
+	outputs := make([]string, 0, 2)
+	for _, p := range protos {
+		if out, matched := runProto(p); matched {
+			cmds = append(cmds, fmt.Sprintf("birdc show protocols all %s", p))
+			outputs = append(outputs, out)
+		}
+	}
+	if len(outputs) == 0 {
+		return "", "", false
+	}
+	return strings.Join(cmds, " && "), strings.Join(outputs, "\n\n"), true
+}
+
+func combineCommandOutput(stdout, stderr string) string {
+	out := strings.TrimSpace(stdout)
+	errOut := strings.TrimSpace(stderr)
+	if errOut == "" {
+		return out
+	}
+	if out == "" {
+		return errOut
+	}
+	return out + "\n" + errOut
+}
+
+// sanitizeWGInspectOutput 作为纵深防御确保 wg show 输出中不包含任何非 (hidden) 的私钥行.
+func sanitizeWGInspectOutput(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	lines := strings.Split(raw, "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(strings.ToLower(trimmed), "private key:") {
+			indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+			lines[i] = indent + "private key: (hidden)"
+		}
+	}
+	return strings.Join(lines, "\n")
 }

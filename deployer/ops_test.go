@@ -2,11 +2,14 @@
 package deployer
 
 import (
+	"context"
+	"os"
 	"strings"
 	"testing"
 
 	"autopeer/config"
 	"autopeer/database"
+	"autopeer/sshclient"
 )
 
 // TestPeerRenderAndClientConfig 验证 Peer WG/BIRD 渲染及 BIRD 2 / FRR / OpenBGPD 对端配置生成.
@@ -80,5 +83,63 @@ dn42_1234  BGP        ---        up     2026-12-17    Established
 	st, ok := birdMap["dn42_1234"]
 	if !ok || st.State != "Established" || st.Imported != 200 || st.Exported != 8 || st.LastError != "Hold timer expired" {
 		t.Fatalf("unexpected ParseBirdProtocolsAll result: %+v", st)
+	}
+}
+
+type inspectMockExec struct {
+	responses map[string]string
+}
+
+func (m *inspectMockExec) Run(_ context.Context, cmd string) (string, string, error) {
+	for prefix, resp := range m.responses {
+		if strings.HasPrefix(cmd, prefix) {
+			return resp, "", nil
+		}
+	}
+	return "", "", nil
+}
+func (m *inspectMockExec) WriteFile(string, []byte, os.FileMode) error { return nil }
+func (m *inspectMockExec) MkdirAll(string) error                       { return nil }
+func (m *inspectMockExec) Close() error                                { return nil }
+
+// TestInspectPeer 验证 MP-BGP / 分离双栈协议的远端 BIRD/WireGuard/IP 检视命令选择以及私钥行兜底脱敏.
+func TestInspectPeer(t *testing.T) {
+	mockExec := &inspectMockExec{
+		responses: map[string]string{
+			"birdc show protocols all dn42_2001":    "BIRD 2.16.1 ready.\nName Proto Table State Since Info\ndn42_2001 BGP --- up 2026-12-26 Established\n",
+			"birdc show protocols all dn42_2002_v4": "BIRD 2.16.1 ready.\ndn42_2002_v4 BGP --- up 2026-12-26 Established\n",
+			"birdc show protocols all dn42_2002_v6": "BIRD 2.16.1 ready.\ndn42_2002_v6 BGP --- up 2026-12-26 Established\n",
+			"wg show dn42_2001":                     "interface: dn42_2001\n  public key: PUB1\n  private key: SHOULD_NOT_LEAK\n  listening port: 20001\n",
+			"wg show dn42_2002":                     "interface: dn42_2002\n  public key: PUB2\n  private key: (hidden)\n  listening port: 20002\n",
+			"ip addr show dev dn42_2001":            "10: dn42_2001: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1420\n    inet 172.22.100.1 peer 172.22.100.2/32 scope global dn42_2001\n",
+			"ip addr show dev dn42_2002":            "11: dn42_2002: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1420\n",
+		},
+	}
+
+	d := New("", nil, func(_ context.Context, _ sshclient.ConnectConfig) (sshclient.Executor, error) {
+		return mockExec, nil
+	})
+
+	res1, err := d.InspectPeer(context.Background(), sshclient.ConnectConfig{}, "dn42_2001", true)
+	if err != nil {
+		t.Fatalf("InspectPeer(mpBGP=true) failed: %v", err)
+	}
+	if res1.BirdCommand != "birdc show protocols all dn42_2001" || !strings.Contains(res1.BirdOutput, "Established") {
+		t.Fatalf("unexpected MP-BGP bird inspect result: %+v", res1)
+	}
+	if strings.Contains(res1.WGOutput, "SHOULD_NOT_LEAK") || !strings.Contains(res1.WGOutput, "private key: (hidden)") {
+		t.Fatalf("expected private key line redacted in wg output, got:\n%s", res1.WGOutput)
+	}
+	if !strings.Contains(res1.IPOutput, "mtu 1420") {
+		t.Fatalf("unexpected ip output: %s", res1.IPOutput)
+	}
+
+	res2, err := d.InspectPeer(context.Background(), sshclient.ConnectConfig{}, "dn42_2002", false)
+	if err != nil {
+		t.Fatalf("InspectPeer(mpBGP=false) failed: %v", err)
+	}
+	if !strings.Contains(res2.BirdCommand, "dn42_2002_v4") || !strings.Contains(res2.BirdCommand, "dn42_2002_v6") ||
+		!strings.Contains(res2.BirdOutput, "dn42_2002_v4") || !strings.Contains(res2.BirdOutput, "dn42_2002_v6") {
+		t.Fatalf("expected split v4/v6 bird inspect output, got: %+v", res2)
 	}
 }

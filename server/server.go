@@ -218,6 +218,7 @@ func (s *Server) registerRoutes() {
 	s.registerRoute(http.MethodGet, "/probe/nodes", "probe/nodes", false, s.handleProbeNodes)
 	s.registerRoute(http.MethodGet, "/probe/peers", "probe/peers", false, s.handleProbePeers)
 	s.registerRoute(http.MethodGet, "/probe/wireguard", "probe/wireguard", false, s.handleProbeWireGuard)
+	s.registerRoute(http.MethodGet, "/probe/inspect", "probe/inspect", false, s.handleProbeInspect)
 	s.registerRoute(http.MethodPost, "/probe/lookingGlass", "probe/lookingGlass", false, s.handleProbeLookingGlass)
 
 	// 系统运维 (system)

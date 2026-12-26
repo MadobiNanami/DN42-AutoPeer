@@ -75,6 +75,7 @@ var permissionManifest = map[string]Role{
 	"probe/nodes":        RoleNone,
 	"probe/peers":        RoleUser,
 	"probe/wireguard":    RoleUser,
+	"probe/inspect":      RoleUser,
 	"probe/lookingGlass": RoleUser,
 
 	// 工具接口 (utils)
