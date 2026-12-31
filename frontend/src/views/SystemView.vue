@@ -4,9 +4,9 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h1>System settings</h1>
+          <h1>{{ t('system.title') }}</h1>
           <p class="muted">
-            Manage global portal configuration, email delivery, WireGuard defaults, and maintenance operations.
+            {{ t('system.subtitle') }}
           </p>
         </div>
         <button
@@ -15,18 +15,18 @@
           :disabled="loadingSettings"
           @click="loadSettings"
         >
-          {{ loadingSettings ? 'Reloading...' : 'Reload' }}
+          {{ loadingSettings ? t('common.reloading') : t('common.reload') }}
         </button>
       </div>
 
-      <nav class="sub-tabs" aria-label="Settings section">
+      <nav class="sub-tabs" :aria-label="t('system.sectionAria')">
         <button
           type="button"
           class="sub-tab"
           :class="{ active: activeSection === 'general' }"
           @click="selectSection('general')"
         >
-          General
+          {{ t('system.tabs.general') }}
         </button>
         <button
           type="button"
@@ -34,7 +34,7 @@
           :class="{ active: activeSection === 'smtp' }"
           @click="selectSection('smtp')"
         >
-          SMTP
+          {{ t('system.tabs.smtp') }}
         </button>
         <button
           type="button"
@@ -42,7 +42,7 @@
           :class="{ active: activeSection === 'wireguard' }"
           @click="selectSection('wireguard')"
         >
-          WireGuard
+          {{ t('system.tabs.wireguard') }}
         </button>
         <button
           type="button"
@@ -50,7 +50,7 @@
           :class="{ active: activeSection === 'maintenance' }"
           @click="selectSection('maintenance')"
         >
-          Maintenance
+          {{ t('system.tabs.maintenance') }}
         </button>
       </nav>
 
@@ -62,10 +62,18 @@
       <div v-if="activeSection === 'general'" class="tab-panel">
         <div class="section-head">
           <div>
-            <h2>General</h2>
+            <h2>{{ t('system.general.title') }}</h2>
             <p class="muted">
-              Configure the site name, public domain, zombie peer cleanup threshold, WHOIS server, default RPKI servers, and Kioubit OAuth credentials.
+              {{ t('system.general.subtitle') }}
             </p>
+          </div>
+        </div>
+
+        <!-- 浏览器本地界面语言设置 (即时生效并保存至 localStorage) -->
+        <div class="browser-pref-block">
+          <div class="browser-pref-field">
+            <LanguageSelector id="sys-language" notify />
+            <span class="field-hint">{{ t('system.general.browserLanguageHint') }}</span>
           </div>
         </div>
 
@@ -76,7 +84,7 @@
         <form class="settings-form" @submit.prevent="saveSettings">
           <div class="grid-3">
             <div class="field">
-              <label class="field-label" for="sys-sitename">Site name</label>
+              <label class="field-label" for="sys-sitename">{{ t('system.general.siteName') }}</label>
               <input
                 id="sys-sitename"
                 v-model.trim="settingsForm.siteName"
@@ -85,11 +93,11 @@
                 placeholder="DN42-AutoPeer"
                 required
               />
-              <span class="field-hint">Displayed across the portal header, page title, and outbound emails.</span>
+              <span class="field-hint">{{ t('system.general.siteNameHint') }}</span>
             </div>
 
             <div class="field">
-              <label class="field-label" for="sys-domain">Public domain</label>
+              <label class="field-label" for="sys-domain">{{ t('system.general.publicDomain') }}</label>
               <input
                 id="sys-domain"
                 v-model.trim="settingsForm.domain"
@@ -97,12 +105,12 @@
                 placeholder="https://autopeer.example.com"
               />
               <span class="field-hint">
-                OAuth callback URL: <span class="mono">{{ derivedCallbackUrl }}</span>
+                {{ t('system.general.oauthCallbackHint') }} <span class="mono">{{ derivedCallbackUrl }}</span>
               </span>
             </div>
 
             <div class="field">
-              <label class="field-label" for="sys-zombie">Zombie cleanup threshold (days)</label>
+              <label class="field-label" for="sys-zombie">{{ t('system.general.zombieDays') }}</label>
               <input
                 id="sys-zombie"
                 v-model.number="settingsForm.zombieDays"
@@ -112,12 +120,12 @@
                 class="input mono"
                 required
               />
-              <span class="field-hint">Active peers inactive beyond this threshold are suspended and have ports released.</span>
+              <span class="field-hint">{{ t('system.general.zombieDaysHint') }}</span>
             </div>
           </div>
 
           <div class="field">
-            <label class="field-label" for="sys-whois">DN42 WHOIS server (host or host:port)</label>
+            <label class="field-label" for="sys-whois">{{ t('system.general.whoisServer') }}</label>
             <input
               id="sys-whois"
               v-model.trim="settingsForm.whoisServer"
@@ -125,12 +133,12 @@
               placeholder="whois.dn42.dev:43"
             />
             <span class="field-hint">
-              Used for Registry E-Mail and PGP ASN ownership lookups when no local DN42 registry cache is present (defaults to port 43 if omitted).
+              {{ t('system.general.whoisHint') }}
             </span>
           </div>
 
           <div class="field">
-            <label class="field-label" for="sys-rpki">Default RPKI servers (one host:port per line or comma-separated)</label>
+            <label class="field-label" for="sys-rpki">{{ t('system.general.defaultRpki') }}</label>
             <textarea
               id="sys-rpki"
               v-model="settingsForm.rpkiText"
@@ -142,7 +150,7 @@
 
           <div class="grid-2">
             <div class="field">
-              <label class="field-label" for="sys-oauth-id">Kioubit OAuth client ID</label>
+              <label class="field-label" for="sys-oauth-id">{{ t('system.general.kioubitClientId') }}</label>
               <input
                 id="sys-oauth-id"
                 v-model.trim="settingsForm.kioubitClientId"
@@ -152,35 +160,35 @@
             </div>
 
             <div class="field">
-              <label class="field-label" for="sys-oauth-secret">Kioubit OAuth client secret</label>
+              <label class="field-label" for="sys-oauth-secret">{{ t('system.general.kioubitClientSecret') }}</label>
               <input
                 id="sys-oauth-secret"
                 v-model.trim="settingsForm.kioubitClientSecret"
                 type="password"
                 class="input mono"
-                :placeholder="secretConfigured ? 'Configured (leave blank to keep current)' : 'Enter client secret'"
+                :placeholder="secretConfigured ? t('system.general.secretConfiguredPlaceholder') : t('system.general.secretEnterPlaceholder')"
               />
             </div>
           </div>
 
           <div class="grid-3">
             <div class="field">
-              <label class="field-label" for="sys-auth-url">Kioubit authorize URL</label>
+              <label class="field-label" for="sys-auth-url">{{ t('system.general.kioubitAuthUrl') }}</label>
               <input id="sys-auth-url" v-model.trim="settingsForm.kioubitAuthUrl" class="input mono" />
             </div>
             <div class="field">
-              <label class="field-label" for="sys-token-url">Kioubit token URL</label>
+              <label class="field-label" for="sys-token-url">{{ t('system.general.kioubitTokenUrl') }}</label>
               <input id="sys-token-url" v-model.trim="settingsForm.kioubitTokenUrl" class="input mono" />
             </div>
             <div class="field">
-              <label class="field-label" for="sys-userinfo-url">Kioubit userinfo URL</label>
+              <label class="field-label" for="sys-userinfo-url">{{ t('system.general.kioubitUserInfoUrl') }}</label>
               <input id="sys-userinfo-url" v-model.trim="settingsForm.kioubitUserInfoUrl" class="input mono" />
             </div>
           </div>
 
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="savingSettings">
-              {{ savingSettings ? 'Saving...' : 'Save settings' }}
+              {{ savingSettings ? t('common.saving') : t('system.general.saveSettings') }}
             </button>
           </div>
         </form>
@@ -190,9 +198,9 @@
       <div v-else-if="activeSection === 'smtp'" class="tab-panel">
         <div class="section-head">
           <div>
-            <h2>SMTP email delivery</h2>
+            <h2>{{ t('system.smtp.title') }}</h2>
             <p class="muted">
-              Configure outbound SMTP credentials for registration email verification and DN42 Registry ASN email challenges.
+              {{ t('system.smtp.subtitle') }}
             </p>
           </div>
         </div>
@@ -208,17 +216,17 @@
           <div class="check-group">
             <label class="check-row">
               <input v-model="smtpForm.enabled" type="checkbox" />
-              <span>Enable SMTP email delivery</span>
+              <span>{{ t('system.smtp.enableSmtp') }}</span>
             </label>
             <label class="check-row">
               <input v-model="smtpForm.skipTlsVerify" type="checkbox" />
-              <span>Skip TLS certificate verification</span>
+              <span>{{ t('system.smtp.skipTlsVerify') }}</span>
             </label>
           </div>
 
           <div class="grid-3">
             <div class="field">
-              <label class="field-label" for="smtp-host">SMTP host</label>
+              <label class="field-label" for="smtp-host">{{ t('system.smtp.host') }}</label>
               <input
                 id="smtp-host"
                 v-model.trim="smtpForm.host"
@@ -227,7 +235,7 @@
               />
             </div>
             <div class="field">
-              <label class="field-label" for="smtp-port">Port</label>
+              <label class="field-label" for="smtp-port">{{ t('system.smtp.port') }}</label>
               <input
                 id="smtp-port"
                 v-model.number="smtpForm.port"
@@ -239,18 +247,18 @@
               />
             </div>
             <div class="field">
-              <label class="field-label" for="smtp-enc">Encryption</label>
+              <label class="field-label" for="smtp-enc">{{ t('system.smtp.encryption') }}</label>
               <select id="smtp-enc" v-model="smtpForm.encryption" class="input">
-                <option value="starttls">STARTTLS (587)</option>
-                <option value="tls">Implicit TLS (465)</option>
-                <option value="none">None (plain relay)</option>
+                <option value="starttls">{{ t('system.smtp.encStarttls') }}</option>
+                <option value="tls">{{ t('system.smtp.encTls') }}</option>
+                <option value="none">{{ t('system.smtp.encNone') }}</option>
               </select>
             </div>
           </div>
 
           <div class="grid-2">
             <div class="field">
-              <label class="field-label" for="smtp-user">Username (optional)</label>
+              <label class="field-label" for="smtp-user">{{ t('system.smtp.usernameOptional') }}</label>
               <input
                 id="smtp-user"
                 v-model.trim="smtpForm.username"
@@ -259,19 +267,19 @@
               />
             </div>
             <div class="field">
-              <label class="field-label" for="smtp-pass">Password (optional)</label>
+              <label class="field-label" for="smtp-pass">{{ t('system.smtp.passwordOptional') }}</label>
               <input
                 id="smtp-pass"
                 v-model="smtpForm.password"
                 type="password"
                 class="input mono"
-                :placeholder="smtpPasswordConfigured ? 'Configured (leave blank to keep current)' : 'Enter SMTP password'"
+                :placeholder="smtpPasswordConfigured ? t('system.smtp.passwordConfiguredPlaceholder') : t('system.smtp.passwordEnterPlaceholder')"
               />
             </div>
           </div>
 
           <div class="field">
-            <label class="field-label" for="smtp-from-addr">From address</label>
+            <label class="field-label" for="smtp-from-addr">{{ t('system.smtp.fromAddress') }}</label>
             <input
               id="smtp-from-addr"
               v-model.trim="smtpForm.fromAddress"
@@ -279,17 +287,17 @@
               class="input mono"
               placeholder="noreply@example.com"
             />
-            <span class="field-hint">Outbound messages use your configured Site name as the sender display name.</span>
+            <span class="field-hint">{{ t('system.smtp.fromAddressHint') }}</span>
           </div>
 
           <div class="smtp-features-block">
             <div class="smtp-features-head">
-              <h3>SMTP notifications</h3>
+              <h3>{{ t('system.smtp.notificationsTitle') }}</h3>
               <p class="muted smtp-features-desc">
                 {{
                   isSmtpEnabled
-                    ? 'Configure optional automated email notifications powered by SMTP.'
-                    : 'Enable SMTP email delivery above before enabling any SMTP notification features.'
+                    ? t('system.smtp.notificationsDescEnabled')
+                    : t('system.smtp.notificationsDescDisabled')
                 }}
               </p>
             </div>
@@ -301,12 +309,12 @@
                   type="checkbox"
                   :disabled="!isSmtpEnabled"
                 />
-                <span>Notify administrator by email on new peer requests</span>
+                <span>{{ t('system.smtp.notifyNewPeer') }}</span>
               </label>
             </div>
 
             <div class="field">
-              <label class="field-label" for="smtp-notify-peer-email">New peer request notification email</label>
+              <label class="field-label" for="smtp-notify-peer-email">{{ t('system.smtp.notifyNewPeerEmail') }}</label>
               <input
                 id="smtp-notify-peer-email"
                 v-model.trim="smtpForm.notifyNewPeerEmail"
@@ -317,14 +325,14 @@
                 :required="isSmtpEnabled && smtpForm.notifyNewPeerRequest"
               />
               <span class="field-hint">
-                Receives an email with the submitted peer details whenever a user submits a new peer request for review.
+                {{ t('system.smtp.notifyNewPeerHint') }}
               </span>
             </div>
           </div>
 
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="savingSmtp">
-              {{ savingSmtp ? 'Saving...' : 'Save SMTP settings' }}
+              {{ savingSmtp ? t('common.saving') : t('system.smtp.saveSmtp') }}
             </button>
             <button
               type="button"
@@ -332,14 +340,14 @@
               :disabled="testingSmtp || !smtpForm.host"
               @click="testSmtpConnection"
             >
-              {{ testingSmtp ? 'Testing...' : 'Test SMTP connection' }}
+              {{ testingSmtp ? t('system.smtp.testingSmtp') : t('system.smtp.testSmtp') }}
             </button>
           </div>
         </form>
 
         <form class="test-email-row" @submit.prevent="sendTestEmail">
           <div class="field test-email-field">
-            <label class="field-label" for="smtp-test-to">Test recipient email</label>
+            <label class="field-label" for="smtp-test-to">{{ t('system.smtp.testRecipient') }}</label>
             <input
               id="smtp-test-to"
               v-model.trim="testEmailTo"
@@ -350,7 +358,7 @@
             />
           </div>
           <button type="submit" class="btn btn-secondary" :disabled="sendingTest || !testEmailTo">
-            {{ sendingTest ? 'Sending...' : 'Send test email' }}
+            {{ sendingTest ? t('system.smtp.sendingTest') : t('system.smtp.sendTestEmail') }}
           </button>
         </form>
       </div>
@@ -359,9 +367,9 @@
       <div v-else-if="activeSection === 'wireguard'" class="tab-panel">
         <div class="section-head">
           <div>
-            <h2>WireGuard peer defaults</h2>
+            <h2>{{ t('system.wireguard.title') }}</h2>
             <p class="muted">
-              Global AllowedIPs and extra PostUp/PostDown hooks automatically written into every peer WireGuard configuration file.
+              {{ t('system.wireguard.subtitle') }}
             </p>
           </div>
         </div>
@@ -375,7 +383,7 @@
 
         <form class="settings-form" @submit.prevent="saveWgDefaults">
           <div class="field">
-            <label class="field-label" for="wg-allowed-ips">Global AllowedIPs (comma-separated CIDRs)</label>
+            <label class="field-label" for="wg-allowed-ips">{{ t('system.wireguard.allowedIps') }}</label>
             <input
               id="wg-allowed-ips"
               v-model.trim="wgForm.allowedIps"
@@ -383,12 +391,12 @@
               placeholder="10.0.0.0/8, 172.20.0.0/14, 172.31.0.0/16, fd00::/8, fe80::/64"
               required
             />
-            <span class="field-hint">Written to the [Peer] AllowedIPs directive when deploying peers or creating WireGuard interfaces.</span>
+            <span class="field-hint">{{ t('system.wireguard.allowedIpsHint') }}</span>
           </div>
 
           <div class="grid-2">
             <div class="field">
-              <label class="field-label" for="wg-postup">Global PostUp commands (one per line, optional)</label>
+              <label class="field-label" for="wg-postup">{{ t('system.wireguard.postUp') }}</label>
               <textarea
                 id="wg-postup"
                 v-model="wgForm.postUpText"
@@ -396,11 +404,11 @@
                 rows="4"
                 placeholder="ip link set dev %i mtu 1420"
               ></textarea>
-              <span class="field-hint">Appended as PostUp = ... under [Interface]. Use %i for the interface name.</span>
+              <span class="field-hint">{{ t('system.wireguard.postUpHint') }}</span>
             </div>
 
             <div class="field">
-              <label class="field-label" for="wg-postdown">Global PostDown commands (one per line, optional)</label>
+              <label class="field-label" for="wg-postdown">{{ t('system.wireguard.postDown') }}</label>
               <textarea
                 id="wg-postdown"
                 v-model="wgForm.postDownText"
@@ -408,13 +416,13 @@
                 rows="4"
                 placeholder="ip link delete dev %i || true"
               ></textarea>
-              <span class="field-hint">Appended as PostDown = ... under [Interface].</span>
+              <span class="field-hint">{{ t('system.wireguard.postDownHint') }}</span>
             </div>
           </div>
 
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="savingWg">
-              {{ savingWg ? 'Saving...' : 'Save WireGuard defaults' }}
+              {{ savingWg ? t('common.saving') : t('system.wireguard.saveWg') }}
             </button>
           </div>
         </form>
@@ -424,9 +432,9 @@
       <div v-else-if="activeSection === 'maintenance'" class="tab-panel">
         <div class="section-head">
           <div>
-            <h2>Zombie peer cleanup</h2>
+            <h2>{{ t('system.maintenance.title') }}</h2>
             <p class="muted">
-              Preview or suspend active peers whose WireGuard handshake and BGP session have been stale for more than {{ settingsForm.zombieDays }} days.
+              {{ t('system.maintenance.subtitle', { days: settingsForm.zombieDays }) }}
             </p>
           </div>
           <div class="head-actions">
@@ -436,7 +444,7 @@
               :disabled="dryScanRunning || suspendDialog.loading"
               @click="runDryScan"
             >
-              {{ dryScanRunning ? 'Scanning...' : 'Run dry scan' }}
+              {{ dryScanRunning ? t('system.maintenance.scanning') : t('system.maintenance.runDryScan') }}
             </button>
             <button
               type="button"
@@ -444,7 +452,7 @@
               :disabled="dryScanRunning || suspendDialog.loading"
               @click="openSuspendConfirm"
             >
-              Suspend stale peers
+              {{ t('system.maintenance.suspendStalePeers') }}
             </button>
           </div>
         </div>
@@ -455,19 +463,24 @@
 
         <div v-if="cleanupResult" class="block-gap">
           <div class="notice" :class="cleanupResult.affectedCount > 0 ? 'notice-warn' : 'notice-ok'">
-            {{ cleanupResult.dryRun ? 'Dry scan complete' : 'Cleanup complete' }}:
-            {{ cleanupResult.affectedCount }} stale peer(s) matched (threshold: {{ cleanupResult.thresholdDays }} days).
+            {{
+              t('system.maintenance.resultSummary', {
+                prefix: cleanupResult.dryRun ? t('system.maintenance.dryScanComplete') : t('system.maintenance.cleanupComplete'),
+                count: cleanupResult.affectedCount,
+                days: cleanupResult.thresholdDays
+              })
+            }}
           </div>
 
           <div v-if="cleanupResult.affectedPeers?.length > 0" class="data-table-wrap table-top-gap">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Peer ID</th>
-                  <th>ASN</th>
-                  <th>Interface</th>
-                  <th>Last active</th>
-                  <th>Action</th>
+                  <th>{{ t('system.maintenance.colPeerId') }}</th>
+                  <th>{{ t('system.maintenance.colAsn') }}</th>
+                  <th>{{ t('system.maintenance.colInterface') }}</th>
+                  <th>{{ t('system.maintenance.colLastActive') }}</th>
+                  <th>{{ t('common.action') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -488,10 +501,10 @@
     <!-- 僵尸 Peer 挂起二次确认对话框 -->
     <ConfirmDialog
       v-model="suspendDialog.open"
-      title="Suspend stale peers"
-      :message="`Suspend all active peers that have been inactive for more than ${settingsForm.zombieDays} days? Their remote WireGuard tunnels and BIRD 2 configs will be removed and their UDP ports released.`"
-      confirm-text="Suspend stale peers"
-      loading-text="Suspending..."
+      :title="t('system.maintenance.confirmTitle')"
+      :message="t('system.maintenance.confirmMessage', { days: settingsForm.zombieDays })"
+      :confirm-text="t('system.maintenance.suspendStalePeers')"
+      :loading-text="t('system.maintenance.confirmLoading')"
       variant="danger"
       :loading="suspendDialog.loading"
       :error="suspendDialog.error"
@@ -499,7 +512,7 @@
       @cancel="resetSuspendConfirm"
     >
       <div v-if="cleanupResult && cleanupResult.dryRun" class="notice notice-warn">
-        Last dry scan matched {{ cleanupResult.affectedCount }} stale peer(s) (threshold: {{ cleanupResult.thresholdDays }} days).
+        {{ t('system.maintenance.lastDryScanNotice', { count: cleanupResult.affectedCount, days: cleanupResult.thresholdDays }) }}
       </div>
     </ConfirmDialog>
   </div>
@@ -507,11 +520,15 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import LanguageSelector from '../components/LanguageSelector.vue'
 import { systemApi } from '../api/system.js'
 import { setSiteName, loadSiteInfo } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
+
+const { t } = useI18n()
 
 const VALID_SECTIONS = new Set(['general', 'smtp', 'wireguard', 'maintenance'])
 
@@ -659,7 +676,7 @@ async function loadSettings() {
     wgForm.postUpText = (wg.postUp || []).join('\n')
     wgForm.postDownText = (wg.postDown || []).join('\n')
   } catch (err) {
-    loadError.value = err.message || 'Failed to load system settings'
+    loadError.value = err.message || t('system.general.loadFailed')
   } finally {
     loadingSettings.value = false
   }
@@ -699,10 +716,10 @@ async function saveSettings() {
     }
     secretConfigured.value = Boolean(s.kioubitClientSecretConfigured)
     settingsForm.kioubitClientSecret = ''
-    pushToast('Settings saved', 'ok')
+    pushToast(t('system.general.savedToast'), 'ok')
     await loadSiteInfo()
   } catch (err) {
-    settingsError.value = err.message || 'Failed to save settings'
+    settingsError.value = err.message || t('system.general.saveFailed')
   } finally {
     savingSettings.value = false
   }
@@ -737,11 +754,11 @@ async function saveSmtpSettings() {
     smtpForm.notifyNewPeerEmail = sm.notifyNewPeerEmail || ''
     smtpPasswordConfigured.value = Boolean(sm.passwordConfigured)
     smtpForm.password = ''
-    smtpSuccess.value = 'SMTP settings saved.'
-    pushToast('SMTP settings saved', 'ok')
+    smtpSuccess.value = t('system.smtp.savedNotice')
+    pushToast(t('system.smtp.savedToast'), 'ok')
     await loadSiteInfo()
   } catch (err) {
-    smtpError.value = err.message || 'Failed to save SMTP settings'
+    smtpError.value = err.message || t('system.smtp.saveFailed')
   } finally {
     savingSmtp.value = false
   }
@@ -755,10 +772,14 @@ async function testSmtpConnection() {
   try {
     const res = await systemApi.testSmtp(buildSmtpPayload())
     const d = res.data || {}
-    smtpSuccess.value = `SMTP connection verified (${d.host || smtpForm.host}:${d.port || smtpForm.port}, ${d.encryption || smtpForm.encryption}).`
-    pushToast('SMTP connection verified', 'ok')
+    smtpSuccess.value = t('system.smtp.verifiedNotice', {
+      host: d.host || smtpForm.host,
+      port: d.port || smtpForm.port,
+      encryption: d.encryption || smtpForm.encryption
+    })
+    pushToast(t('system.smtp.verifiedToast'), 'ok')
   } catch (err) {
-    smtpError.value = err.message || 'SMTP connection test failed'
+    smtpError.value = err.message || t('system.smtp.testFailed')
   } finally {
     testingSmtp.value = false
   }
@@ -770,10 +791,10 @@ async function sendTestEmail() {
   smtpSuccess.value = ''
   try {
     await systemApi.testEmail(testEmailTo.value)
-    smtpSuccess.value = `Test email sent to ${testEmailTo.value}.`
-    pushToast('Test email sent', 'ok')
+    smtpSuccess.value = t('system.smtp.testEmailSentNotice', { email: testEmailTo.value })
+    pushToast(t('system.smtp.testEmailSentToast'), 'ok')
   } catch (err) {
-    smtpError.value = err.message || 'Failed to send test email'
+    smtpError.value = err.message || t('system.smtp.testEmailFailed')
   } finally {
     sendingTest.value = false
   }
@@ -802,10 +823,10 @@ async function saveWgDefaults() {
     wgForm.allowedIps = wg.allowedIps || wgForm.allowedIps
     wgForm.postUpText = (wg.postUp || []).join('\n')
     wgForm.postDownText = (wg.postDown || []).join('\n')
-    wgSuccess.value = 'WireGuard peer defaults saved.'
-    pushToast('WireGuard defaults saved', 'ok')
+    wgSuccess.value = t('system.wireguard.savedNotice')
+    pushToast(t('system.wireguard.savedToast'), 'ok')
   } catch (err) {
-    wgError.value = err.message || 'Failed to save WireGuard defaults'
+    wgError.value = err.message || t('system.wireguard.saveFailed')
   } finally {
     savingWg.value = false
   }
@@ -817,9 +838,9 @@ async function runDryScan() {
   try {
     const res = await systemApi.cleanupZombies(true)
     cleanupResult.value = res.data
-    pushToast('Dry scan completed', 'ok')
+    pushToast(t('system.maintenance.dryScanToast'), 'ok')
   } catch (err) {
-    cleanupError.value = err.message || 'Zombie cleanup dry scan failed'
+    cleanupError.value = err.message || t('system.maintenance.dryScanFailed')
   } finally {
     dryScanRunning.value = false
   }
@@ -844,11 +865,11 @@ async function executeSuspendStalePeers() {
   try {
     const res = await systemApi.cleanupZombies(false)
     cleanupResult.value = res.data
-    pushToast('Stale peers suspended', 'ok')
+    pushToast(t('system.maintenance.suspendedToast'), 'ok')
     suspendDialog.loading = false
     resetSuspendConfirm()
   } catch (err) {
-    suspendDialog.error = err.message || 'Zombie cleanup failed'
+    suspendDialog.error = err.message || t('system.maintenance.cleanupFailed')
     suspendDialog.loading = false
   }
 }
@@ -896,6 +917,19 @@ onMounted(() => {
 
 .tab-panel {
   padding-top: 4px;
+}
+
+.browser-pref-block {
+  margin-bottom: 20px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.browser-pref-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 320px;
 }
 
 .settings-form {

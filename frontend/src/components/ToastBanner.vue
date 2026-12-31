@@ -11,17 +11,20 @@
       <button
         type="button"
         class="toast-close"
-        aria-label="Dismiss notification"
+        :aria-label="t('common.dismissNotification')"
         @click="dismissToast(item.id)"
       >
-        Dismiss
+        {{ t('common.dismiss') }}
       </button>
     </div>
   </div>
 </template>
 
 <script setup>
+import { useI18n } from 'vue-i18n'
 import { toastState, dismissToast } from '../utils/toast.js'
+
+const { t } = useI18n()
 </script>
 
 <style scoped>

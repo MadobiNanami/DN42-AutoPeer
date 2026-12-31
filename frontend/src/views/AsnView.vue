@@ -4,9 +4,9 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h1>Bound ASNs</h1>
+          <h1>{{ t('asns.title') }}</h1>
           <p class="muted">
-            Autonomous System Numbers verified and linked to your account for DN42 peering operations.
+            {{ t('asns.subtitle') }}
           </p>
         </div>
         <button
@@ -15,7 +15,7 @@
           :disabled="reloading"
           @click="reloadList"
         >
-          {{ reloading ? 'Refreshing...' : 'Refresh list' }}
+          {{ reloading ? t('common.refreshing') : t('asns.refreshList') }}
         </button>
       </div>
 
@@ -24,12 +24,12 @@
       </div>
 
       <div v-if="authState.asns.length === 0" class="empty-state">
-        <p class="empty-title">No DN42 ASNs bound yet</p>
+        <p class="empty-title">{{ t('asns.emptyTitle') }}</p>
         <p class="muted">
           {{
             siteState.smtpEnabled
-              ? 'Verify ownership of your ASN below using Kioubit OAuth, a DN42 Registry contact email code, or a PGP signature matching your maintainer key.'
-              : 'Verify ownership of your ASN below using Kioubit OAuth or a PGP signature matching your maintainer key.'
+              ? t('asns.emptyDescSmtp')
+              : t('asns.emptyDescNoSmtp')
           }}
         </p>
       </div>
@@ -38,11 +38,11 @@
         <table class="data-table">
           <thead>
             <tr>
-              <th>AS number</th>
-              <th>Maintainer</th>
-              <th>Verification</th>
-              <th>Bound at</th>
-              <th>Action</th>
+              <th>{{ t('asns.colAsn') }}</th>
+              <th>{{ t('asns.colMaintainer') }}</th>
+              <th>{{ t('asns.colVerification') }}</th>
+              <th>{{ t('asns.colBoundAt') }}</th>
+              <th>{{ t('common.action') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -63,7 +63,7 @@
                     :disabled="unbindingAsn === item.asn"
                     @click="confirmUnbind(item.asn)"
                   >
-                    {{ unbindingAsn === item.asn ? 'Unbinding...' : 'Confirm unbind' }}
+                    {{ unbindingAsn === item.asn ? t('asns.unbinding') : t('asns.confirmUnbind') }}
                   </button>
                   <button
                     type="button"
@@ -71,7 +71,7 @@
                     :disabled="unbindingAsn === item.asn"
                     @click="pendingUnbind = null"
                   >
-                    Cancel
+                    {{ t('common.cancel') }}
                   </button>
                 </div>
                 <button
@@ -80,7 +80,7 @@
                   class="btn btn-ghost-danger"
                   @click="pendingUnbind = item.asn"
                 >
-                  Unbind
+                  {{ t('asns.unbind') }}
                 </button>
               </td>
             </tr>
@@ -92,25 +92,25 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h2>Verify and bind ASN</h2>
+          <h2>{{ t('asns.verifyTitle') }}</h2>
           <p class="muted">
             {{
               siteState.smtpEnabled
-                ? 'Every account (including administrators) must prove ASN ownership via Kioubit OAuth, DN42 Registry E-Mail, or PGP signature.'
-                : 'Every account (including administrators) must prove ASN ownership via Kioubit OAuth or PGP signature.'
+                ? t('asns.verifyDescSmtp')
+                : t('asns.verifyDescNoSmtp')
             }}
           </p>
         </div>
       </div>
 
-      <nav class="sub-tabs" aria-label="ASN verification method">
+      <nav class="sub-tabs" :aria-label="t('asns.methodAria')">
         <button
           type="button"
           class="sub-tab"
           :class="{ active: verifyMethod === 'oauth' }"
           @click="selectMethod('oauth')"
         >
-          Kioubit OAuth
+          {{ t('asns.tabOAuth') }}
         </button>
         <button
           v-if="siteState.smtpEnabled"
@@ -119,7 +119,7 @@
           :class="{ active: verifyMethod === 'email' }"
           @click="selectMethod('email')"
         >
-          Registry E-Mail
+          {{ t('asns.tabEmail') }}
         </button>
         <button
           type="button"
@@ -127,7 +127,7 @@
           :class="{ active: verifyMethod === 'pgp' }"
           @click="selectMethod('pgp')"
         >
-          PGP signature
+          {{ t('asns.tabPgp') }}
         </button>
       </nav>
 
@@ -141,37 +141,37 @@
       <!-- 方式 1: Kioubit OAuth 一键跳转授权 -->
       <form v-if="verifyMethod === 'oauth'" class="asn-form" @submit.prevent="submitOAuthBind">
         <div class="notice">
-          Click the button below to sign in on Kioubit OAuth. After authorization, you will be redirected back automatically to bind or sync your DN42 ASNs.
+          {{ t('asns.oauthNotice') }}
         </div>
 
         <div v-if="siteState.loaded && !kioubitOAuth.enabled" class="notice notice-warn">
           {{
             siteState.smtpEnabled
-              ? 'Kioubit OAuth is not configured on this server yet. An administrator can configure the Client ID and Client Secret in System settings, or you can use Registry E-Mail / PGP verification.'
-              : 'Kioubit OAuth is not configured on this server yet. An administrator can configure the Client ID and Client Secret in System settings, or you can use PGP verification.'
+              ? t('asns.oauthNotConfiguredSmtp')
+              : t('asns.oauthNotConfiguredNoSmtp')
           }}
         </div>
 
         <div class="form-grid">
           <div class="field">
-            <label class="field-label" for="oauth-asn">AS number (optional)</label>
+            <label class="field-label" for="oauth-asn">{{ t('asns.asnOptional') }}</label>
             <input
               id="oauth-asn"
               v-model.trim="oauthForm.asn"
               type="text"
               class="input mono"
-              placeholder="Leave blank to sync all owned ASNs"
+              :placeholder="t('asns.asnOptionalPlaceholder')"
               :disabled="redirectingOAuth"
             />
           </div>
           <div class="field">
-            <label class="field-label" for="oauth-mntner">Maintainer (optional)</label>
+            <label class="field-label" for="oauth-mntner">{{ t('asns.mntnerOptional') }}</label>
             <input
               id="oauth-mntner"
               v-model.trim="oauthForm.mntner"
               type="text"
               class="input mono"
-              placeholder="Auto-filled from OAuth profile"
+              :placeholder="t('asns.mntnerOptionalPlaceholder')"
               :disabled="redirectingOAuth"
             />
           </div>
@@ -185,16 +185,16 @@
           >
             {{
               redirectingOAuth
-                ? 'Redirecting to Kioubit OAuth...'
+                ? t('asns.oauthRedirecting')
                 : oauthForm.asn
-                  ? 'Continue with Kioubit OAuth to bind ASN'
-                  : 'Continue with Kioubit OAuth to sync ASNs'
+                  ? t('asns.oauthBindButton')
+                  : t('asns.oauthSyncButton')
             }}
           </button>
         </div>
 
         <span v-if="kioubitOAuth.enabled" class="field-hint">
-          Redirects to <span class="mono">{{ kioubitOAuth.authUrl }}</span> and returns via GET callback to
+          {{ t('auth.oauthRedirectHintBefore') }} <span class="mono">{{ kioubitOAuth.authUrl }}</span> {{ t('auth.oauthRedirectHintMid') }}
           <span class="mono">{{ kioubitOAuth.redirectUri }}</span>.
         </span>
       </form>
@@ -203,13 +203,13 @@
       <div v-else-if="siteState.smtpEnabled && verifyMethod === 'email'" class="asn-form">
         <div class="lookup-row">
           <div class="field lookup-input">
-            <label class="field-label" for="email-asn">AS number</label>
+            <label class="field-label" for="email-asn">{{ t('asns.asnLabel') }}</label>
             <input
               id="email-asn"
               v-model.trim="registryAsn"
               type="text"
               class="input mono"
-              placeholder="AS4242421234"
+              :placeholder="t('asns.asnPlaceholder')"
             />
           </div>
           <button
@@ -218,30 +218,30 @@
             :disabled="lookingUp || !registryAsn"
             @click="lookupRegistry"
           >
-            {{ lookingUp ? 'Looking up...' : 'Lookup registry' }}
+            {{ lookingUp ? t('asns.lookingUp') : t('asns.lookupRegistry') }}
           </button>
         </div>
 
         <div v-if="registryInfo" class="registry-summary">
           <div>
-            <span class="muted">Maintainer:</span>
-            <span class="mono">{{ registryInfo.mntners?.join(', ') || 'None found' }}</span>
+            <span class="muted">{{ t('asns.maintainerLabel') }}</span>
+            <span class="mono">{{ registryInfo.mntners?.join(', ') || t('asns.noneFound') }}</span>
           </div>
           <div v-if="registryInfo.registryError" class="notice notice-warn">
             {{ registryInfo.registryError }}
           </div>
           <div v-else-if="!registryInfo.smtpEnabled" class="notice notice-warn">
-            SMTP email delivery is currently disabled on this server. Use Kioubit OAuth or PGP verification, or enable SMTP in System settings.
+            {{ t('asns.smtpDisabledNotice') }}
           </div>
           <div v-else-if="registryInfo.emails?.length === 0" class="notice notice-warn">
-            No contact email address was found for AS{{ registryInfo.asn }} in DN42 Registry.
+            {{ t('asns.noContactEmail', { asn: registryInfo.asn }) }}
           </div>
         </div>
 
         <div v-if="registryInfo?.emails?.length > 0 && registryInfo.smtpEnabled" class="step-box">
           <div class="lookup-row">
             <div class="field lookup-input">
-              <label class="field-label" for="reg-email-select">Registry contact email</label>
+              <label class="field-label" for="reg-email-select">{{ t('asns.registryEmailLabel') }}</label>
               <select id="reg-email-select" v-model="selectedRegistryEmail" class="input mono">
                 <option v-for="em in registryInfo.emails" :key="em" :value="em">
                   {{ em }}
@@ -254,7 +254,7 @@
               :disabled="issuingChallenge || !selectedRegistryEmail"
               @click="requestEmailChallenge"
             >
-              {{ issuingChallenge ? 'Sending...' : 'Send verification code' }}
+              {{ issuingChallenge ? t('asns.sending') : t('asns.sendCode') }}
             </button>
           </div>
         </div>
@@ -262,7 +262,7 @@
         <form v-if="emailChallenge" class="step-box" @submit.prevent="submitEmailBind">
           <div class="field">
             <label class="field-label" for="asn-email-code">
-              Verification code sent to <span class="mono">{{ emailChallenge.sentTo }}</span>
+              {{ t('asns.codeSentToLabel') }} <span class="mono">{{ emailChallenge.sentTo }}</span>
             </label>
             <input
               id="asn-email-code"
@@ -270,13 +270,13 @@
               type="text"
               inputmode="numeric"
               class="input mono"
-              placeholder="Enter 6-digit code"
+              :placeholder="t('asns.enterCodePlaceholder')"
               required
             />
           </div>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="binding">
-              {{ binding ? 'Verifying...' : 'Verify and bind ASN' }}
+              {{ binding ? t('asns.verifying') : t('asns.verifyAndBind') }}
             </button>
           </div>
         </form>
@@ -286,13 +286,13 @@
       <div v-else class="asn-form">
         <div class="lookup-row">
           <div class="field lookup-input">
-            <label class="field-label" for="pgp-asn">AS number</label>
+            <label class="field-label" for="pgp-asn">{{ t('asns.asnLabel') }}</label>
             <input
               id="pgp-asn"
               v-model.trim="registryAsn"
               type="text"
               class="input mono"
-              placeholder="AS4242421234"
+              :placeholder="t('asns.asnPlaceholder')"
             />
           </div>
           <button
@@ -301,23 +301,23 @@
             :disabled="lookingUp || !registryAsn"
             @click="lookupRegistry"
           >
-            {{ lookingUp ? 'Looking up...' : 'Lookup registry' }}
+            {{ lookingUp ? t('asns.lookingUp') : t('asns.lookupRegistry') }}
           </button>
         </div>
 
         <div v-if="registryInfo" class="registry-summary">
           <div>
-            <span class="muted">Maintainer:</span>
-            <span class="mono">{{ registryInfo.mntners?.join(', ') || 'None found' }}</span>
+            <span class="muted">{{ t('asns.maintainerLabel') }}</span>
+            <span class="mono">{{ registryInfo.mntners?.join(', ') || t('asns.noneFound') }}</span>
           </div>
           <div v-if="registryInfo.pgpFingerprints?.length > 0">
-            <span class="muted">Registered PGP fingerprints:</span>
+            <span class="muted">{{ t('asns.registeredPgpLabel') }}</span>
             <div v-for="fp in registryInfo.pgpFingerprints" :key="fp" class="mono fp-line">
               {{ fp }}
             </div>
           </div>
           <div v-else class="notice notice-warn">
-            {{ registryInfo.registryError || 'No pgp-fingerprint entry was found for this ASN in DN42 Registry.' }}
+            {{ registryInfo.registryError || t('asns.noPgpFingerprint') }}
           </div>
         </div>
 
@@ -328,31 +328,31 @@
             :disabled="issuingChallenge"
             @click="requestPgpChallenge"
           >
-            {{ issuingChallenge ? 'Generating...' : pgpChallenge ? 'Regenerate challenge' : 'Generate challenge' }}
+            {{ issuingChallenge ? t('asns.generating') : pgpChallenge ? t('asns.regenerateChallenge') : t('asns.generateChallenge') }}
           </button>
         </div>
 
         <form v-if="pgpChallenge" class="step-box" @submit.prevent="submitPgpBind">
           <div class="code-block-wrap">
             <div class="code-bar">
-              <span>Challenge text (sign with your registered PGP key)</span>
+              <span>{{ t('asns.challengeTitle') }}</span>
               <button
                 type="button"
                 class="btn btn-secondary btn-compact"
-                @click="copyText(pgpChallenge.challengeText, 'Challenge copied')"
+                @click="copyText(pgpChallenge.challengeText, t('asns.challengeCopied'))"
               >
-                Copy challenge
+                {{ t('asns.copyChallenge') }}
               </button>
             </div>
             <pre class="code-plate mono">{{ pgpChallenge.challengeText }}</pre>
           </div>
 
           <span class="field-hint">
-            Example: <span class="mono">gpg --clearsign</span> (paste the full signed block) or <span class="mono">gpg --armor --detach-sign</span>.
+            {{ t('asns.pgpExampleBefore') }} <span class="mono">gpg --clearsign</span> {{ t('asns.pgpExampleMid') }} <span class="mono">gpg --armor --detach-sign</span>.
           </span>
 
           <div class="field">
-            <label class="field-label" for="pgp-sig">PGP clearsigned message or detached signature</label>
+            <label class="field-label" for="pgp-sig">{{ t('asns.pgpSigLabel') }}</label>
             <textarea
               id="pgp-sig"
               v-model.trim="pgpForm.signature"
@@ -364,7 +364,7 @@
           </div>
 
           <div class="field">
-            <label class="field-label" for="pgp-pub">ASCII-armored PGP public key (optional if published on keys.openpgp.org)</label>
+            <label class="field-label" for="pgp-pub">{{ t('asns.pgpPubLabel') }}</label>
             <textarea
               id="pgp-pub"
               v-model.trim="pgpForm.publicKey"
@@ -376,7 +376,7 @@
 
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="binding">
-              {{ binding ? 'Verifying signature...' : 'Verify and bind ASN' }}
+              {{ binding ? t('asns.verifyingSig') : t('asns.verifyAndBind') }}
             </button>
           </div>
         </form>
@@ -387,11 +387,14 @@
 
 <script setup>
 import { computed, ref, reactive, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { userApi } from '../api/user.js'
 import { authState, fetchCurrentUser, updateBoundAsns } from '../utils/auth.js'
 import { getKioubitOAuthConfig, startKioubitOAuth } from '../utils/oauth.js'
 import { siteState } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
+
+const { t } = useI18n()
 
 const reloading = ref(false)
 const binding = ref(false)
@@ -443,11 +446,11 @@ function selectMethod(method) {
 }
 
 function formatVerification(verifiedBy) {
-  if (verifiedBy === 'kioubit_oauth') return 'Kioubit OAuth'
-  if (verifiedBy === 'email') return 'Registry E-Mail'
-  if (verifiedBy === 'pgp') return 'PGP Signature'
-  if (verifiedBy === 'admin') return 'Admin (Legacy)'
-  return verifiedBy || 'Verified'
+  if (verifiedBy === 'kioubit_oauth') return t('asns.verifiedBy.kioubitOAuth')
+  if (verifiedBy === 'email') return t('asns.verifiedBy.email')
+  if (verifiedBy === 'pgp') return t('asns.verifiedBy.pgp')
+  if (verifiedBy === 'admin') return t('asns.verifiedBy.adminLegacy')
+  return verifiedBy || t('asns.verifiedBy.verified')
 }
 
 function formatTime(iso) {
@@ -462,9 +465,9 @@ async function reloadList() {
   reloading.value = true
   try {
     await fetchCurrentUser()
-    pushToast('ASN list refreshed', 'info')
+    pushToast(t('asns.listRefreshed'), 'info')
   } catch (err) {
-    tableError.value = err.message || 'Failed to refresh ASN list'
+    tableError.value = err.message || t('asns.listRefreshFailed')
   } finally {
     reloading.value = false
   }
@@ -483,7 +486,7 @@ async function lookupRegistry() {
     selectedRegistryEmail.value = res.data?.emails?.[0] || ''
   } catch (err) {
     registryInfo.value = null
-    formError.value = err.message || 'Failed to lookup ASN in DN42 Registry'
+    formError.value = err.message || t('asns.lookupFailed')
   } finally {
     lookingUp.value = false
   }
@@ -503,7 +506,7 @@ function submitOAuthBind() {
     })
   } catch (err) {
     redirectingOAuth.value = false
-    formError.value = err.message || 'Failed to start Kioubit OAuth redirect'
+    formError.value = err.message || t('asns.oauthStartFailed')
   }
 }
 
@@ -520,10 +523,13 @@ async function requestEmailChallenge() {
     })
     emailChallenge.value = res.data
     emailVerifyCode.value = ''
-    formInfo.value = `Verification code sent to ${res.data.sentTo}. Expires in ${res.data.expireMinutes} minutes.`
-    pushToast('Verification code sent', 'ok')
+    formInfo.value = t('asns.emailChallengeInfo', {
+      sentTo: res.data.sentTo,
+      minutes: res.data.expireMinutes
+    })
+    pushToast(t('auth.codeSentToast'), 'ok')
   } catch (err) {
-    formError.value = err.message || 'Failed to send ASN verification email'
+    formError.value = err.message || t('asns.emailChallengeFailed')
   } finally {
     issuingChallenge.value = false
   }
@@ -542,12 +548,12 @@ async function submitEmailBind() {
       verificationCode: emailVerifyCode.value
     })
     updateBoundAsns(res.data?.asns || [])
-    pushToast(`AS${emailChallenge.value.asn} verified and bound`, 'ok')
+    pushToast(t('asns.asnBoundToast', { asn: emailChallenge.value.asn }), 'ok')
     emailChallenge.value = null
     emailVerifyCode.value = ''
     formInfo.value = ''
   } catch (err) {
-    formError.value = err.message || 'Email ASN verification failed'
+    formError.value = err.message || t('asns.emailVerifyFailed')
   } finally {
     binding.value = false
   }
@@ -565,9 +571,9 @@ async function requestPgpChallenge() {
     })
     pgpChallenge.value = res.data
     pgpForm.signature = ''
-    pushToast('PGP challenge generated', 'info')
+    pushToast(t('asns.pgpChallengeGenerated'), 'info')
   } catch (err) {
-    formError.value = err.message || 'Failed to generate PGP challenge'
+    formError.value = err.message || t('asns.pgpChallengeFailed')
   } finally {
     issuingChallenge.value = false
   }
@@ -587,12 +593,12 @@ async function submitPgpBind() {
       pgpPublicKey: pgpForm.publicKey
     })
     updateBoundAsns(res.data?.asns || [])
-    pushToast(`AS${pgpChallenge.value.asn} verified via PGP and bound`, 'ok')
+    pushToast(t('asns.pgpBoundToast', { asn: pgpChallenge.value.asn }), 'ok')
     pgpChallenge.value = null
     pgpForm.signature = ''
     pgpForm.publicKey = ''
   } catch (err) {
-    formError.value = err.message || 'PGP ASN verification failed'
+    formError.value = err.message || t('asns.pgpVerifyFailed')
   } finally {
     binding.value = false
   }
@@ -605,9 +611,9 @@ async function confirmUnbind(asn) {
     const res = await userApi.bindAsn({ asn, action: 'unbind' })
     updateBoundAsns(res.data?.asns || [])
     pendingUnbind.value = null
-    pushToast(`AS${asn} unbound`, 'ok')
+    pushToast(t('asns.asnUnboundToast', { asn }), 'ok')
   } catch (err) {
-    tableError.value = err.message || 'Failed to unbind ASN'
+    tableError.value = err.message || t('asns.unbindFailed')
   } finally {
     unbindingAsn.value = null
   }
@@ -618,7 +624,7 @@ async function copyText(text, successMsg) {
     await navigator.clipboard.writeText(text)
     pushToast(successMsg, 'ok')
   } catch {
-    pushToast('Clipboard copy failed', 'error')
+    pushToast(t('common.clipboardCopyFailed'), 'error')
   }
 }
 </script>

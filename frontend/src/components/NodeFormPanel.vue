@@ -3,13 +3,13 @@
   <form class="node-form" :class="{ 'in-dialog': inDialog }" @submit.prevent="handleSubmit">
     <div v-if="!inDialog" class="form-top">
       <div>
-        <h2>Edit node: {{ initialNode.name }}</h2>
+        <h2>{{ t('nodes.editDialogTitle', { name: initialNode.name }) }}</h2>
         <p class="muted">
-          SSH connections use public-key authentication only. Select a managed key configured in SSH Key Configuration.
+          {{ t('nodes.editDialogSubtitle') }}
         </p>
       </div>
       <button type="button" class="btn btn-secondary" @click="$emit('cancel')">
-        Cancel
+        {{ t('common.cancel') }}
       </button>
     </div>
 
@@ -19,48 +19,48 @@
 
     <!-- 基础与 SSH 连接参数 -->
     <div class="group-block">
-      <h3>Node identity and SSH</h3>
+      <h3>{{ t('nodes.form.identityAndSsh') }}</h3>
       <div class="grid-3">
         <div class="field">
-          <label class="field-label" for="nf-name">Node name</label>
+          <label class="field-label" for="nf-name">{{ t('nodes.form.nodeName') }}</label>
           <input id="nf-name" v-model.trim="form.name" class="input mono" placeholder="hk-edge-01" required />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-region">Region code</label>
+          <label class="field-label" for="nf-region">{{ t('nodes.form.regionCode') }}</label>
           <input id="nf-region" v-model.trim="form.region" class="input mono" placeholder="AP-HK" required />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-status">Status</label>
+          <label class="field-label" for="nf-status">{{ t('common.status') }}</label>
           <select id="nf-status" v-model="form.status" class="input">
-            <option value="online">online</option>
-            <option value="maintenance">maintenance</option>
-            <option value="offline">offline</option>
+            <option value="online">{{ t('common.nodeStatus.online') }}</option>
+            <option value="maintenance">{{ t('common.nodeStatus.maintenance') }}</option>
+            <option value="offline">{{ t('common.nodeStatus.offline') }}</option>
           </select>
         </div>
       </div>
 
       <div class="grid-3">
         <div class="field">
-          <label class="field-label" for="nf-ssh-host">SSH host</label>
+          <label class="field-label" for="nf-ssh-host">{{ t('nodes.form.sshHost') }}</label>
           <input id="nf-ssh-host" v-model.trim="form.sshHost" class="input mono" placeholder="203.0.113.10" required />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-ssh-port">SSH port</label>
+          <label class="field-label" for="nf-ssh-port">{{ t('nodes.form.sshPort') }}</label>
           <input id="nf-ssh-port" v-model.number="form.sshPort" type="number" min="1" max="65535" class="input mono" required />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-ssh-user">SSH user</label>
+          <label class="field-label" for="nf-ssh-user">{{ t('nodes.form.sshUser') }}</label>
           <input id="nf-ssh-user" v-model.trim="form.sshUser" class="input mono" placeholder="root" required />
         </div>
       </div>
 
       <div v-if="!props.initialNode?.sshPublicKey" class="notice notice-warn">
-        This node currently has no SSH key configured (its previous key was removed). Select a managed SSH key below to restore SSH connectivity.
+        {{ t('nodes.form.missingSshKeyWarn') }}
       </div>
 
       <div class="field">
         <label class="field-label" for="nf-ssh-key">
-          Managed SSH key (optional, leave unchanged to keep current key)
+          {{ t('nodes.form.managedSshKeyOptional') }}
         </label>
         <select
           id="nf-ssh-key"
@@ -68,15 +68,15 @@
           class="input mono"
         >
           <option value="">
-            {{ props.initialNode?.sshPublicKey ? 'Keep current SSH key' : 'Select a managed SSH key' }}
+            {{ props.initialNode?.sshPublicKey ? t('nodes.form.keepCurrentSshKey') : t('nodes.form.selectManagedSshKey') }}
           </option>
           <option v-for="k in availableKeys" :key="k.sshKeyId" :value="k.sshKeyId">
             {{ formatKeyOption(k) }}
           </option>
         </select>
         <span class="field-hint">
-          Need a new key? Create or import one in
-          <router-link to="/ssh-keys" @click="$emit('cancel')">SSH Key Configuration</router-link>.
+          {{ t('nodes.form.needNewKeyHintBefore') }}
+          <router-link to="/ssh-keys" @click="$emit('cancel')">{{ t('nav.sshKeys') }}</router-link>.
         </span>
       </div>
 
@@ -84,7 +84,7 @@
         <div class="key-preview-head">
           <span class="mono">{{ selectedKeyObj.algorithm }} / {{ selectedKeyObj.fingerprint }}</span>
           <button type="button" class="btn btn-secondary btn-compact" @click="copyPublicKey(selectedKeyObj.publicKey)">
-            Copy public key
+            {{ t('nodes.form.copyPublicKey') }}
           </button>
         </div>
         <code class="mono pubkey-text">{{ selectedKeyObj.publicKey }}</code>
@@ -93,118 +93,118 @@
 
     <!-- DN42 BGP 与地址配置 -->
     <div class="group-block">
-      <h3>DN42 routing and addresses</h3>
+      <h3>{{ t('nodes.form.dn42RoutingAndAddresses') }}</h3>
       <div class="grid-3">
         <div class="field">
-          <label class="field-label" for="nf-asn">Node DN42 ASN</label>
+          <label class="field-label" for="nf-asn">{{ t('nodes.form.nodeDn42Asn') }}</label>
           <input id="nf-asn" v-model.trim="form.dn42Asn" class="input mono" placeholder="AS4242421234" required />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-router-id">BIRD router ID (optional)</label>
-          <input id="nf-router-id" v-model.trim="form.routerId" class="input mono" placeholder="Defaults to DN42 IPv4" />
+          <label class="field-label" for="nf-router-id">{{ t('nodes.form.birdRouterIdOptional') }}</label>
+          <input id="nf-router-id" v-model.trim="form.routerId" class="input mono" :placeholder="t('nodes.form.defaultsToDn42Ipv4')" />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-ll">Link-Local IPv6</label>
+          <label class="field-label" for="nf-ll">{{ t('nodes.form.linkLocalIpv6') }}</label>
           <input id="nf-ll" v-model.trim="form.localLinkLocal" class="input mono" placeholder="fe80::1" required />
         </div>
       </div>
 
       <div class="grid-2">
         <div class="field">
-          <label class="field-label" for="nf-dn42-v4">Local DN42 IPv4</label>
+          <label class="field-label" for="nf-dn42-v4">{{ t('nodes.form.localDn42Ipv4') }}</label>
           <input id="nf-dn42-v4" v-model.trim="form.localDn42Ipv4" class="input mono" placeholder="172.22.100.1" required />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-dn42-v6">Local DN42 IPv6</label>
+          <label class="field-label" for="nf-dn42-v6">{{ t('nodes.form.localDn42Ipv6') }}</label>
           <input id="nf-dn42-v6" v-model.trim="form.localDn42Ipv6" class="input mono" placeholder="fd42:4242:1234::1" required />
         </div>
       </div>
 
       <div class="field">
-        <label class="field-label" for="nf-pub-default">Default Public Address (optional)</label>
+        <label class="field-label" for="nf-pub-default">{{ t('nodes.form.defaultPublicAddressOptional') }}</label>
         <input
           id="nf-pub-default"
           v-model.trim="form.defaultPublicAddress"
           class="input mono"
-          placeholder="edge.example.dn42 (dual-stack domain or IP)"
+          :placeholder="t('nodes.form.defaultPublicAddressPlaceholder')"
         />
         <span class="field-hint">
-          Preferred dual-stack domain or address used in generated WireGuard peer endpoints.
+          {{ t('nodes.form.defaultPublicAddressHint') }}
         </span>
       </div>
 
       <div class="grid-2">
         <div class="field">
-          <label class="field-label" for="nf-pub-v4">Public IPv4 Address (optional)</label>
-          <input id="nf-pub-v4" v-model.trim="form.publicIpv4" class="input mono" placeholder="203.0.113.10 or v4.edge.example.dn42" />
+          <label class="field-label" for="nf-pub-v4">{{ t('nodes.form.publicIpv4Optional') }}</label>
+          <input id="nf-pub-v4" v-model.trim="form.publicIpv4" class="input mono" :placeholder="t('nodes.form.publicIpv4Placeholder')" />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-pub-v6">Public IPv6 Address (optional)</label>
-          <input id="nf-pub-v6" v-model.trim="form.publicIpv6" class="input mono" placeholder="2001:db8::10 or v6.edge.example.dn42" />
+          <label class="field-label" for="nf-pub-v6">{{ t('nodes.form.publicIpv6Optional') }}</label>
+          <input id="nf-pub-v6" v-model.trim="form.publicIpv6" class="input mono" :placeholder="t('nodes.form.publicIpv6Placeholder')" />
         </div>
       </div>
 
       <div class="grid-2">
         <div class="field">
-          <label class="field-label" for="nf-own-v4">Announced DN42 IPv4 CIDRs (comma separated)</label>
+          <label class="field-label" for="nf-own-v4">{{ t('nodes.form.announcedIpv4') }}</label>
           <input id="nf-own-v4" v-model.trim="form.dn42OwnNetsV4Text" class="input mono" placeholder="172.22.100.0/24" />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-own-v6">Announced DN42 IPv6 CIDRs (comma separated)</label>
+          <label class="field-label" for="nf-own-v6">{{ t('nodes.form.announcedIpv6') }}</label>
           <input id="nf-own-v6" v-model.trim="form.dn42OwnNetsV6Text" class="input mono" placeholder="fd42:4242:1234::/48" />
         </div>
       </div>
 
       <div class="grid-2">
         <div class="field">
-          <label class="field-label" for="nf-intra-v4">Protected intranet IPv4 CIDRs (optional)</label>
+          <label class="field-label" for="nf-intra-v4">{{ t('nodes.form.intranetIpv4') }}</label>
           <input id="nf-intra-v4" v-model.trim="form.intraNetsV4Text" class="input mono" placeholder="192.168.0.0/16, 10.10.0.0/16" />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-intra-v6">Protected intranet IPv6 CIDRs (optional)</label>
+          <label class="field-label" for="nf-intra-v6">{{ t('nodes.form.intranetIpv6') }}</label>
           <input id="nf-intra-v6" v-model.trim="form.intraNetsV6Text" class="input mono" placeholder="fd10:1234::/48" />
         </div>
       </div>
 
       <div class="field">
-        <label class="field-label" for="nf-rpki">RPKI RTR servers (optional, comma separated host:port)</label>
+        <label class="field-label" for="nf-rpki">{{ t('nodes.form.rpkiOptional') }}</label>
         <input id="nf-rpki" v-model.trim="form.rpkiServersText" class="input mono" placeholder="rpki1.dn42.us:8082, rpki2.dn42.us:8082" />
       </div>
     </div>
 
     <!-- WireGuard 与容量配置 -->
     <div class="group-block">
-      <h3>WireGuard and capacity</h3>
+      <h3>{{ t('nodes.form.wgAndCapacity') }}</h3>
       <div class="grid-2">
         <div class="field">
-          <label class="field-label" for="nf-wg-pub">Node WireGuard public key</label>
-          <input id="nf-wg-pub" v-model.trim="form.wgPubKey" class="input mono" placeholder="44-char base64 public key" required />
+          <label class="field-label" for="nf-wg-pub">{{ t('nodes.form.wgPubKey') }}</label>
+          <input id="nf-wg-pub" v-model.trim="form.wgPubKey" class="input mono" :placeholder="t('nodes.form.wgPubKeyPlaceholder')" required />
         </div>
         <div class="field">
           <label class="field-label" for="nf-wg-priv">
-            Node WireGuard private key (leave blank to keep current)
+            {{ t('nodes.form.wgPrivKeyKeep') }}
           </label>
           <input
             id="nf-wg-priv"
             v-model.trim="form.wgPrivKey"
             type="password"
             class="input mono"
-            placeholder="44-char base64 private key"
+            :placeholder="t('nodes.form.wgPrivKeyPlaceholder')"
           />
         </div>
       </div>
 
       <div class="grid-3">
         <div class="field">
-          <label class="field-label" for="nf-port-start">WG port start</label>
+          <label class="field-label" for="nf-port-start">{{ t('nodes.form.wgPortStart') }}</label>
           <input id="nf-port-start" v-model.number="form.portRangeStart" type="number" min="1024" max="65535" class="input mono" required />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-port-end">WG port end</label>
+          <label class="field-label" for="nf-port-end">{{ t('nodes.form.wgPortEnd') }}</label>
           <input id="nf-port-end" v-model.number="form.portRangeEnd" type="number" min="1024" max="65535" class="input mono" required />
         </div>
         <div class="field">
-          <label class="field-label" for="nf-max-peers">Max peers</label>
+          <label class="field-label" for="nf-max-peers">{{ t('nodes.form.maxPeers') }}</label>
           <input id="nf-max-peers" v-model.number="form.maxPeers" type="number" min="1" max="10000" class="input mono" required />
         </div>
       </div>
@@ -212,10 +212,10 @@
 
     <div class="form-footer">
       <button type="submit" class="btn btn-primary" :disabled="submitting">
-        {{ submitting ? 'Saving...' : 'Save node changes' }}
+        {{ submitting ? t('common.saving') : t('nodes.form.saveNodeChanges') }}
       </button>
       <button type="button" class="btn btn-secondary" :disabled="submitting" @click="$emit('cancel')">
-        Cancel
+        {{ t('common.cancel') }}
       </button>
     </div>
   </form>
@@ -223,9 +223,12 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { nodesApi } from '../api/nodes.js'
 import { sshKeyApi } from '../api/utils.js'
 import { pushToast } from '../utils/toast.js'
+
+const { t } = useI18n()
 
 const props = defineProps({
   initialNode: {
@@ -286,7 +289,7 @@ onMounted(async () => {
     const res = await sshKeyApi.list()
     managedKeys.value = Array.isArray(res.data?.keys) ? res.data.keys : []
   } catch (err) {
-    errorMessage.value = err.message || 'Failed to load managed SSH keys'
+    errorMessage.value = err.message || t('sshKeys.loadFailed')
   }
 })
 
@@ -308,9 +311,9 @@ function splitCSV(text) {
 async function copyPublicKey(text) {
   try {
     await navigator.clipboard.writeText(text)
-    pushToast('Public key copied', 'info')
+    pushToast(t('nodes.form.publicKeyCopied'), 'info')
   } catch {
-    pushToast('Unable to access clipboard', 'error')
+    pushToast(t('common.clipboardError'), 'error')
   }
 }
 
@@ -357,15 +360,15 @@ async function handleSubmit() {
     const res = await nodesApi.edit(payload)
     const data = res.data || {}
     if (data.birdSyncError) {
-      pushToast('Node saved, but BIRD 2 config sync failed. Check node details.', 'error', 5000)
+      pushToast(t('nodes.form.savedBirdSyncFailedToast'), 'error', 5000)
     } else if (data.birdSynced) {
-      pushToast('Node changes saved and BIRD 2 synced', 'ok')
+      pushToast(t('nodes.form.savedBirdSyncedToast'), 'ok')
     } else {
-      pushToast('Node changes saved', 'ok')
+      pushToast(t('nodes.form.savedToast'), 'ok')
     }
     emit('saved', { ...data, nodeId: props.initialNode.id })
   } catch (err) {
-    errorMessage.value = err.message || 'Failed to save node'
+    errorMessage.value = err.message || t('nodes.form.saveFailed')
   } finally {
     submitting.value = false
   }

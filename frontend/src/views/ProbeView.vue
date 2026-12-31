@@ -5,9 +5,9 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h1>Probe and Looking Glass</h1>
+          <h1>{{ t('probe.title') }}</h1>
           <p class="muted">
-            Live node reachability, BGP session counters, WireGuard handshakes, and DN42 network diagnostics.
+            {{ t('probe.subtitle') }}
           </p>
         </div>
         <button
@@ -16,7 +16,7 @@
           :disabled="loading"
           @click="loadTelemetry"
         >
-          {{ loading ? 'Refreshing...' : 'Refresh telemetry' }}
+          {{ loading ? t('common.refreshing') : t('probe.refreshTelemetry') }}
         </button>
       </div>
 
@@ -25,9 +25,9 @@
       </div>
 
       <div v-if="!loading && nodeMetrics.length === 0" class="empty-state">
-        <p class="empty-title">No node telemetry available</p>
+        <p class="empty-title">{{ t('probe.emptyNodesTitle') }}</p>
         <p class="muted">
-          Add an online edge node and wait for the probe cycle to record live health snapshots.
+          {{ t('probe.emptyNodesDesc') }}
         </p>
       </div>
 
@@ -35,13 +35,13 @@
         <table class="data-table">
           <thead>
             <tr>
-              <th>Node</th>
-              <th>Reachability</th>
-              <th>SSH latency</th>
-              <th>Load average</th>
-              <th>Memory</th>
-              <th>Peers</th>
-              <th>Uptime</th>
+              <th>{{ t('common.node') }}</th>
+              <th>{{ t('probe.colReachability') }}</th>
+              <th>{{ t('probe.colSshLatency') }}</th>
+              <th>{{ t('probe.colLoadAverage') }}</th>
+              <th>{{ t('probe.colMemory') }}</th>
+              <th>{{ t('probe.colPeers') }}</th>
+              <th>{{ t('probe.colUptime') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -52,7 +52,7 @@
               </td>
               <td>
                 <span class="badge" :class="item.isUp ? 'badge-ok' : 'badge-danger'">
-                  {{ item.isUp ? 'Up' : 'Down' }}
+                  {{ item.isUp ? t('probe.stateUp') : t('probe.stateDown') }}
                 </span>
               </td>
               <td class="mono">{{ item.isUp ? `${item.latencyMs} ms` : '-' }}</td>
@@ -74,21 +74,21 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h2>Session telemetry</h2>
+          <h2>{{ t('probe.sessionTelemetryTitle') }}</h2>
           <p class="muted">
-            Scoped to your peers (or all peers for administrators).
+            {{ t('probe.sessionTelemetryDesc') }}
           </p>
         </div>
       </div>
 
-      <nav class="sub-tabs" aria-label="Telemetry view">
+      <nav class="sub-tabs" :aria-label="t('probe.telemetryViewAria')">
         <button
           type="button"
           class="sub-tab"
           :class="{ active: activeTab === 'bgp' }"
           @click="activeTab = 'bgp'"
         >
-          BGP sessions ({{ bgpSessions.length }})
+          {{ t('probe.tabBgp', { count: bgpSessions.length }) }}
         </button>
         <button
           type="button"
@@ -96,28 +96,28 @@
           :class="{ active: activeTab === 'wg' }"
           @click="activeTab = 'wg'"
         >
-          WireGuard tunnels ({{ wgTunnels.length }})
+          {{ t('probe.tabWg', { count: wgTunnels.length }) }}
         </button>
       </nav>
 
       <!-- BGP 会话表 -->
       <div v-if="activeTab === 'bgp'">
         <div v-if="bgpSessions.length === 0" class="empty-state">
-          <p class="empty-title">No BGP sessions recorded</p>
-          <p class="muted">Create a peer to inspect BIRD 2 protocol state and prefix counts here.</p>
+          <p class="empty-title">{{ t('probe.emptyBgpTitle') }}</p>
+          <p class="muted">{{ t('probe.emptyBgpDesc') }}</p>
         </div>
         <div v-else class="data-table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>ASN / Interface</th>
-                <th>Node</th>
-                <th>State</th>
-                <th>Imported</th>
-                <th>Exported</th>
-                <th>Since</th>
-                <th>Last error</th>
-                <th>Actions</th>
+                <th>{{ t('probe.colAsnInterface') }}</th>
+                <th>{{ t('common.node') }}</th>
+                <th>{{ t('probe.colState') }}</th>
+                <th>{{ t('probe.colImported') }}</th>
+                <th>{{ t('probe.colExported') }}</th>
+                <th>{{ t('probe.colSince') }}</th>
+                <th>{{ t('probe.colLastError') }}</th>
+                <th>{{ t('common.actions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -132,7 +132,7 @@
                 </td>
                 <td>
                   <span class="badge" :class="s.isUp ? 'badge-ok' : 'badge-danger'">
-                    {{ s.state || 'Unknown' }}
+                    {{ s.state || t('probe.stateUnknown') }}
                   </span>
                 </td>
                 <td class="mono">{{ s.imported }}</td>
@@ -145,7 +145,7 @@
                     class="btn btn-secondary btn-compact"
                     @click="openInspect(s)"
                   >
-                    Inspect
+                    {{ t('common.inspect') }}
                   </button>
                 </td>
               </tr>
@@ -157,47 +157,47 @@
       <!-- WireGuard 隧道表 -->
       <div v-else>
         <div v-if="wgTunnels.length === 0" class="empty-state">
-          <p class="empty-title">No WireGuard tunnels recorded</p>
-          <p class="muted">Handshake timestamps and traffic counters appear after the probe polls your edge nodes.</p>
+          <p class="empty-title">{{ t('probe.emptyWgTitle') }}</p>
+          <p class="muted">{{ t('probe.emptyWgDesc') }}</p>
         </div>
         <div v-else class="data-table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>ASN / Interface</th>
-                <th>Node</th>
-                <th>Link</th>
-                <th>Latest handshake</th>
-                <th>RX / TX</th>
-                <th>Endpoint</th>
-                <th>Actions</th>
+                <th>{{ t('probe.colAsnInterface') }}</th>
+                <th>{{ t('common.node') }}</th>
+                <th>{{ t('probe.colLink') }}</th>
+                <th>{{ t('probe.colLatestHandshake') }}</th>
+                <th>{{ t('probe.colRxTx') }}</th>
+                <th>{{ t('probe.colEndpoint') }}</th>
+                <th>{{ t('common.actions') }}</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="t in wgTunnels" :key="t.peerId">
+              <tr v-for="tItem in wgTunnels" :key="tItem.peerId">
                 <td>
-                  <div class="mono strong-cell">AS{{ t.asn }}</div>
-                  <div class="mono muted sub-cell">{{ t.ifName }}</div>
+                  <div class="mono strong-cell">AS{{ tItem.asn }}</div>
+                  <div class="mono muted sub-cell">{{ tItem.ifName }}</div>
                 </td>
                 <td>
-                  <div class="strong-cell">{{ resolveNodeName(t) }}</div>
-                  <div v-if="resolveNodeRegion(t)" class="muted sub-cell">{{ resolveNodeRegion(t) }}</div>
+                  <div class="strong-cell">{{ resolveNodeName(tItem) }}</div>
+                  <div v-if="resolveNodeRegion(tItem)" class="muted sub-cell">{{ resolveNodeRegion(tItem) }}</div>
                 </td>
                 <td>
-                  <span class="badge" :class="t.isUp ? 'badge-ok' : ''">
-                    {{ t.isUp ? 'Active' : 'Idle' }}
+                  <span class="badge" :class="tItem.isUp ? 'badge-ok' : ''">
+                    {{ tItem.isUp ? t('probe.linkActive') : t('probe.linkIdle') }}
                   </span>
                 </td>
-                <td class="mono muted">{{ formatTime(t.latestHandshake) }}</td>
-                <td class="mono">{{ formatBytes(t.rxBytes) }} / {{ formatBytes(t.txBytes) }}</td>
-                <td class="mono muted">{{ t.endpoint || '-' }}</td>
+                <td class="mono muted">{{ formatTime(tItem.latestHandshake) }}</td>
+                <td class="mono">{{ formatBytes(tItem.rxBytes) }} / {{ formatBytes(tItem.txBytes) }}</td>
+                <td class="mono muted">{{ tItem.endpoint || '-' }}</td>
                 <td>
                   <button
                     type="button"
                     class="btn btn-secondary btn-compact"
-                    @click="openInspect(t)"
+                    @click="openInspect(tItem)"
                   >
-                    Inspect
+                    {{ t('common.inspect') }}
                   </button>
                 </td>
               </tr>
@@ -211,9 +211,9 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h2>Looking Glass</h2>
+          <h2>{{ t('probe.lgTitle') }}</h2>
           <p class="muted">
-            Run restricted ping, traceroute, or BIRD route lookups from an edge node toward DN42 targets only.
+            {{ t('probe.lgSubtitle') }}
           </p>
         </div>
       </div>
@@ -221,9 +221,9 @@
       <form class="lg-form" @submit.prevent="runLookingGlass">
         <div class="lg-grid">
           <div class="field">
-            <label class="field-label" for="lg-node">Edge node</label>
+            <label class="field-label" for="lg-node">{{ t('probe.lgEdgeNode') }}</label>
             <select id="lg-node" v-model.number="lgForm.nodeId" class="input" required>
-              <option :value="0" disabled>Select a node</option>
+              <option :value="0" disabled>{{ t('probe.selectNode') }}</option>
               <option v-for="n in nodeMetrics" :key="n.nodeId" :value="n.nodeId">
                 {{ n.name }} ({{ n.region }})
               </option>
@@ -231,28 +231,28 @@
           </div>
 
           <div class="field">
-            <label class="field-label" for="lg-cmd">Command</label>
+            <label class="field-label" for="lg-cmd">{{ t('probe.lgCommand') }}</label>
             <select id="lg-cmd" v-model="lgForm.command" class="input">
               <option value="ping">ping</option>
               <option value="traceroute">traceroute</option>
-              <option value="route">route (BIRD 2)</option>
+              <option value="route">{{ t('probe.lgCmdRoute') }}</option>
             </select>
           </div>
 
           <div class="field lg-target-field">
-            <label class="field-label" for="lg-target">DN42 target</label>
+            <label class="field-label" for="lg-target">{{ t('probe.lgTarget') }}</label>
             <input
               id="lg-target"
               v-model.trim="lgForm.target"
               class="input mono"
-              placeholder="172.22.0.1 or fd42::/48"
+              :placeholder="t('probe.lgTargetPlaceholder')"
               required
             />
           </div>
 
           <div class="lg-submit">
             <button type="submit" class="btn btn-primary" :disabled="lgRunning || !lgForm.nodeId">
-              {{ lgRunning ? 'Running...' : 'Run query' }}
+              {{ lgRunning ? t('probe.running') : t('probe.runQuery') }}
             </button>
           </div>
         </div>
@@ -264,13 +264,13 @@
 
       <div v-if="lgResult" class="lg-output-wrap">
         <div class="code-bar">
-          <span class="mono muted">Executed at {{ formatTime(lgResult.executedAt) }}</span>
+          <span class="mono muted">{{ t('probe.executedAt', { time: formatTime(lgResult.executedAt) }) }}</span>
           <button
             type="button"
             class="btn btn-secondary btn-compact"
             @click="copyOutput"
           >
-            Copy output
+            {{ t('probe.copyOutput') }}
           </button>
         </div>
         <pre class="code-plate mono">{{ lgResult.rawOutput }}</pre>
@@ -292,10 +292,10 @@
           :disabled="inspectLoading"
           @click="fetchInspect(inspectTarget.peerId)"
         >
-          {{ inspectLoading ? 'Refreshing...' : 'Refresh' }}
+          {{ inspectLoading ? t('common.refreshing') : t('common.refresh') }}
         </button>
         <span v-if="inspectDetail?.executedAt" class="muted mono inspect-meta">
-          Executed at {{ formatTime(inspectDetail.executedAt) }}
+          {{ t('probe.executedAt', { time: formatTime(inspectDetail.executedAt) }) }}
         </span>
       </div>
 
@@ -303,7 +303,7 @@
         {{ inspectError }}
       </div>
       <div v-else-if="inspectLoading && !inspectDetail" class="muted">
-        Running BIRD 2 and WireGuard inspection commands on the edge node...
+        {{ t('probe.inspectLoading') }}
       </div>
 
       <div v-if="inspectDetail" class="inspect-stack">
@@ -315,12 +315,12 @@
                 type="button"
                 class="btn btn-secondary btn-compact"
                 :disabled="!inspectDetail.birdOutput"
-                @click="copyText(inspectDetail.birdOutput, 'BIRD output copied')"
+                @click="copyText(inspectDetail.birdOutput, t('probe.birdOutputCopied'))"
               >
-                Copy
+                {{ t('common.copy') }}
               </button>
             </div>
-            <pre class="code-plate mono">{{ inspectDetail.birdOutput || 'No matching BIRD 2 protocol output.' }}</pre>
+            <pre class="code-plate mono">{{ inspectDetail.birdOutput || t('probe.noBirdOutput') }}</pre>
           </div>
 
           <div class="code-block-wrap">
@@ -330,12 +330,12 @@
                 type="button"
                 class="btn btn-secondary btn-compact"
                 :disabled="!inspectDetail.wgOutput"
-                @click="copyText(inspectDetail.wgOutput, 'WireGuard output copied')"
+                @click="copyText(inspectDetail.wgOutput, t('probe.wgOutputCopied'))"
               >
-                Copy
+                {{ t('common.copy') }}
               </button>
             </div>
-            <pre class="code-plate mono">{{ inspectDetail.wgOutput || 'Interface is down or has no WireGuard output.' }}</pre>
+            <pre class="code-plate mono">{{ inspectDetail.wgOutput || t('probe.noWgOutput') }}</pre>
           </div>
         </div>
 
@@ -345,9 +345,9 @@
             <button
               type="button"
               class="btn btn-secondary btn-compact"
-              @click="copyText(inspectDetail.ipOutput, 'Interface output copied')"
+              @click="copyText(inspectDetail.ipOutput, t('probe.ipOutputCopied'))"
             >
-              Copy
+              {{ t('common.copy') }}
             </button>
           </div>
           <pre class="code-plate mono">{{ inspectDetail.ipOutput }}</pre>
@@ -359,9 +359,12 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '../components/BaseDialog.vue'
 import { probeApi } from '../api/probe.js'
 import { pushToast } from '../utils/toast.js'
+
+const { t } = useI18n()
 
 const nodeMetrics = ref([])
 const bgpSessions = ref([])
@@ -382,7 +385,7 @@ function resolveNodeName(entry) {
   if (entry.nodeName) return entry.nodeName
   const matched = nodeById.value.get(entry.nodeId)
   if (matched?.name) return matched.name
-  return entry.nodeId ? `Node #${entry.nodeId}` : '-'
+  return entry.nodeId ? t('probe.nodeFallback', { id: entry.nodeId }) : '-'
 }
 
 function resolveNodeRegion(entry) {
@@ -408,7 +411,7 @@ let inspectRequestSeq = 0
 
 const inspectTitle = computed(() => {
   if (!inspectTarget.value) return ''
-  return `Inspect AS${inspectTarget.value.asn} (${inspectTarget.value.ifName})`
+  return t('probe.inspectTitle', { asn: inspectTarget.value.asn, ifName: inspectTarget.value.ifName })
 })
 
 const inspectSubtitle = computed(() => {
@@ -416,7 +419,7 @@ const inspectSubtitle = computed(() => {
   const name = resolveNodeName(inspectTarget.value)
   const region = resolveNodeRegion(inspectTarget.value)
   const nodeLabel = region ? `${name} (${region})` : name
-  return `Live BIRD 2 protocol and WireGuard interface status on ${nodeLabel}.`
+  return t('probe.inspectSubtitle', { node: nodeLabel })
 })
 
 function formatLoad(item) {
@@ -471,7 +474,7 @@ async function loadTelemetry() {
       lgForm.nodeId = nodeMetrics.value[0].nodeId
     }
   } catch (err) {
-    errorMsg.value = err.message || 'Failed to load telemetry'
+    errorMsg.value = err.message || t('probe.loadFailed')
   } finally {
     loading.value = false
   }
@@ -488,9 +491,9 @@ async function runLookingGlass() {
       target: lgForm.target
     })
     lgResult.value = res.data
-    pushToast('Query completed', 'ok')
+    pushToast(t('probe.lgCompletedToast'), 'ok')
   } catch (err) {
-    lgError.value = err.message || 'Looking Glass query failed'
+    lgError.value = err.message || t('probe.lgFailed')
   } finally {
     lgRunning.value = false
   }
@@ -498,16 +501,16 @@ async function runLookingGlass() {
 
 async function copyOutput() {
   if (!lgResult.value?.rawOutput) return
-  await copyText(lgResult.value.rawOutput, 'Output copied')
+  await copyText(lgResult.value.rawOutput, t('probe.outputCopied'))
 }
 
 async function copyText(text, successMsg) {
   if (!text) return
   try {
     await navigator.clipboard.writeText(text)
-    pushToast(successMsg || 'Copied', 'ok')
+    pushToast(successMsg || t('common.copied'), 'ok')
   } catch {
-    pushToast('Clipboard copy failed', 'error')
+    pushToast(t('common.clipboardCopyFailed'), 'error')
   }
 }
 
@@ -529,7 +532,7 @@ async function fetchInspect(peerId) {
     inspectDetail.value = res.data || null
   } catch (err) {
     if (seq !== inspectRequestSeq) return
-    inspectError.value = err.message || 'Failed to inspect peer on edge node'
+    inspectError.value = err.message || t('probe.inspectFailed')
   } finally {
     if (seq === inspectRequestSeq) {
       inspectLoading.value = false

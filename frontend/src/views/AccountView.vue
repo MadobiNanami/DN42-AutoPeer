@@ -4,9 +4,9 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h1>Account</h1>
+          <h1>{{ t('account.title') }}</h1>
           <p class="muted">
-            Identity details and current session metadata retrieved from the server.
+            {{ t('account.subtitle') }}
           </p>
         </div>
         <button
@@ -15,40 +15,40 @@
           :disabled="reloading"
           @click="reloadProfile"
         >
-          {{ reloading ? 'Reloading...' : 'Reload profile' }}
+          {{ reloading ? t('common.reloading') : t('account.reloadProfile') }}
         </button>
       </div>
 
       <dl v-if="authState.user" class="kv-list">
         <div class="kv-row">
-          <dt>User ID</dt>
+          <dt>{{ t('account.userId') }}</dt>
           <dd class="mono">{{ authState.user.userId }}</dd>
         </div>
         <div class="kv-row">
-          <dt>Username</dt>
+          <dt>{{ t('account.username') }}</dt>
           <dd class="mono">{{ authState.user.username }}</dd>
         </div>
         <div class="kv-row">
-          <dt>Role</dt>
+          <dt>{{ t('account.role') }}</dt>
           <dd>
             <span
               class="badge"
               :class="authState.user.role === 'admin' ? 'badge-signal' : ''"
             >
-              {{ authState.user.role }}
+              {{ formatRole(authState.user.role) }}
             </span>
           </dd>
         </div>
         <div class="kv-row">
-          <dt>Bound ASNs</dt>
+          <dt>{{ t('account.boundAsns') }}</dt>
           <dd class="mono">{{ authState.asns.length }}</dd>
         </div>
         <div class="kv-row">
-          <dt>OAuth provider</dt>
-          <dd class="mono">{{ authState.user.oauthProvider || 'Not linked' }}</dd>
+          <dt>{{ t('account.oauthProvider') }}</dt>
+          <dd class="mono">{{ authState.user.oauthProvider || t('account.notLinked') }}</dd>
         </div>
         <div class="kv-row">
-          <dt>Session expires</dt>
+          <dt>{{ t('account.sessionExpires') }}</dt>
           <dd class="mono">{{ formatExpire(authState.expireAt) }}</dd>
         </div>
       </dl>
@@ -57,9 +57,9 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h2>Username</h2>
+          <h2>{{ t('account.usernameSectionTitle') }}</h2>
           <p class="muted">
-            Change your login username. Must be 3–64 characters of letters, digits, '_', '.', or '-', starting with a letter or digit, and cannot start with 'AS'.
+            {{ t('account.usernameSectionDesc') }}
           </p>
         </div>
       </div>
@@ -70,7 +70,7 @@
 
       <form class="profile-form" @submit.prevent="submitUsernameChange">
         <div class="field">
-          <label class="field-label" for="account-username">Username</label>
+          <label class="field-label" for="account-username">{{ t('account.username') }}</label>
           <input
             id="account-username"
             v-model.trim="username"
@@ -79,7 +79,7 @@
             autocomplete="username"
             minlength="3"
             maxlength="64"
-            placeholder="your_username"
+            :placeholder="t('account.usernamePlaceholder')"
             :disabled="savingUsername"
             required
           />
@@ -91,7 +91,7 @@
             class="btn btn-primary"
             :disabled="savingUsername || !username || username === (authState.user?.username || '')"
           >
-            {{ savingUsername ? 'Updating...' : 'Update username' }}
+            {{ savingUsername ? t('account.updating') : t('account.updateUsername') }}
           </button>
         </div>
       </form>
@@ -100,9 +100,9 @@
     <section v-if="siteState.smtpEnabled" class="section-block">
       <div class="section-head">
         <div>
-          <h2>Contact email</h2>
+          <h2>{{ t('account.contactEmailTitle') }}</h2>
           <p class="muted">
-            Used for administrative contact regarding your peering sessions. A 6-digit verification code will be sent to the new address before saving.
+            {{ t('account.contactEmailDesc') }}
           </p>
         </div>
       </div>
@@ -113,21 +113,21 @@
 
       <form class="profile-form" @submit.prevent="requestEmailChange">
         <div class="field">
-          <label class="field-label" for="account-email">Email address</label>
+          <label class="field-label" for="account-email">{{ t('account.emailAddress') }}</label>
           <input
             id="account-email"
             v-model.trim="email"
             type="email"
             class="input"
             autocomplete="email"
-            placeholder="noc@example.dn42"
+            :placeholder="t('account.emailPlaceholder')"
             required
           />
         </div>
 
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" :disabled="sendingCode">
-            {{ sendingCode ? 'Sending verification code...' : 'Verify and update email' }}
+            {{ sendingCode ? t('account.sendingCode') : t('account.verifyAndUpdateEmail') }}
           </button>
         </div>
       </form>
@@ -137,8 +137,8 @@
     <BaseDialog
       v-if="siteState.smtpEnabled"
       v-model="verifyDialogOpen"
-      title="Confirm your new email"
-      subtitle="Enter the 6-digit verification code sent to your new email address to complete the change."
+      :title="t('account.confirmEmailDialogTitle')"
+      :subtitle="t('account.confirmEmailDialogSubtitle')"
       @close="closeVerifyDialog"
     >
       <form class="dialog-form" @submit.prevent="confirmEmailChange">
@@ -151,7 +151,7 @@
         </div>
 
         <div class="field">
-          <label class="field-label" for="account-new-email">New email address</label>
+          <label class="field-label" for="account-new-email">{{ t('account.newEmailAddress') }}</label>
           <input
             id="account-new-email"
             :value="pendingEmail"
@@ -162,7 +162,7 @@
         </div>
 
         <div class="field">
-          <label class="field-label" for="account-email-code">Verification code</label>
+          <label class="field-label" for="account-email-code">{{ t('account.verificationCode') }}</label>
           <input
             id="account-email-code"
             v-model.trim="verificationCode"
@@ -170,14 +170,14 @@
             inputmode="numeric"
             maxlength="12"
             class="input mono"
-            placeholder="6-digit code from your new inbox"
+            :placeholder="t('account.codePlaceholder')"
             required
           />
         </div>
 
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" :disabled="saving">
-            {{ saving ? 'Verifying...' : 'Confirm email change' }}
+            {{ saving ? t('account.verifying') : t('account.confirmEmailChange') }}
           </button>
           <button
             type="button"
@@ -185,7 +185,7 @@
             :disabled="resending || saving"
             @click="resendChangeCode"
           >
-            {{ resending ? 'Sending...' : 'Resend code' }}
+            {{ resending ? t('account.sending') : t('account.resendCode') }}
           </button>
         </div>
       </form>
@@ -195,11 +195,20 @@
 
 <script setup>
 import { ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '../components/BaseDialog.vue'
 import { userApi } from '../api/user.js'
 import { authState, fetchCurrentUser } from '../utils/auth.js'
 import { siteState } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
+
+const { t } = useI18n()
+
+function formatRole(role) {
+  if (role === 'admin') return t('common.roles.admin')
+  if (role === 'user') return t('common.roles.user')
+  return role || ''
+}
 
 const username = ref(authState.user?.username || '')
 const savingUsername = ref(false)
@@ -238,7 +247,7 @@ watch(
 
 // 将会话过期时间格式化为紧凑 UTC 字符串.
 function formatExpire(iso) {
-  if (!iso) return 'Active session'
+  if (!iso) return t('account.activeSession')
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
   return date.toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
@@ -249,9 +258,9 @@ async function reloadProfile() {
   reloading.value = true
   try {
     await fetchCurrentUser()
-    pushToast('Profile reloaded', 'info')
+    pushToast(t('account.profileReloaded'), 'info')
   } catch (err) {
-    pushToast(err.message || 'Failed to reload profile', 'error')
+    pushToast(err.message || t('account.profileReloadFailed'), 'error')
   } finally {
     reloading.value = false
   }
@@ -263,11 +272,11 @@ async function submitUsernameChange() {
   const target = (username.value || '').trim()
   if (!target) return
   if (target === (authState.user?.username || '').trim()) {
-    usernameError.value = 'New username must be different from your current username.'
+    usernameError.value = t('account.usernameMustDiffer')
     return
   }
   if (/^as/i.test(target)) {
-    usernameError.value = "Username cannot start with 'AS'."
+    usernameError.value = t('account.usernameNoAsPrefix')
     return
   }
 
@@ -275,9 +284,9 @@ async function submitUsernameChange() {
   try {
     await userApi.edit({ username: target })
     await fetchCurrentUser()
-    pushToast('Username updated', 'ok')
+    pushToast(t('account.usernameUpdated'), 'ok')
   } catch (err) {
-    usernameError.value = err.message || 'Failed to update username'
+    usernameError.value = err.message || t('account.usernameUpdateFailed')
   } finally {
     savingUsername.value = false
   }
@@ -289,7 +298,7 @@ async function requestEmailChange() {
   const target = (email.value || '').trim()
   if (!target) return
   if (target.toLowerCase() === (authState.user?.email || '').trim().toLowerCase()) {
-    errorMessage.value = 'New email must be different from your current email.'
+    errorMessage.value = t('account.emailMustDiffer')
     return
   }
 
@@ -299,11 +308,11 @@ async function requestEmailChange() {
     pendingEmail.value = res.data?.email || target
     verificationCode.value = ''
     verifyError.value = ''
-    verifyInfo.value = `A 6-digit verification code was sent to ${pendingEmail.value}.`
+    verifyInfo.value = t('account.codeSentInfo', { email: pendingEmail.value })
     verifyDialogOpen.value = true
-    pushToast('Verification code sent', 'ok')
+    pushToast(t('account.codeSentToast'), 'ok')
   } catch (err) {
-    errorMessage.value = err.message || 'Failed to send verification code'
+    errorMessage.value = err.message || t('account.codeSendFailed')
   } finally {
     sendingCode.value = false
   }
@@ -316,10 +325,10 @@ async function resendChangeCode() {
   resending.value = true
   try {
     await userApi.emailChangeChallenge(pendingEmail.value)
-    verifyInfo.value = `A new verification code was sent to ${pendingEmail.value}.`
-    pushToast('Verification code sent', 'ok')
+    verifyInfo.value = t('account.newCodeSentInfo', { email: pendingEmail.value })
+    pushToast(t('account.codeSentToast'), 'ok')
   } catch (err) {
-    verifyError.value = err.message || 'Failed to resend verification code'
+    verifyError.value = err.message || t('account.codeResendFailed')
   } finally {
     resending.value = false
   }
@@ -338,9 +347,9 @@ async function confirmEmailChange() {
     verifyDialogOpen.value = false
     verificationCode.value = ''
     await fetchCurrentUser()
-    pushToast('Email updated', 'ok')
+    pushToast(t('account.emailUpdated'), 'ok')
   } catch (err) {
-    verifyError.value = err.message || 'Failed to verify new email'
+    verifyError.value = err.message || t('account.emailVerifyFailed')
   } finally {
     saving.value = false
   }

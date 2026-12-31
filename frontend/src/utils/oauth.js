@@ -1,5 +1,6 @@
 // 本文件封装 Kioubit DN42 OAuth2 授权跳转 URL 构造与回调状态 (sessionStorage + localStorage 双重回退) 管理, 供登录页与 ASN 绑定页复用.
 import { siteState } from './site.js'
+import { translate } from '../i18n/index.js'
 
 const FLOW_STORAGE_KEY = 'dn42_oauth_flow'
 const LEGACY_STATE_KEY = 'dn42_oauth_state'
@@ -67,7 +68,7 @@ export function getKioubitOAuthConfig() {
 export function startKioubitOAuth({ mode = 'login', asn = '', mntner = '', returnTo = '' } = {}) {
   const cfg = getKioubitOAuthConfig()
   if (!cfg.enabled || !cfg.clientId) {
-    throw new Error('Kioubit OAuth is not configured on this server.')
+    throw new Error(translate('auth.oauthNotConfiguredError'))
   }
 
   const state = generateOAuthState()

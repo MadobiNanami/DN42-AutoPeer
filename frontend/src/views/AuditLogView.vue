@@ -4,25 +4,25 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h1>Audit Log</h1>
+          <h1>{{ t('auditLog.title') }}</h1>
           <p class="muted">
-            Chronological record of authentication, node provisioning, peer lifecycle, and SSH deployment events.
+            {{ t('auditLog.subtitle') }}
           </p>
         </div>
         <div class="head-actions">
           <select
             v-model="auditTargetType"
             class="input audit-filter"
-            aria-label="Filter by target type"
+            :aria-label="t('auditLog.filterAria')"
             @change="resetAuditPage"
           >
-            <option value="">All target types</option>
-            <option value="user">user</option>
-            <option value="node">node</option>
-            <option value="peer">peer</option>
-            <option value="wg">wg</option>
-            <option value="sshkey">sshkey</option>
-            <option value="system">system</option>
+            <option value="">{{ t('auditLog.allTargetTypes') }}</option>
+            <option value="user">{{ t('auditLog.targets.user') }}</option>
+            <option value="node">{{ t('auditLog.targets.node') }}</option>
+            <option value="peer">{{ t('auditLog.targets.peer') }}</option>
+            <option value="wg">{{ t('auditLog.targets.wg') }}</option>
+            <option value="sshkey">{{ t('auditLog.targets.sshkey') }}</option>
+            <option value="system">{{ t('auditLog.targets.system') }}</option>
           </select>
           <button
             type="button"
@@ -30,7 +30,7 @@
             :disabled="loadingAudit"
             @click="loadAuditLogs"
           >
-            {{ loadingAudit ? 'Loading...' : 'Refresh' }}
+            {{ loadingAudit ? t('common.loading') : t('common.refresh') }}
           </button>
         </div>
       </div>
@@ -40,7 +40,7 @@
       </div>
 
       <div v-if="!loadingAudit && auditLogs.length === 0" class="empty-state">
-        <p class="empty-title">No audit entries match this filter</p>
+        <p class="empty-title">{{ t('auditLog.emptyTitle') }}</p>
       </div>
 
       <div v-else-if="auditLogs.length > 0">
@@ -48,12 +48,12 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th>Time (UTC)</th>
-                <th>Action</th>
-                <th>Target</th>
-                <th>User</th>
-                <th>Result</th>
-                <th>Detail</th>
+                <th>{{ t('auditLog.colTime') }}</th>
+                <th>{{ t('auditLog.colAction') }}</th>
+                <th>{{ t('auditLog.colTarget') }}</th>
+                <th>{{ t('auditLog.colUser') }}</th>
+                <th>{{ t('auditLog.colResult') }}</th>
+                <th>{{ t('auditLog.colDetail') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -64,7 +64,7 @@
                 <td class="mono">#{{ entry.userId }}</td>
                 <td>
                   <span class="badge" :class="entry.success ? 'badge-ok' : 'badge-danger'">
-                    {{ entry.success ? 'OK' : 'Failed' }}
+                    {{ entry.success ? t('auditLog.resultOk') : t('auditLog.resultFailed') }}
                   </span>
                 </td>
                 <td class="mono detail-cell">{{ entry.detail || '-' }}</td>
@@ -75,7 +75,7 @@
 
         <div class="pager">
           <span class="muted mono">
-            Page {{ auditPage }} of {{ totalPages }} ({{ auditTotal }} total)
+            {{ t('auditLog.pagerInfo', { page: auditPage, totalPages, total: auditTotal }) }}
           </span>
           <div class="head-actions">
             <button
@@ -84,7 +84,7 @@
               :disabled="auditPage <= 1 || loadingAudit"
               @click="changeAuditPage(auditPage - 1)"
             >
-              Previous
+              {{ t('auditLog.previous') }}
             </button>
             <button
               type="button"
@@ -92,7 +92,7 @@
               :disabled="auditPage >= totalPages || loadingAudit"
               @click="changeAuditPage(auditPage + 1)"
             >
-              Next
+              {{ t('auditLog.next') }}
             </button>
           </div>
         </div>
@@ -103,7 +103,10 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { systemApi } from '../api/system.js'
+
+const { t } = useI18n()
 
 const loadingAudit = ref(false)
 const auditError = ref('')
@@ -134,7 +137,7 @@ async function loadAuditLogs() {
     auditLogs.value = res.data?.logs || []
     auditTotal.value = res.data?.total || 0
   } catch (err) {
-    auditError.value = err.message || 'Failed to load audit logs'
+    auditError.value = err.message || t('auditLog.loadFailed')
   } finally {
     loadingAudit.value = false
   }

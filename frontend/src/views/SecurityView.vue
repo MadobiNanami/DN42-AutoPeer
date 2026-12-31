@@ -4,16 +4,16 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h1>Security</h1>
+          <h1>{{ t('security.title') }}</h1>
           <p class="muted">
-            Rotate account credentials or permanently remove your account and associated peering records.
+            {{ t('security.subtitle') }}
           </p>
         </div>
       </div>
 
-      <h2 class="sub-heading">Change password</h2>
+      <h2 class="sub-heading">{{ t('security.changePasswordTitle') }}</h2>
       <div class="notice block-gap">
-        Updating your password revokes all active tokens for this account. You will be signed out immediately.
+        {{ t('security.changePasswordNotice') }}
       </div>
 
       <div v-if="pwError" class="notice notice-error block-gap" role="alert">
@@ -22,7 +22,7 @@
 
       <form class="sec-form" @submit.prevent="openPasswordConfirm">
         <div class="field">
-          <label class="field-label" for="sec-old-pw">Current password</label>
+          <label class="field-label" for="sec-old-pw">{{ t('security.currentPassword') }}</label>
           <input
             id="sec-old-pw"
             v-model="pwForm.oldPassword"
@@ -34,21 +34,21 @@
         </div>
 
         <div class="field">
-          <label class="field-label" for="sec-new-pw">New password</label>
+          <label class="field-label" for="sec-new-pw">{{ t('security.newPassword') }}</label>
           <input
             id="sec-new-pw"
             v-model="pwForm.newPassword"
             type="password"
             class="input"
             autocomplete="new-password"
-            placeholder="Minimum 8 characters"
+            :placeholder="t('security.newPasswordPlaceholder')"
             minlength="8"
             required
           />
         </div>
 
         <div class="field">
-          <label class="field-label" for="sec-confirm-pw">Confirm new password</label>
+          <label class="field-label" for="sec-confirm-pw">{{ t('security.confirmNewPassword') }}</label>
           <input
             id="sec-confirm-pw"
             v-model="pwForm.confirmPassword"
@@ -62,7 +62,7 @@
 
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" :disabled="pwDialog.loading">
-            Update password
+            {{ t('security.updatePassword') }}
           </button>
         </div>
       </form>
@@ -71,9 +71,9 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h2 class="danger-title">Delete account</h2>
+          <h2 class="danger-title">{{ t('security.deleteAccountTitle') }}</h2>
           <p class="muted">
-            Permanently deletes your user record, unbinds all ASNs, and removes all peers owned by this account. This action cannot be undone.
+            {{ t('security.deleteAccountDesc') }}
           </p>
         </div>
       </div>
@@ -84,7 +84,7 @@
           class="btn btn-danger"
           @click="openDestroyConfirm"
         >
-          Delete account
+          {{ t('security.deleteAccountButton') }}
         </button>
       </div>
     </section>
@@ -92,10 +92,10 @@
     <!-- 修改密码二次确认对话框 -->
     <ConfirmDialog
       v-model="pwDialog.open"
-      title="Confirm password update"
-      message="Updating your password will immediately revoke all active tokens for this account and sign you out. Continue?"
-      confirm-text="Update password"
-      loading-text="Updating password..."
+      :title="t('security.pwConfirmTitle')"
+      :message="t('security.pwConfirmMessage')"
+      :confirm-text="t('security.updatePassword')"
+      :loading-text="t('security.updatingPassword')"
       variant="primary"
       :loading="pwDialog.loading"
       :error="pwDialog.error"
@@ -106,10 +106,10 @@
     <!-- 注销账号二次确认对话框 -->
     <ConfirmDialog
       v-model="destroyDialog.open"
-      title="Delete account"
-      subtitle="This permanently deletes your account, unbinds all ASNs, and removes all owned peers."
-      confirm-text="Delete account"
-      loading-text="Deleting account..."
+      :title="t('security.destroyConfirmTitle')"
+      :subtitle="t('security.destroyConfirmSubtitle')"
+      :confirm-text="t('security.deleteAccountButton')"
+      :loading-text="t('security.deletingAccount')"
       variant="danger"
       :loading="destroyDialog.loading"
       :confirm-disabled="!canDestroy"
@@ -120,7 +120,7 @@
       <div class="dialog-fields">
         <div class="field">
           <label class="field-label" for="destroy-username">
-            Type <span class="mono">{{ authState.user?.username }}</span> to confirm
+            {{ t('security.typeUsernamePrefix') }} <span class="mono">{{ authState.user?.username }}</span> {{ t('security.typeUsernameSuffix') }}
           </label>
           <input
             id="destroy-username"
@@ -134,7 +134,7 @@
         </div>
 
         <div class="field">
-          <label class="field-label" for="destroy-password">Current password</label>
+          <label class="field-label" for="destroy-password">{{ t('security.currentPassword') }}</label>
           <input
             id="destroy-password"
             v-model="destroyForm.password"
@@ -153,12 +153,14 @@
 
 <script setup>
 import { ref, reactive, computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { userApi } from '../api/user.js'
 import { authState, clearSession } from '../utils/auth.js'
 import { pushToast } from '../utils/toast.js'
 
+const { t } = useI18n()
 const router = useRouter()
 
 const pwError = ref('')
@@ -196,7 +198,7 @@ const canDestroy = computed(() => {
 function openPasswordConfirm() {
   pwError.value = ''
   if (pwForm.newPassword !== pwForm.confirmPassword) {
-    pwError.value = 'New password and confirmation do not match.'
+    pwError.value = t('security.pwMismatch')
     return
   }
   pwDialog.error = ''
@@ -222,10 +224,10 @@ async function executePasswordChange() {
     pwDialog.loading = false
     pwDialog.open = false
     clearSession()
-    pushToast('Password updated. Sign in with your new password.', 'ok', 4500)
+    pushToast(t('security.pwUpdatedToast'), 'ok', 4500)
     await router.replace('/login')
   } catch (err) {
-    pwDialog.error = err.message || 'Failed to update password'
+    pwDialog.error = err.message || t('security.pwUpdateFailed')
     pwDialog.loading = false
   }
 }
@@ -250,7 +252,7 @@ function resetDestroyDialog() {
 async function executeDestroy() {
   destroyDialog.error = ''
   if (!canDestroy.value) {
-    destroyDialog.error = 'Enter your exact username and password to continue.'
+    destroyDialog.error = t('security.destroyValidation')
     return
   }
   destroyDialog.loading = true
@@ -259,10 +261,10 @@ async function executeDestroy() {
     destroyDialog.loading = false
     destroyDialog.open = false
     clearSession()
-    pushToast('Account deleted', 'info', 4500)
+    pushToast(t('security.accountDeletedToast'), 'info', 4500)
     await router.replace('/login')
   } catch (err) {
-    destroyDialog.error = err.message || 'Failed to delete account'
+    destroyDialog.error = err.message || t('security.accountDeleteFailed')
     destroyDialog.loading = false
   }
 }

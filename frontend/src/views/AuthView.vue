@@ -5,19 +5,23 @@
 
     <main class="auth-main">
       <div class="auth-panel">
+        <div class="auth-topbar">
+          <LanguageSelector id="auth-lang-select" compact />
+        </div>
+
         <div class="auth-heading">
           <h1>{{ headingText }}</h1>
           <p class="muted">{{ subtitleText }}</p>
         </div>
 
-        <nav class="mode-tabs" aria-label="Authentication mode">
+        <nav class="mode-tabs" :aria-label="t('auth.modeAria')">
           <button
             type="button"
             class="mode-tab"
             :class="{ active: activeTab === 'login' }"
             @click="switchTab('login')"
           >
-            Sign in
+            {{ t('auth.tabSignIn') }}
           </button>
           <button
             type="button"
@@ -25,7 +29,7 @@
             :class="{ active: activeTab === 'register' }"
             @click="switchTab('register')"
           >
-            Create account
+            {{ t('auth.tabRegister') }}
           </button>
         </nav>
 
@@ -37,7 +41,7 @@
               class="btn btn-secondary btn-compact"
               @click="reopenVerifyDialog"
             >
-              Verify email now
+              {{ t('auth.verifyEmailNow') }}
             </button>
           </div>
         </div>
@@ -48,7 +52,7 @@
 
         <!-- 登录子页面: 支持 Account 与 Kioubit OAuth 两种方式切换 -->
         <div v-if="activeTab === 'login'" class="login-section">
-          <div class="login-subtabs" role="tablist" aria-label="Sign in method">
+          <div class="login-subtabs" role="tablist" :aria-label="t('auth.methodAria')">
             <button
               type="button"
               role="tab"
@@ -57,7 +61,7 @@
               :aria-selected="loginMethod === 'account'"
               @click="switchLoginMethod('account')"
             >
-              Account
+              {{ t('auth.methodAccount') }}
             </button>
             <button
               type="button"
@@ -67,41 +71,41 @@
               :aria-selected="loginMethod === 'oauth'"
               @click="switchLoginMethod('oauth')"
             >
-              Kioubit OAuth
+              {{ t('auth.methodOAuth') }}
             </button>
           </div>
 
           <!-- Account: 用户名密码登录 -->
           <form v-if="loginMethod === 'account'" class="auth-form" @submit.prevent="submitLogin">
             <div class="field">
-              <label class="field-label" for="login-username">Username</label>
+              <label class="field-label" for="login-username">{{ t('auth.username') }}</label>
               <input
                 id="login-username"
                 v-model.trim="loginForm.username"
                 type="text"
                 class="input"
                 autocomplete="username"
-                placeholder="alice_dn42"
+                :placeholder="t('auth.usernamePlaceholder')"
                 required
               />
             </div>
 
             <div class="field">
-              <label class="field-label" for="login-password">Password</label>
+              <label class="field-label" for="login-password">{{ t('auth.password') }}</label>
               <input
                 id="login-password"
                 v-model="loginForm.password"
                 type="password"
                 class="input"
                 autocomplete="current-password"
-                placeholder="Enter your password"
+                :placeholder="t('auth.passwordPlaceholder')"
                 required
               />
             </div>
 
             <div class="form-actions">
               <button type="submit" class="btn btn-primary" :disabled="submitting">
-                {{ submitting ? 'Signing in...' : 'Sign in' }}
+                {{ submitting ? t('auth.signingIn') : t('auth.signInButton') }}
               </button>
             </div>
           </form>
@@ -109,11 +113,11 @@
           <!-- Kioubit OAuth: 一键跳转至 Kioubit 授权登录页, 并在折叠区域保留手动回调兜底 -->
           <div v-else class="auth-form">
             <div class="notice">
-              Users without an existing account will be created automatically.
+              {{ t('auth.oauthAutoCreateNotice') }}
             </div>
 
             <div v-if="!siteState.loaded" class="notice">
-              Loading Kioubit OAuth configuration...
+              {{ t('auth.oauthLoadingConfig') }}
             </div>
 
             <div v-else-if="kioubitOAuth.enabled" class="oauth-redirect-box">
@@ -123,48 +127,48 @@
                 :disabled="redirectingOAuth"
                 @click="beginKioubitLogin"
               >
-                {{ redirectingOAuth ? 'Redirecting to Kioubit OAuth...' : 'Continue with Kioubit OAuth' }}
+                {{ redirectingOAuth ? t('auth.oauthRedirecting') : t('auth.oauthContinue') }}
               </button>
               <span class="field-hint">
-                Redirects to <span class="mono">{{ kioubitOAuth.authUrl }}</span> and returns via GET callback to
+                {{ t('auth.oauthRedirectHintBefore') }} <span class="mono">{{ kioubitOAuth.authUrl }}</span> {{ t('auth.oauthRedirectHintMid') }}
                 <span class="mono">{{ kioubitOAuth.redirectUri }}</span>.
               </span>
             </div>
 
             <div v-else class="notice notice-warn">
-              Kioubit OAuth is not configured on this server yet. An administrator can configure the Client ID and Client Secret in System settings.
+              {{ t('auth.oauthNotConfigured') }}
             </div>
 
             <details class="oauth-manual-details">
-              <summary class="oauth-manual-summary">Manual callback fallback (code &amp; state)</summary>
+              <summary class="oauth-manual-summary">{{ t('auth.oauthManualSummary') }}</summary>
               <form class="auth-form manual-oauth-form" @submit.prevent="submitOAuth">
                 <div class="field">
-                  <label class="field-label" for="oauth-code">Authorization code</label>
+                  <label class="field-label" for="oauth-code">{{ t('auth.oauthCodeLabel') }}</label>
                   <input
                     id="oauth-code"
                     v-model.trim="oauthForm.code"
                     type="text"
                     class="input mono"
-                    placeholder="Paste callback code"
+                    :placeholder="t('auth.oauthCodePlaceholder')"
                     required
                   />
                 </div>
 
                 <div class="field">
-                  <label class="field-label" for="oauth-state">State parameter</label>
+                  <label class="field-label" for="oauth-state">{{ t('auth.oauthStateLabel') }}</label>
                   <input
                     id="oauth-state"
                     v-model.trim="oauthForm.state"
                     type="text"
                     class="input mono"
-                    placeholder="Paste callback state"
+                    :placeholder="t('auth.oauthStatePlaceholder')"
                     required
                   />
                 </div>
 
                 <div class="form-actions">
                   <button type="submit" class="btn btn-secondary" :disabled="submitting">
-                    {{ submitting ? 'Verifying callback...' : 'Complete OAuth sign in' }}
+                    {{ submitting ? t('auth.oauthVerifyingCallback') : t('auth.oauthCompleteSignIn') }}
                   </button>
                 </div>
               </form>
@@ -175,44 +179,44 @@
         <!-- 本地注册表单 -->
         <form v-if="activeTab === 'register'" class="auth-form" @submit.prevent="submitRegister">
           <div class="notice">
-            If no accounts exist yet, the first registered account automatically receives administrator permissions.<template v-if="siteState.smtpEnabled"> Email verification is required before signing in.</template>
+            {{ t('auth.registerNotice') }}<template v-if="siteState.smtpEnabled">{{ t('auth.registerNoticeSmtpSuffix') }}</template>
           </div>
 
           <div class="field">
-            <label class="field-label" for="reg-username">Username</label>
+            <label class="field-label" for="reg-username">{{ t('auth.username') }}</label>
             <input
               id="reg-username"
               v-model.trim="registerForm.username"
               type="text"
               class="input"
               autocomplete="username"
-              placeholder="3-64 characters: letters, digits, _, ., -"
+              :placeholder="t('auth.regUsernamePlaceholder')"
               required
             />
           </div>
 
           <div v-if="siteState.smtpEnabled" class="field">
-            <label class="field-label" for="reg-email">Contact email</label>
+            <label class="field-label" for="reg-email">{{ t('auth.contactEmail') }}</label>
             <input
               id="reg-email"
               v-model.trim="registerForm.email"
               type="email"
               class="input"
               autocomplete="email"
-              placeholder="noc@example.dn42"
+              :placeholder="t('auth.contactEmailPlaceholder')"
               required
             />
           </div>
 
           <div class="field">
-            <label class="field-label" for="reg-password">Password</label>
+            <label class="field-label" for="reg-password">{{ t('auth.password') }}</label>
             <input
               id="reg-password"
               v-model="registerForm.password"
               type="password"
               class="input"
               autocomplete="new-password"
-              placeholder="Minimum 8 characters"
+              :placeholder="t('auth.regPasswordPlaceholder')"
               minlength="8"
               required
             />
@@ -220,7 +224,7 @@
 
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="submitting">
-              {{ submitting ? 'Creating account...' : 'Create account' }}
+              {{ submitting ? t('auth.creatingAccount') : t('auth.createAccountButton') }}
             </button>
           </div>
         </form>
@@ -231,8 +235,8 @@
     <BaseDialog
       v-if="siteState.smtpEnabled"
       v-model="verifyDialogOpen"
-      title="Verify your email"
-      subtitle="Enter the 6-digit verification code sent to your registered email address to unlock sign-in."
+      :title="t('auth.verifyDialogTitle')"
+      :subtitle="t('auth.verifyDialogSubtitle')"
     >
       <form class="auth-form" @submit.prevent="submitVerifyEmail">
         <div v-if="verifyError" class="notice notice-error" role="alert">
@@ -244,19 +248,19 @@
         </div>
 
         <div class="field">
-          <label class="field-label" for="verify-account">Username or email</label>
+          <label class="field-label" for="verify-account">{{ t('auth.verifyAccountLabel') }}</label>
           <input
             id="verify-account"
             v-model.trim="verifyForm.identifier"
             type="text"
             class="input"
-            placeholder="alice_dn42 or noc@example.dn42"
+            :placeholder="t('auth.verifyAccountPlaceholder')"
             required
           />
         </div>
 
         <div class="field">
-          <label class="field-label" for="verify-code">Verification code</label>
+          <label class="field-label" for="verify-code">{{ t('auth.verifyCodeLabel') }}</label>
           <input
             id="verify-code"
             v-model.trim="verifyForm.code"
@@ -264,14 +268,14 @@
             inputmode="numeric"
             maxlength="12"
             class="input mono"
-            placeholder="6-digit code from your email"
+            :placeholder="t('auth.verifyCodePlaceholder')"
             required
           />
         </div>
 
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" :disabled="verifying">
-            {{ verifying ? 'Verifying...' : 'Verify email' }}
+            {{ verifying ? t('auth.verifying') : t('auth.verifyEmailButton') }}
           </button>
           <button
             type="button"
@@ -279,7 +283,7 @@
             :disabled="resending || !verifyForm.identifier"
             @click="resendCode"
           >
-            {{ resending ? 'Sending...' : 'Resend code' }}
+            {{ resending ? t('auth.sending') : t('auth.resendCode') }}
           </button>
         </div>
       </form>
@@ -289,15 +293,18 @@
 
 <script setup>
 import { ref, reactive, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AuthPlate from '../components/AuthPlate.vue'
 import BaseDialog from '../components/BaseDialog.vue'
+import LanguageSelector from '../components/LanguageSelector.vue'
 import { userApi } from '../api/user.js'
 import { setSession, fetchCurrentUser } from '../utils/auth.js'
 import { getKioubitOAuthConfig, startKioubitOAuth } from '../utils/oauth.js'
 import { siteState } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -349,7 +356,7 @@ function beginKioubitLogin() {
     startKioubitOAuth({ mode: 'login', returnTo })
   } catch (err) {
     redirectingOAuth.value = false
-    errorMessage.value = err.message || 'Failed to start Kioubit OAuth flow'
+    errorMessage.value = err.message || t('auth.oauthStartFailed')
   }
 }
 
@@ -365,20 +372,20 @@ watch(
 )
 
 const headingText = computed(() => {
-  if (activeTab.value === 'register') return 'Create local account'
-  return `Sign in to ${siteState.siteName}`
+  if (activeTab.value === 'register') return t('auth.registerHeading')
+  return t('auth.signInHeading', { siteName: siteState.siteName })
 })
 
 const subtitleText = computed(() => {
   if (activeTab.value === 'register') {
     return siteState.smtpEnabled
-      ? 'Register a local account and confirm your email address with a verification code.'
-      : 'Register a local account to manage peers, edge nodes, and bound ASNs.'
+      ? t('auth.registerSubtitleSmtp')
+      : t('auth.registerSubtitleNoSmtp')
   }
   if (loginMethod.value === 'oauth') {
-    return 'Verify maintainer ownership and import your DN42 ASNs automatically.'
+    return t('auth.oauthSubtitle')
   }
-  return 'Use your AutoPeer credentials to manage peers, edge nodes, and bound ASNs.'
+  return t('auth.accountSubtitle')
 })
 
 // 切换顶层标签页 (Sign in / Create account) 并清理瞬时提示.
@@ -420,7 +427,7 @@ function openVerifyDialog({ identifier = '', info = '', infoType = 'info', error
 function reopenVerifyDialog() {
   openVerifyDialog({
     identifier: verifyForm.identifier || loginForm.username,
-    info: 'Enter the 6-digit verification code sent to your email, or click Resend code to request a new one.'
+    info: t('auth.reopenVerifyInfo')
   })
 }
 
@@ -453,15 +460,15 @@ async function submitLogin() {
     })
     setSession(res.data.token, res.data.expireAt)
     await fetchCurrentUser()
-    pushToast('Signed in', 'ok')
+    pushToast(t('auth.signedInToast'), 'ok')
     await router.replace(nextRoute())
   } catch (err) {
-    errorMessage.value = err.message || 'Sign in failed'
+    errorMessage.value = err.message || t('auth.signInFailed')
     if (siteState.smtpEnabled && err.data?.requiresEmailVerification) {
       pendingVerifyPrompt.value = true
       openVerifyDialog({
         identifier: err.data.username || loginForm.username,
-        error: err.message || 'Email verification is required before signing in.'
+        error: err.message || t('auth.emailVerifyRequired')
       })
     }
   } finally {
@@ -486,34 +493,38 @@ async function submitRegister() {
     }
     const res = await userApi.register(payload)
     const role = res.data?.role || 'user'
+    const roleLabel = role === 'admin' ? t('common.roles.admin') : t('common.roles.user')
     loginForm.username = createdUsername
     loginForm.password = ''
     registerForm.password = ''
 
     if (res.data?.verificationRequired === false || !siteState.smtpEnabled) {
       loginMethod.value = 'account'
-      infoMessage.value = `Account created (${role}). You can now sign in with your password.`
-      pushToast('Account created', 'ok')
+      infoMessage.value = t('auth.accountCreatedNoSmtp', { role: roleLabel })
+      pushToast(t('auth.accountCreatedToast'), 'ok')
       switchTab('login', true)
       return
     }
 
     if (res.data?.emailSent) {
-      pushToast('Verification code sent', 'ok')
+      pushToast(t('auth.codeSentToast'), 'ok')
       openVerifyDialog({
         identifier: createdUsername,
-        info: `Account created (${role}). A 6-digit verification code was sent to ${createdEmail}.`,
+        info: t('auth.accountCreatedEmailSent', { role: roleLabel, email: createdEmail }),
         infoType: 'ok'
       })
     } else {
-      pushToast('Account created; verify email to sign in', 'info')
+      pushToast(t('auth.accountCreatedVerifyToast'), 'info')
       openVerifyDialog({
         identifier: createdUsername,
-        error: `Account created (${role}), but the verification email could not be delivered yet: ${res.data?.emailError || 'SMTP is not configured'}.`
+        error: t('auth.accountCreatedEmailFailed', {
+          role: roleLabel,
+          error: res.data?.emailError || t('auth.smtpNotConfigured')
+        })
       })
     }
   } catch (err) {
-    errorMessage.value = err.message || 'Account creation failed'
+    errorMessage.value = err.message || t('auth.accountCreateFailed')
   } finally {
     submitting.value = false
   }
@@ -535,11 +546,11 @@ async function submitVerifyEmail() {
     verifyForm.code = ''
     verifyDialogOpen.value = false
     loginMethod.value = 'account'
-    infoMessage.value = 'Email verified. You can now sign in with your password.'
-    pushToast('Email verified', 'ok')
+    infoMessage.value = t('auth.emailVerifiedInfo')
+    pushToast(t('auth.emailVerifiedToast'), 'ok')
     switchTab('login', true)
   } catch (err) {
-    verifyError.value = err.message || 'Email verification failed'
+    verifyError.value = err.message || t('auth.emailVerifyFailed')
   } finally {
     verifying.value = false
   }
@@ -552,11 +563,13 @@ async function resendCode() {
   resending.value = true
   try {
     const res = await userApi.resendVerifyEmail(buildIdentifierPayload(verifyForm.identifier))
-    verifyInfo.value = `A new verification code has been sent to ${res.data?.email || 'your registered email'}.`
+    verifyInfo.value = t('auth.resendSuccess', {
+      email: res.data?.email || t('auth.yourRegisteredEmail')
+    })
     verifyInfoType.value = 'ok'
-    pushToast('Verification code sent', 'ok')
+    pushToast(t('auth.codeSentToast'), 'ok')
   } catch (err) {
-    verifyError.value = err.message || 'Failed to resend verification code'
+    verifyError.value = err.message || t('auth.resendFailed')
   } finally {
     resending.value = false
   }
@@ -575,10 +588,10 @@ async function submitOAuth() {
     setSession(res.data.token, res.data.expireAt)
     await fetchCurrentUser()
     const count = Array.isArray(res.data?.asns) ? res.data.asns.length : 0
-    pushToast(`Signed in via Kioubit OAuth (${count} ASN synced)`, 'ok')
+    pushToast(t('auth.oauthSignedInToast', { count }), 'ok')
     await router.replace(nextRoute())
   } catch (err) {
-    errorMessage.value = err.message || 'OAuth sign in failed'
+    errorMessage.value = err.message || t('auth.oauthSignInFailed')
   } finally {
     submitting.value = false
   }
@@ -613,6 +626,11 @@ async function submitOAuth() {
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.auth-topbar {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .auth-heading {

@@ -4,9 +4,9 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h1>Edge nodes</h1>
+          <h1>{{ t('nodes.title') }}</h1>
           <p class="muted">
-            DN42 routing nodes available for WireGuard and BGP peering.
+            {{ t('nodes.subtitle') }}
           </p>
         </div>
         <div class="head-actions">
@@ -16,7 +16,7 @@
             :disabled="loading"
             @click="loadNodes"
           >
-            {{ loading ? 'Refreshing...' : 'Refresh' }}
+            {{ loading ? t('common.refreshing') : t('common.refresh') }}
           </button>
           <button
             v-if="isAdmin"
@@ -24,7 +24,7 @@
             class="btn btn-primary"
             @click="openAddForm"
           >
-            Add node
+            {{ t('nodes.addNode') }}
           </button>
         </div>
       </div>
@@ -34,12 +34,12 @@
       </div>
 
       <div v-if="!loading && nodes.length === 0" class="empty-state">
-        <p class="empty-title">No edge nodes configured</p>
+        <p class="empty-title">{{ t('nodes.emptyTitle') }}</p>
         <p class="muted">
           {{
             isAdmin
-              ? 'Add your first edge router using a managed SSH key to initialize BIRD 2 and accept peers.'
-              : 'No peering nodes are published yet. Contact the network administrator.'
+              ? t('nodes.emptyAdmin')
+              : t('nodes.emptyUser')
           }}
         </p>
       </div>
@@ -48,14 +48,14 @@
         <table class="data-table">
           <thead>
             <tr>
-              <th>Node</th>
-              <th>Region</th>
-              <th v-if="isAdmin">System</th>
-              <th>DN42 ASN</th>
-              <th>Capacity</th>
-              <th>BIRD 2</th>
-              <th>Status</th>
-              <th>Actions</th>
+              <th>{{ t('nodes.colNode') }}</th>
+              <th>{{ t('nodes.colRegion') }}</th>
+              <th v-if="isAdmin">{{ t('nodes.colSystem') }}</th>
+              <th>{{ t('nodes.colDn42Asn') }}</th>
+              <th>{{ t('nodes.colCapacity') }}</th>
+              <th>{{ t('nodes.colBird2') }}</th>
+              <th>{{ t('common.status') }}</th>
+              <th>{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -66,22 +66,22 @@
                 <template v-if="node.systemInfo && (node.systemInfo.osDistro || node.systemInfo.kernelVersion)">
                   <div class="sys-distro">{{ node.systemInfo.osDistro || 'Linux' }}</div>
                   <div class="sys-meta">
-                    <span class="badge badge-signal">{{ node.systemInfo.initSystem || 'unknown' }}</span>
+                    <span class="badge badge-signal">{{ node.systemInfo.initSystem || t('common.unknown') }}</span>
                     <span class="mono muted">{{ node.systemInfo.kernelVersion }}</span>
                   </div>
                 </template>
-                <span v-else class="muted">Not probed</span>
+                <span v-else class="muted">{{ t('nodes.notProbed') }}</span>
               </td>
               <td class="mono">AS{{ node.dn42Asn }}</td>
               <td class="mono">{{ node.peerCount }} / {{ node.maxPeers }}</td>
               <td>
                 <span class="badge" :class="node.birdInitialized ? 'badge-ok' : ''">
-                  {{ node.birdInitialized ? 'Initialized' : 'Pending' }}
+                  {{ node.birdInitialized ? t('nodes.initialized') : t('nodes.pending') }}
                 </span>
               </td>
               <td>
                 <span class="badge" :class="statusBadgeClass(node.status)">
-                  {{ node.status }}
+                  {{ formatNodeStatus(node.status) }}
                 </span>
               </td>
               <td>
@@ -91,7 +91,7 @@
                     class="btn btn-secondary btn-compact"
                     @click="inspectNode(node.id)"
                   >
-                    Inspect
+                    {{ t('common.inspect') }}
                   </button>
                   <button
                     v-if="isAdmin"
@@ -99,7 +99,7 @@
                     class="btn btn-secondary btn-compact"
                     @click="openEditForm(node.id)"
                   >
-                    Edit
+                    {{ t('common.edit') }}
                   </button>
                   <button
                     v-if="isAdmin"
@@ -107,7 +107,7 @@
                     class="btn btn-ghost-danger"
                     @click="openDeleteConfirm(node)"
                   >
-                    Delete
+                    {{ t('common.delete') }}
                   </button>
                 </div>
               </td>
@@ -120,8 +120,8 @@
     <!-- 新增边缘节点三步向导弹出对话框 -->
     <BaseDialog
       v-model="addWizardVisible"
-      title="Add edge node"
-      subtitle="Verify SSH reachability, configure or import DN42 BIRD settings, and initialize the edge router."
+      :title="t('nodes.addDialogTitle')"
+      :subtitle="t('nodes.addDialogSubtitle')"
       max-width="880px"
       @close="closeAddWizard"
     >
@@ -136,8 +136,8 @@
     <!-- 编辑边缘节点弹出对话框 -->
     <BaseDialog
       v-model="formVisible"
-      :title="editingNode ? `Edit node: ${editingNode.name}` : 'Edit edge node'"
-      subtitle="SSH connections use public-key authentication only. Select a managed key configured in SSH Key Configuration."
+      :title="editingNode ? t('nodes.editDialogTitle', { name: editingNode.name }) : t('nodes.editDialogDefaultTitle')"
+      :subtitle="t('nodes.editDialogSubtitle')"
       max-width="880px"
       @close="closeForm"
     >
@@ -154,8 +154,8 @@
     <!-- 节点接入详情与管理员 SSH / BIRD 2 运维弹出对话框 -->
     <BaseDialog
       :model-value="Boolean(selectedNode)"
-      :title="selectedNode ? `Node details: ${selectedNode.name}` : ''"
-      subtitle="BGP and WireGuard peering parameters (private keys are never returned)."
+      :title="selectedNode ? t('nodes.detailsDialogTitle', { name: selectedNode.name }) : ''"
+      :subtitle="t('nodes.detailsDialogSubtitle')"
       max-width="880px"
       @update:model-value="handleInspectDialogChange"
     >
@@ -167,7 +167,7 @@
             :disabled="testingSsh"
             @click="runTestSsh(selectedNode.id)"
           >
-            {{ testingSsh ? 'Testing SSH...' : 'Test SSH' }}
+            {{ testingSsh ? t('nodes.testingSsh') : t('nodes.testSsh') }}
           </button>
           <button
             type="button"
@@ -175,7 +175,7 @@
             :disabled="initializingBird"
             @click="runInitBird(selectedNode.id)"
           >
-            {{ initializingBird ? 'Initializing BIRD 2...' : 'Initialize BIRD 2' }}
+            {{ initializingBird ? t('nodes.initializingBird') : t('nodes.initializeBird') }}
           </button>
         </div>
 
@@ -186,65 +186,65 @@
 
         <dl class="kv-list">
           <div class="kv-row">
-            <dt>DN42 ASN / Router ID</dt>
+            <dt>{{ t('nodes.asnRouterId') }}</dt>
             <dd class="mono">AS{{ selectedNode.dn42Asn }} / {{ selectedNode.routerId }}</dd>
           </div>
           <div class="kv-row">
-            <dt>Default public address</dt>
+            <dt>{{ t('nodes.defaultPublicAddress') }}</dt>
             <dd class="mono">{{ selectedNode.defaultPublicAddress || '—' }}</dd>
           </div>
           <div class="kv-row">
-            <dt>Public IPv4 / IPv6 addresses</dt>
+            <dt>{{ t('nodes.publicV4V6') }}</dt>
             <dd class="mono">
               {{ [selectedNode.publicIpv4, selectedNode.publicIpv6].filter(Boolean).join(', ') || '—' }}
             </dd>
           </div>
           <div class="kv-row">
-            <dt>Local DN42 addresses</dt>
+            <dt>{{ t('nodes.localDn42Addresses') }}</dt>
             <dd class="mono">{{ selectedNode.localDn42Ipv4 }} , {{ selectedNode.localDn42Ipv6 }}</dd>
           </div>
           <div class="kv-row">
-            <dt>Link-Local IPv6</dt>
+            <dt>{{ t('nodes.linkLocalIpv6') }}</dt>
             <dd class="mono">{{ selectedNode.localLinkLocal }}</dd>
           </div>
           <div class="kv-row">
-            <dt>WireGuard public key</dt>
+            <dt>{{ t('nodes.wgPublicKey') }}</dt>
             <dd class="mono break-all">{{ selectedNode.wgPubKey }}</dd>
           </div>
           <div class="kv-row">
-            <dt>WireGuard port pool</dt>
+            <dt>{{ t('nodes.wgPortPool') }}</dt>
             <dd class="mono">{{ selectedNode.portRangeStart }} – {{ selectedNode.portRangeEnd }}</dd>
           </div>
           <template v-if="isAdmin">
             <div class="kv-row">
-              <dt>SSH target</dt>
+              <dt>{{ t('nodes.sshTarget') }}</dt>
               <dd class="mono">
                 {{ selectedNode.sshUser }}@{{ selectedNode.sshHost }}:{{ selectedNode.sshPort }}
                 <span v-if="selectedNode.sshKeyAlgo">({{ selectedNode.sshKeyAlgo }})</span>
-                <span v-else class="badge">No SSH key</span>
+                <span v-else class="badge">{{ t('nodes.noSshKeyBadge') }}</span>
               </dd>
             </div>
             <div class="kv-row">
-              <dt>SSH public key</dt>
+              <dt>{{ t('nodes.sshPublicKey') }}</dt>
               <dd v-if="selectedNode.sshPublicKey" class="mono break-all">{{ selectedNode.sshPublicKey }}</dd>
-              <dd v-else class="muted">Not configured. Edit this node to assign a managed SSH key.</dd>
+              <dd v-else class="muted">{{ t('nodes.sshNotConfigured') }}</dd>
             </div>
             <div class="kv-row">
-              <dt>Announced DN42 CIDRs</dt>
+              <dt>{{ t('nodes.announcedCidrs') }}</dt>
               <dd class="mono">
                 {{ [...(selectedNode.dn42OwnNetsV4 || []), ...(selectedNode.dn42OwnNetsV6 || [])].join(', ') || '—' }}
               </dd>
             </div>
             <div class="kv-row">
-              <dt>Protected intranet CIDRs</dt>
+              <dt>{{ t('nodes.protectedCidrs') }}</dt>
               <dd class="mono">
-                {{ [...(selectedNode.intraNetsV4 || []), ...(selectedNode.intraNetsV6 || [])].join(', ') || 'None' }}
+                {{ [...(selectedNode.intraNetsV4 || []), ...(selectedNode.intraNetsV6 || [])].join(', ') || t('common.none') }}
               </dd>
             </div>
             <div class="kv-row">
-              <dt>RPKI RTR servers</dt>
+              <dt>{{ t('nodes.rpkiServers') }}</dt>
               <dd class="mono">
-                {{ (selectedNode.rpkiServers || []).join(', ') || 'System defaults' }}
+                {{ (selectedNode.rpkiServers || []).join(', ') || t('nodes.systemDefaults') }}
               </dd>
             </div>
           </template>
@@ -253,9 +253,9 @@
         <!-- 管理员专属: 节点操作系统、内核、Init System 与硬件规格信息 -->
         <div v-if="isAdmin" class="sys-profile">
           <div class="sys-profile-head">
-            <h3>Host system profile</h3>
+            <h3>{{ t('nodes.hostSystemProfile') }}</h3>
             <span v-if="selectedNode.systemInfo?.collectedAt" class="mono muted sys-time">
-              Probed {{ formatTime(selectedNode.systemInfo.collectedAt) }}
+              {{ t('nodes.probedAt', { time: formatTime(selectedNode.systemInfo.collectedAt) }) }}
             </span>
           </div>
 
@@ -263,12 +263,12 @@
             v-if="!selectedNode.systemInfo || (!selectedNode.systemInfo.osDistro && !selectedNode.systemInfo.kernelVersion)"
             class="notice"
           >
-            Host system information has not been collected yet. Click Test SSH above to probe distribution, kernel, init system, and hardware specs.
+            {{ t('nodes.hostNotProbed') }}
           </div>
 
           <dl v-else class="kv-list">
             <div class="kv-row">
-              <dt>OS distribution</dt>
+              <dt>{{ t('nodes.osDistribution') }}</dt>
               <dd>
                 <span>{{ selectedNode.systemInfo.osDistro || '-' }}</span>
                 <span v-if="selectedNode.systemInfo.architecture" class="mono muted arch-tag">
@@ -277,35 +277,35 @@
               </dd>
             </div>
             <div class="kv-row">
-              <dt>Kernel version</dt>
+              <dt>{{ t('nodes.kernelVersion') }}</dt>
               <dd class="mono">{{ selectedNode.systemInfo.kernelVersion || '-' }}</dd>
             </div>
             <div class="kv-row">
-              <dt>Init system</dt>
+              <dt>{{ t('nodes.initSystem') }}</dt>
               <dd class="init-row">
-                <span class="badge badge-signal">{{ selectedNode.systemInfo.initSystem || 'unknown' }}</span>
+                <span class="badge badge-signal">{{ selectedNode.systemInfo.initSystem || t('common.unknown') }}</span>
                 <span class="mono muted">
-                  BIRD service: {{ selectedNode.systemInfo.birdService || 'bird' }}
+                  {{ t('nodes.birdServiceLabel', { service: selectedNode.systemInfo.birdService || 'bird' }) }}
                 </span>
               </dd>
             </div>
             <div class="kv-row">
-              <dt>CPU</dt>
+              <dt>{{ t('nodes.cpu') }}</dt>
               <dd class="mono">
                 {{ formatCpu(selectedNode.systemInfo) }}
               </dd>
             </div>
             <div class="kv-row">
-              <dt>Memory / Root disk</dt>
+              <dt>{{ t('nodes.memoryRootDisk') }}</dt>
               <dd class="mono">
                 {{ formatMemoryDisk(selectedNode.systemInfo) }}
               </dd>
             </div>
             <div class="kv-row">
-              <dt>BIRD / WireGuard</dt>
+              <dt>{{ t('nodes.birdWireguard') }}</dt>
               <dd class="mono sub-lines">
-                <div>{{ selectedNode.systemInfo.birdVersion || 'BIRD version not detected' }}</div>
-                <div>{{ selectedNode.systemInfo.wgVersion || 'WireGuard tools not detected' }}</div>
+                <div>{{ selectedNode.systemInfo.birdVersion || t('nodes.birdNotDetected') }}</div>
+                <div>{{ selectedNode.systemInfo.wgVersion || t('nodes.wgNotDetected') }}</div>
               </dd>
             </div>
           </dl>
@@ -316,10 +316,10 @@
     <!-- 删除节点二次确认对话框 -->
     <ConfirmDialog
       v-model="deleteDialog.open"
-      :title="deleteDialog.node ? `Delete node ${deleteDialog.node.name}` : 'Delete node'"
-      :message="deleteDialog.node ? `Permanently delete edge node ${deleteDialog.node.name} (${deleteDialog.node.region}) and its local BIRD configuration mirror? Managed SSH keys remain stored in SSH Key Configuration.` : ''"
-      confirm-text="Delete node"
-      loading-text="Deleting..."
+      :title="deleteDialog.node ? t('nodes.deleteDialogTitle', { name: deleteDialog.node.name }) : t('nodes.deleteDialogDefaultTitle')"
+      :message="deleteDialog.node ? t('nodes.deleteDialogMessage', { name: deleteDialog.node.name, region: deleteDialog.node.region }) : ''"
+      :confirm-text="t('nodes.deleteConfirmText')"
+      :loading-text="t('common.deleting')"
       variant="danger"
       :loading="deleteDialog.loading"
       :error="deleteDialog.error"
@@ -331,6 +331,7 @@
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '../components/BaseDialog.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import NodeAddWizard from '../components/NodeAddWizard.vue'
@@ -338,6 +339,8 @@ import NodeFormPanel from '../components/NodeFormPanel.vue'
 import { nodesApi } from '../api/nodes.js'
 import { isAdmin } from '../utils/auth.js'
 import { pushToast } from '../utils/toast.js'
+
+const { t } = useI18n()
 
 const nodes = ref([])
 const loading = ref(false)
@@ -373,6 +376,13 @@ function statusBadgeClass(status) {
   return ''
 }
 
+function formatNodeStatus(status) {
+  if (status === 'online') return t('common.nodeStatus.online')
+  if (status === 'maintenance') return t('common.nodeStatus.maintenance')
+  if (status === 'offline') return t('common.nodeStatus.offline')
+  return status || ''
+}
+
 function formatTime(iso) {
   if (!iso) return '-'
   const d = new Date(iso)
@@ -392,8 +402,8 @@ function formatCpu(info) {
 function formatMemoryDisk(info) {
   const mem = Number(info?.memoryTotalMb || 0)
   const disk = Number(info?.diskTotalGb || 0)
-  const memStr = mem > 0 ? (mem >= 1024 ? `${(mem / 1024).toFixed(1)} GB RAM (${mem} MB)` : `${mem} MB RAM`) : 'RAM unknown'
-  const diskStr = disk > 0 ? `${disk} GB root disk` : 'Disk unknown'
+  const memStr = mem > 0 ? (mem >= 1024 ? `${(mem / 1024).toFixed(1)} GB RAM (${mem} MB)` : `${mem} MB RAM`) : t('nodes.ramUnknown')
+  const diskStr = disk > 0 ? t('nodes.rootDiskFormat', { disk }) : t('nodes.diskUnknown')
   return `${memStr} / ${diskStr}`
 }
 
@@ -405,7 +415,7 @@ async function loadNodes() {
     const res = await nodesApi.list()
     nodes.value = Array.isArray(res.data?.nodes) ? res.data.nodes : []
   } catch (err) {
-    errorMessage.value = err.message || 'Failed to load edge nodes'
+    errorMessage.value = err.message || t('nodes.loadFailed')
   } finally {
     loading.value = false
   }
@@ -418,7 +428,7 @@ async function inspectNode(nodeId) {
     const res = await nodesApi.getInfo(nodeId)
     selectedNode.value = res.data?.nodeInfo || null
   } catch (err) {
-    pushToast(err.message || 'Failed to load node details', 'error')
+    pushToast(err.message || t('nodes.loadDetailsFailed'), 'error')
   }
 }
 
@@ -463,7 +473,7 @@ async function openEditForm(nodeId) {
     editingNode.value = res.data?.nodeInfo || null
     formVisible.value = true
   } catch (err) {
-    pushToast(err.message || 'Failed to load node for editing', 'error')
+    pushToast(err.message || t('nodes.loadEditFailed'), 'error')
   }
 }
 
@@ -481,13 +491,13 @@ async function handleFormSaved(saveData) {
   if (targetId && (saveData?.birdSyncError || saveData?.birdSynced || selectedNode.value)) {
     await inspectNode(targetId)
     if (saveData?.birdSyncError) {
-      opTitle.value = 'BIRD 2 config sync failed (rolled back)'
+      opTitle.value = t('nodes.birdSyncFailedTitle')
       opOutput.value = saveData.birdSyncError
       opError.value = true
     } else if (saveData?.birdSynced) {
       const files = Array.isArray(saveData.updatedFiles) ? saveData.updatedFiles.join(', ') : ''
-      opTitle.value = 'BIRD 2 configuration synced'
-      opOutput.value = `Updated files: ${files || 'none'}\nPre-check: ${saveData.birdCheckOutput || 'passed'}`
+      opTitle.value = t('nodes.birdSyncedTitle')
+      opOutput.value = `${t('nodes.updatedFilesLine', { files: files || t('common.none') })}\n${t('nodes.preCheckLine', { output: saveData.birdCheckOutput || t('nodes.passed') })}`
       opError.value = false
     }
   }
@@ -516,12 +526,12 @@ async function runTestSsh(nodeId) {
       }
       await loadNodes()
     }
-    opTitle.value = 'SSH connectivity test passed'
+    opTitle.value = t('nodes.sshTestPassedTitle')
     opOutput.value = lines.join('\n')
-    pushToast('SSH connectivity verified', 'ok')
+    pushToast(t('nodes.sshVerifiedToast'), 'ok')
   } catch (err) {
-    opTitle.value = 'SSH connectivity test failed'
-    opOutput.value = err.message || 'SSH connection failed'
+    opTitle.value = t('nodes.sshTestFailedTitle')
+    opOutput.value = err.message || t('nodes.sshFailedFallback')
     opError.value = true
   } finally {
     testingSsh.value = false
@@ -536,14 +546,14 @@ async function runInitBird(nodeId) {
   try {
     const res = await nodesApi.initBird(nodeId, true)
     const d = res.data || {}
-    opTitle.value = 'BIRD 2 initialized'
-    opOutput.value = `Backup path: ${d.backupPath || 'none (fresh install)'}\nPre-check: ${d.birdCheckOutput || 'passed'}`
-    pushToast('BIRD 2 initialized', 'ok')
+    opTitle.value = t('nodes.birdInitializedTitle')
+    opOutput.value = `${t('nodes.backupPathLine', { path: d.backupPath || t('nodes.freshInstall') })}\n${t('nodes.preCheckLine', { output: d.birdCheckOutput || t('nodes.passed') })}`
+    pushToast(t('nodes.birdInitializedToast'), 'ok')
     await loadNodes()
     await inspectNode(nodeId)
   } catch (err) {
-    opTitle.value = 'BIRD 2 initialization failed (rolled back)'
-    opOutput.value = err.message || 'BIRD initialization failed'
+    opTitle.value = t('nodes.birdInitFailedTitle')
+    opOutput.value = err.message || t('nodes.birdInitFailedFallback')
     opError.value = true
   } finally {
     initializingBird.value = false
@@ -575,12 +585,12 @@ async function executeDeleteNode() {
     if (selectedNode.value?.id === target.id) {
       selectedNode.value = null
     }
-    pushToast('Node deleted', 'ok')
+    pushToast(t('nodes.nodeDeletedToast'), 'ok')
     await loadNodes()
     deleteDialog.loading = false
     resetDeleteDialog()
   } catch (err) {
-    deleteDialog.error = err.message || 'Failed to delete node'
+    deleteDialog.error = err.message || t('nodes.nodeDeleteFailed')
     deleteDialog.loading = false
   }
 }

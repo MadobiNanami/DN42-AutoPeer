@@ -4,12 +4,12 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h1>User Manager</h1>
+          <h1>{{ t('users.title') }}</h1>
           <p class="muted">
             {{
               siteState.smtpEnabled
-                ? 'View and manage all registered accounts, email verification status, roles, authentication origin, and bound DN42 ASNs.'
-                : 'View and manage all registered accounts, roles, authentication origin, and bound DN42 ASNs.'
+                ? t('users.subtitleSmtp')
+                : t('users.subtitleNoSmtp')
             }}
           </p>
         </div>
@@ -19,14 +19,14 @@
           :disabled="loading"
           @click="loadUsers"
         >
-          {{ loading ? 'Refreshing...' : 'Refresh' }}
+          {{ loading ? t('common.refreshing') : t('common.refresh') }}
         </button>
       </div>
 
       <!-- 搜索与角色筛选栏 -->
       <div class="filter-bar">
         <div class="field filter-search">
-          <label class="field-label" for="um-search">Search</label>
+          <label class="field-label" for="um-search">{{ t('users.search') }}</label>
           <input
             id="um-search"
             v-model.trim="searchQuery"
@@ -34,21 +34,21 @@
             class="input"
             :placeholder="
               siteState.smtpEnabled
-                ? 'Filter by username, email, ASN, or maintainer'
-                : 'Filter by username, ASN, or maintainer'
+                ? t('users.searchPlaceholderSmtp')
+                : t('users.searchPlaceholderNoSmtp')
             "
           />
         </div>
         <div class="field filter-role">
-          <label class="field-label" for="um-role">Role</label>
+          <label class="field-label" for="um-role">{{ t('common.role') }}</label>
           <select id="um-role" v-model="roleFilter" class="input">
-            <option value="">All roles</option>
-            <option value="admin">admin</option>
-            <option value="user">user</option>
+            <option value="">{{ t('users.allRoles') }}</option>
+            <option value="admin">{{ t('common.roles.admin') }}</option>
+            <option value="user">{{ t('common.roles.user') }}</option>
           </select>
         </div>
         <div class="filter-summary muted mono">
-          {{ filteredUsers.length }} / {{ users.length }} users
+          {{ t('users.countSummary', { filtered: filteredUsers.length, total: users.length }) }}
         </div>
       </div>
 
@@ -57,9 +57,9 @@
       </div>
 
       <div v-if="!loading && filteredUsers.length === 0" class="empty-state">
-        <p class="empty-title">No users match the current filter</p>
+        <p class="empty-title">{{ t('users.emptyTitle') }}</p>
         <p class="muted">
-          {{ users.length === 0 ? 'No user accounts exist yet.' : 'Try clearing the search query or role filter.' }}
+          {{ users.length === 0 ? t('users.emptyNoUsers') : t('users.emptyClearFilter') }}
         </p>
       </div>
 
@@ -67,16 +67,16 @@
         <table class="data-table">
           <thead>
             <tr>
-              <th>ID</th>
-              <th>Username</th>
-              <th v-if="siteState.smtpEnabled">Email</th>
-              <th v-if="siteState.smtpEnabled">Email Verified</th>
-              <th>Role</th>
-              <th>OAuth Provider</th>
-              <th>Creator</th>
-              <th>ASN / Maintainer / Verified By</th>
-              <th>Created At (UTC)</th>
-              <th>Actions</th>
+              <th>{{ t('users.colId') }}</th>
+              <th>{{ t('users.colUsername') }}</th>
+              <th v-if="siteState.smtpEnabled">{{ t('users.colEmail') }}</th>
+              <th v-if="siteState.smtpEnabled">{{ t('users.colEmailVerified') }}</th>
+              <th>{{ t('users.colRole') }}</th>
+              <th>{{ t('users.colOAuthProvider') }}</th>
+              <th>{{ t('users.colCreator') }}</th>
+              <th>{{ t('users.colAsns') }}</th>
+              <th>{{ t('users.colCreatedAt') }}</th>
+              <th>{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -84,17 +84,17 @@
               <td class="mono muted">#{{ u.id }}</td>
               <td class="mono strong-cell">
                 <span>{{ u.username }}</span>
-                <span v-if="isSelf(u)" class="badge self-tag">you</span>
+                <span v-if="isSelf(u)" class="badge self-tag">{{ t('users.youBadge') }}</span>
               </td>
               <td v-if="siteState.smtpEnabled" class="mono">{{ u.email || '—' }}</td>
               <td v-if="siteState.smtpEnabled">
                 <span class="badge" :class="u.emailVerified ? 'badge-ok' : 'badge-warn'">
-                  {{ u.emailVerified ? 'Verified' : 'Unverified' }}
+                  {{ u.emailVerified ? t('users.verified') : t('users.unverified') }}
                 </span>
               </td>
               <td>
                 <span class="badge" :class="u.role === 'admin' ? 'badge-signal' : ''">
-                  {{ u.role }}
+                  {{ formatRole(u.role) }}
                 </span>
               </td>
               <td class="mono">{{ u.oauthProvider || '—' }}</td>
@@ -117,14 +117,14 @@
                     class="btn btn-secondary btn-compact"
                     @click="openEditDialog(u)"
                   >
-                    Edit
+                    {{ t('common.edit') }}
                   </button>
                   <button
                     type="button"
                     class="btn btn-ghost-danger"
                     @click="openDeleteDialog(u)"
                   >
-                    Delete
+                    {{ t('common.delete') }}
                   </button>
                 </div>
               </td>
@@ -137,8 +137,8 @@
     <!-- 编辑用户弹出对话框 -->
     <BaseDialog
       v-model="editDialog.open"
-      :title="editDialog.user ? `Edit user: ${editDialog.user.username}` : 'Edit user'"
-      :subtitle="editDialog.user ? `User ID #${editDialog.user.id}` : ''"
+      :title="editDialog.user ? t('users.editDialogTitle', { username: editDialog.user.username }) : t('users.editDialogDefaultTitle')"
+      :subtitle="editDialog.user ? t('users.editDialogSubtitle', { id: editDialog.user.id }) : ''"
       max-width="520px"
       :persistent="editDialog.saving"
       @close="resetEditDialog"
@@ -149,7 +149,7 @@
         </div>
 
         <div class="field">
-          <label class="field-label" for="um-edit-username">Username</label>
+          <label class="field-label" for="um-edit-username">{{ t('users.colUsername') }}</label>
           <input
             id="um-edit-username"
             v-model.trim="editForm.username"
@@ -157,17 +157,17 @@
             class="input mono"
             minlength="3"
             maxlength="64"
-            placeholder="username"
+            :placeholder="t('users.usernamePlaceholder')"
             :disabled="editDialog.saving"
             required
           />
           <span class="field-hint">
-            3–64 characters: letters, digits, '_', '.', or '-', starting with a letter or digit.
+            {{ t('users.usernameHint') }}
           </span>
         </div>
 
         <div v-if="siteState.smtpEnabled" class="field">
-          <label class="field-label" for="um-edit-email">Email address</label>
+          <label class="field-label" for="um-edit-email">{{ t('users.emailAddress') }}</label>
           <input
             id="um-edit-email"
             v-model.trim="editForm.email"
@@ -177,21 +177,22 @@
             :disabled="editDialog.saving || isEditingSelf"
           />
           <span v-if="isEditingSelf" class="field-hint">
-            To change your own email address with verification code, use the
-            <router-link to="/account" @click="resetEditDialog">Account</router-link> page.
+            {{ t('users.editOwnEmailHintBefore') }}
+            <router-link to="/account" @click="resetEditDialog">{{ t('nav.account') }}</router-link>
+            {{ t('users.editOwnEmailHintAfter') }}
           </span>
         </div>
 
         <div class="field">
-          <label class="field-label" for="um-edit-role">Role</label>
+          <label class="field-label" for="um-edit-role">{{ t('common.role') }}</label>
           <select
             id="um-edit-role"
             v-model="editForm.role"
             class="input"
             :disabled="editDialog.saving"
           >
-            <option value="user">user</option>
-            <option value="admin">admin</option>
+            <option value="user">{{ t('common.roles.user') }}</option>
+            <option value="admin">{{ t('common.roles.admin') }}</option>
           </select>
         </div>
 
@@ -201,11 +202,11 @@
             type="checkbox"
             :disabled="editDialog.saving"
           />
-          <span>Email verified</span>
+          <span>{{ t('users.emailVerifiedCheckbox') }}</span>
         </label>
 
         <div v-if="isEditingSelf" class="field">
-          <label class="field-label" for="um-edit-old-pw">Current password (required if setting a new password)</label>
+          <label class="field-label" for="um-edit-old-pw">{{ t('users.currentPasswordSelf') }}</label>
           <input
             id="um-edit-old-pw"
             v-model="editForm.oldPassword"
@@ -217,28 +218,28 @@
         </div>
 
         <div class="field">
-          <label class="field-label" for="um-edit-new-pw">New password (optional)</label>
+          <label class="field-label" for="um-edit-new-pw">{{ t('users.newPasswordOptional') }}</label>
           <input
             id="um-edit-new-pw"
             v-model="editForm.newPassword"
             type="password"
             class="input"
             autocomplete="new-password"
-            placeholder="Leave blank to keep current password (min 8 chars)"
+            :placeholder="t('users.newPasswordPlaceholder')"
             minlength="8"
             :disabled="editDialog.saving"
           />
           <span class="field-hint">
-            Changing a user's password or role revokes all active tokens for that account.
+            {{ t('users.revokeTokensHint') }}
           </span>
         </div>
 
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" :disabled="editDialog.saving">
-            {{ editDialog.saving ? 'Saving...' : 'Save changes' }}
+            {{ editDialog.saving ? t('common.saving') : t('common.saveChanges') }}
           </button>
           <button type="button" class="btn btn-secondary" :disabled="editDialog.saving" @click="resetEditDialog">
-            Cancel
+            {{ t('common.cancel') }}
           </button>
         </div>
       </form>
@@ -247,14 +248,14 @@
     <!-- 删除用户二次确认对话框 -->
     <ConfirmDialog
       v-model="deleteDialog.open"
-      :title="deleteDialog.user ? `Delete user ${deleteDialog.user.username}` : 'Delete user'"
+      :title="deleteDialog.user ? t('users.deleteDialogTitle', { username: deleteDialog.user.username }) : t('users.deleteDialogDefaultTitle')"
       :message="
         deleteDialog.user
-          ? `Permanently delete user ${deleteDialog.user.username} (#${deleteDialog.user.id}), unbind all their DN42 ASNs, and remove all their peers? This action cannot be undone.`
+          ? t('users.deleteDialogMessage', { username: deleteDialog.user.username, id: deleteDialog.user.id })
           : ''
       "
-      confirm-text="Delete user"
-      loading-text="Deleting..."
+      :confirm-text="t('users.deleteConfirmText')"
+      :loading-text="t('common.deleting')"
       variant="danger"
       :loading="deleteDialog.loading"
       :confirm-disabled="isDeletingSelf && !deleteDialog.password"
@@ -263,7 +264,7 @@
       @cancel="resetDeleteDialog"
     >
       <div v-if="isDeletingSelf" class="field">
-        <label class="field-label" for="um-del-pw">Current password (required to delete your own account)</label>
+        <label class="field-label" for="um-del-pw">{{ t('users.deleteSelfPasswordLabel') }}</label>
         <input
           id="um-del-pw"
           v-model="deleteDialog.password"
@@ -281,6 +282,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import BaseDialog from '../components/BaseDialog.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -289,7 +291,14 @@ import { authState, clearSession, fetchCurrentUser } from '../utils/auth.js'
 import { siteState } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
 
+const { t } = useI18n()
 const router = useRouter()
+
+function formatRole(role) {
+  if (role === 'admin') return t('common.roles.admin')
+  if (role === 'user') return t('common.roles.user')
+  return role || ''
+}
 
 const users = ref([])
 const loading = ref(false)
@@ -368,10 +377,12 @@ function formatTime(iso) {
 function formatVerifiedBy(verifiedBy) {
   if (!verifiedBy) return '—'
   const map = {
-    kioubit_oauth: 'Kioubit OAuth',
-    registry_email: 'Registry Email',
-    registry_pgp: 'Registry PGP',
-    admin: 'Admin'
+    kioubit_oauth: t('users.verifiedBy.kioubitOAuth'),
+    registry_email: t('users.verifiedBy.registryEmail'),
+    email: t('users.verifiedBy.registryEmail'),
+    registry_pgp: t('users.verifiedBy.registryPgp'),
+    pgp: t('users.verifiedBy.registryPgp'),
+    admin: t('users.verifiedBy.admin')
   }
   return map[verifiedBy] || verifiedBy
 }
@@ -383,7 +394,7 @@ async function loadUsers() {
     const res = await userApi.list()
     users.value = Array.isArray(res.data?.users) ? res.data.users : []
   } catch (err) {
-    errorMessage.value = err.message || 'Failed to load user list'
+    errorMessage.value = err.message || t('users.loadFailed')
   } finally {
     loading.value = false
   }
@@ -421,7 +432,7 @@ async function submitEditUser() {
 
   if (editForm.username && editForm.username !== target.username) {
     if (/^as/i.test(editForm.username)) {
-      editDialog.error = "Username cannot start with 'AS'."
+      editDialog.error = t('users.usernameNoAsPrefix')
       return
     }
     payload.username = editForm.username
@@ -441,7 +452,7 @@ async function submitEditUser() {
   }
   if (editForm.newPassword) {
     if (isEditingSelf.value && !editForm.oldPassword) {
-      editDialog.error = 'Current password is required to change your own password.'
+      editDialog.error = t('users.selfPasswordRequired')
       return
     }
     payload.newPassword = editForm.newPassword
@@ -452,7 +463,7 @@ async function submitEditUser() {
   }
 
   if (!hasChanges) {
-    editDialog.error = 'No changes to save.'
+    editDialog.error = t('users.noChanges')
     return
   }
 
@@ -465,17 +476,17 @@ async function submitEditUser() {
     resetEditDialog()
     if (selfTokenRevoked) {
       clearSession()
-      pushToast('Your credentials or role changed. Please sign in again.', 'ok', 4500)
+      pushToast(t('users.selfRevokedToast'), 'ok', 4500)
       await router.replace('/login')
       return
     }
-    pushToast(`Updated user ${payload.username || target.username}`, 'ok')
+    pushToast(t('users.updatedToast', { username: payload.username || target.username }), 'ok')
     await loadUsers()
     if (isSelf(target)) {
       await fetchCurrentUser()
     }
   } catch (err) {
-    editDialog.error = err.message || 'Failed to update user'
+    editDialog.error = err.message || t('users.updateFailed')
     editDialog.saving = false
   }
 }
@@ -513,14 +524,14 @@ async function executeDeleteUser() {
     resetDeleteDialog()
     if (deletedSelf) {
       clearSession()
-      pushToast('Account deleted', 'info', 4500)
+      pushToast(t('users.accountDeletedToast'), 'info', 4500)
       await router.replace('/login')
       return
     }
-    pushToast(`Deleted user ${target.username}`, 'ok')
+    pushToast(t('users.deletedToast', { username: target.username }), 'ok')
     await loadUsers()
   } catch (err) {
-    deleteDialog.error = err.message || 'Failed to delete user'
+    deleteDialog.error = err.message || t('users.deleteFailed')
     deleteDialog.loading = false
   }
 }

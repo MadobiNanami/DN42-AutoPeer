@@ -2,7 +2,7 @@
 <template>
   <div class="wizard-root">
     <!-- 顶部三步进度条 -->
-    <ol class="wizard-steps" aria-label="Add node steps">
+    <ol class="wizard-steps" :aria-label="t('nodes.wizard.stepsAria')">
       <li
         v-for="item in stepItems"
         :key="item.num"
@@ -24,10 +24,10 @@
     <!-- Step 1: Node identity and SSH -->
     <form v-if="currentStep === 1" class="wizard-form" @submit.prevent="handleStep1Next">
       <div class="group-block">
-        <h3>Node identity and SSH</h3>
+        <h3>{{ t('nodes.form.identityAndSsh') }}</h3>
         <div class="grid-2">
           <div class="field">
-            <label class="field-label" for="nw-name">Node name</label>
+            <label class="field-label" for="nw-name">{{ t('nodes.form.nodeName') }}</label>
             <input
               id="nw-name"
               v-model.trim="form.name"
@@ -37,7 +37,7 @@
             />
           </div>
           <div class="field">
-            <label class="field-label" for="nw-region">Region code</label>
+            <label class="field-label" for="nw-region">{{ t('nodes.form.regionCode') }}</label>
             <input
               id="nw-region"
               v-model.trim="form.region"
@@ -50,7 +50,7 @@
 
         <div class="grid-3">
           <div class="field">
-            <label class="field-label" for="nw-ssh-host">SSH host</label>
+            <label class="field-label" for="nw-ssh-host">{{ t('nodes.form.sshHost') }}</label>
             <input
               id="nw-ssh-host"
               v-model.trim="form.sshHost"
@@ -60,7 +60,7 @@
             />
           </div>
           <div class="field">
-            <label class="field-label" for="nw-ssh-port">SSH port</label>
+            <label class="field-label" for="nw-ssh-port">{{ t('nodes.form.sshPort') }}</label>
             <input
               id="nw-ssh-port"
               v-model.number="form.sshPort"
@@ -72,7 +72,7 @@
             />
           </div>
           <div class="field">
-            <label class="field-label" for="nw-ssh-user">SSH user</label>
+            <label class="field-label" for="nw-ssh-user">{{ t('nodes.form.sshUser') }}</label>
             <input
               id="nw-ssh-user"
               v-model.trim="form.sshUser"
@@ -84,16 +84,16 @@
         </div>
 
         <div class="field">
-          <label class="field-label" for="nw-ssh-key">Managed SSH key</label>
+          <label class="field-label" for="nw-ssh-key">{{ t('nodes.form.managedSshKey') }}</label>
           <select id="nw-ssh-key" v-model="form.sshKeyId" class="input mono" required>
-            <option value="">Select a managed SSH key</option>
+            <option value="">{{ t('nodes.form.selectManagedSshKey') }}</option>
             <option v-for="k in managedKeys" :key="k.sshKeyId" :value="k.sshKeyId">
               {{ formatKeyOption(k) }}
             </option>
           </select>
           <span class="field-hint">
-            Need a new key? Create or import one in
-            <router-link to="/ssh-keys" @click="$emit('cancel')">SSH Key Configuration</router-link>.
+            {{ t('nodes.form.needNewKeyHintBefore') }}
+            <router-link to="/ssh-keys" @click="$emit('cancel')">{{ t('nav.sshKeys') }}</router-link>.
           </span>
         </div>
 
@@ -105,7 +105,7 @@
               class="btn btn-secondary btn-compact"
               @click="copyPublicKey(selectedKeyObj.publicKey)"
             >
-              Copy public key
+              {{ t('nodes.form.copyPublicKey') }}
             </button>
           </div>
           <code class="mono pubkey-text">{{ selectedKeyObj.publicKey }}</code>
@@ -114,10 +114,10 @@
 
       <div class="wizard-actions">
         <button type="button" class="btn btn-secondary" :disabled="probingSsh" @click="$emit('cancel')">
-          Cancel
+          {{ t('common.cancel') }}
         </button>
         <button type="submit" class="btn btn-primary" :disabled="probingSsh">
-          {{ probingSsh ? 'Testing SSH...' : 'Next' }}
+          {{ probingSsh ? t('nodes.testingSsh') : t('common.next') }}
         </button>
       </div>
     </form>
@@ -126,7 +126,7 @@
     <form v-else-if="currentStep === 2" class="wizard-form" @submit.prevent="handleStep2Next">
       <div v-if="sshProbeResult" class="notice notice-ok ssh-banner">
         <div class="ssh-banner-main">
-          <strong>SSH reachable</strong>
+          <strong>{{ t('nodes.wizard.sshReachable') }}</strong>
           <span class="mono">({{ sshProbeResult.latencyMs }} ms)</span>
           <span v-if="sshProbeResult.systemInfo?.osDistro">
             · {{ sshProbeResult.systemInfo.osDistro }}
@@ -136,8 +136,8 @@
           </span>
         </div>
         <div class="mono muted ssh-banner-sub">
-          BIRD: {{ sshProbeResult.birdVersion || 'not detected' }} · WireGuard:
-          {{ sshProbeResult.wgInstalled ? 'installed' : 'not detected' }}
+          BIRD: {{ sshProbeResult.birdVersion || t('common.notDetected') }} · WireGuard:
+          {{ sshProbeResult.wgInstalled ? t('common.installed') : t('common.notDetected') }}
         </div>
       </div>
 
@@ -145,11 +145,11 @@
       <div class="import-box">
         <div class="import-box-head">
           <div>
-            <span class="field-label">Import from existing BIRD &amp; WireGuard configuration</span>
+            <span class="field-label">{{ t('nodes.wizard.importTitle') }}</span>
             <span class="field-hint">
-              Probe <span class="mono">/etc/bird</span> and <span class="mono">/etc/wireguard</span> to auto-fill template keys, WireGuard keypair, and detect existing DN42 peers automatically.
+              {{ t('nodes.wizard.importHintBefore') }} <span class="mono">/etc/bird</span> {{ t('nodes.wizard.importHintMid') }} <span class="mono">/etc/wireguard</span> {{ t('nodes.wizard.importHintAfter') }}
               <br>
-              <strong>Note: Only if this node was previously managed by THIS AUTOPEER CONTROLLER will the peers be imported successfully. Otherwise, the import may fail due to mismatched DN42 ASN or WireGuard keys.</strong>
+              <strong>{{ t('nodes.wizard.importWarning') }}</strong>
             </span>
           </div>
           <button
@@ -158,7 +158,7 @@
             :disabled="probingBird"
             @click="handleImportBirdConfig"
           >
-            {{ probingBird ? 'Probing...' : 'Import' }}
+            {{ probingBird ? t('nodes.wizard.probing') : t('nodes.wizard.importButton') }}
           </button>
         </div>
 
@@ -173,9 +173,9 @@
         <!-- 若探测到已有 DN42 Peer, 向用户确认是否一并导入 -->
         <div v-if="detectedPeers.length > 0" class="peer-confirm-box">
           <div class="peer-confirm-head">
-            <strong>Detected {{ detectedPeers.length }} existing DN42 peer(s)</strong>
+            <strong>{{ t('nodes.wizard.detectedPeersTitle', { count: detectedPeers.length }) }}</strong>
             <span class="field-hint">
-              Choose whether to import these existing peers into AutoPeer when initializing the node.
+              {{ t('nodes.wizard.detectedPeersHint') }}
             </span>
           </div>
 
@@ -193,11 +193,11 @@
           <div class="choice-row">
             <label class="choice-option">
               <input v-model="importExistingPeers" type="radio" :value="true" />
-              <span>Yes, import detected peers during initialization</span>
+              <span>{{ t('nodes.wizard.importPeersYes') }}</span>
             </label>
             <label class="choice-option">
               <input v-model="importExistingPeers" type="radio" :value="false" />
-              <span>No, skip importing peers</span>
+              <span>{{ t('nodes.wizard.importPeersNo') }}</span>
             </label>
           </div>
         </div>
@@ -205,110 +205,110 @@
 
       <!-- DN42 路由与地址配置 -->
       <div class="group-block">
-        <h3>DN42 routing and addresses</h3>
+        <h3>{{ t('nodes.form.dn42RoutingAndAddresses') }}</h3>
         <div class="grid-3">
           <div class="field">
-            <label class="field-label" for="nw-asn">Node DN42 ASN</label>
+            <label class="field-label" for="nw-asn">{{ t('nodes.form.nodeDn42Asn') }}</label>
             <input id="nw-asn" v-model.trim="form.dn42Asn" class="input mono" placeholder="AS4242421234" required />
           </div>
           <div class="field">
-            <label class="field-label" for="nw-router-id">BIRD router ID (optional)</label>
-            <input id="nw-router-id" v-model.trim="form.routerId" class="input mono" placeholder="Defaults to DN42 IPv4" />
+            <label class="field-label" for="nw-router-id">{{ t('nodes.form.birdRouterIdOptional') }}</label>
+            <input id="nw-router-id" v-model.trim="form.routerId" class="input mono" :placeholder="t('nodes.form.defaultsToDn42Ipv4')" />
           </div>
           <div class="field">
-            <label class="field-label" for="nw-ll">Link-Local IPv6</label>
+            <label class="field-label" for="nw-ll">{{ t('nodes.form.linkLocalIpv6') }}</label>
             <input id="nw-ll" v-model.trim="form.localLinkLocal" class="input mono" placeholder="fe80::1" required />
           </div>
         </div>
 
         <div class="grid-2">
           <div class="field">
-            <label class="field-label" for="nw-dn42-v4">Local DN42 IPv4</label>
+            <label class="field-label" for="nw-dn42-v4">{{ t('nodes.form.localDn42Ipv4') }}</label>
             <input id="nw-dn42-v4" v-model.trim="form.localDn42Ipv4" class="input mono" placeholder="172.22.100.1" required />
           </div>
           <div class="field">
-            <label class="field-label" for="nw-dn42-v6">Local DN42 IPv6</label>
+            <label class="field-label" for="nw-dn42-v6">{{ t('nodes.form.localDn42Ipv6') }}</label>
             <input id="nw-dn42-v6" v-model.trim="form.localDn42Ipv6" class="input mono" placeholder="fd42:4242:1234::1" required />
           </div>
         </div>
 
         <div class="field">
-          <label class="field-label" for="nw-pub-default">Default Public Address (optional)</label>
+          <label class="field-label" for="nw-pub-default">{{ t('nodes.form.defaultPublicAddressOptional') }}</label>
           <input
             id="nw-pub-default"
             v-model.trim="form.defaultPublicAddress"
             class="input mono"
-            placeholder="edge.example.dn42 (dual-stack domain or IP)"
+            :placeholder="t('nodes.form.defaultPublicAddressPlaceholder')"
           />
           <span class="field-hint">
-            Preferred dual-stack domain or address used in generated WireGuard peer endpoints.
+            {{ t('nodes.form.defaultPublicAddressHint') }}
           </span>
         </div>
 
         <div class="grid-2">
           <div class="field">
-            <label class="field-label" for="nw-pub-v4">Public IPv4 Address (optional)</label>
-            <input id="nw-pub-v4" v-model.trim="form.publicIpv4" class="input mono" placeholder="203.0.113.10 or v4.edge.example.dn42" />
+            <label class="field-label" for="nw-pub-v4">{{ t('nodes.form.publicIpv4Optional') }}</label>
+            <input id="nw-pub-v4" v-model.trim="form.publicIpv4" class="input mono" :placeholder="t('nodes.form.publicIpv4Placeholder')" />
           </div>
           <div class="field">
-            <label class="field-label" for="nw-pub-v6">Public IPv6 Address (optional)</label>
-            <input id="nw-pub-v6" v-model.trim="form.publicIpv6" class="input mono" placeholder="2001:db8::10 or v6.edge.example.dn42" />
+            <label class="field-label" for="nw-pub-v6">{{ t('nodes.form.publicIpv6Optional') }}</label>
+            <input id="nw-pub-v6" v-model.trim="form.publicIpv6" class="input mono" :placeholder="t('nodes.form.publicIpv6Placeholder')" />
           </div>
         </div>
 
         <div class="grid-2">
           <div class="field">
-            <label class="field-label" for="nw-own-v4">Announced DN42 IPv4 CIDRs (comma separated)</label>
+            <label class="field-label" for="nw-own-v4">{{ t('nodes.form.announcedIpv4') }}</label>
             <input id="nw-own-v4" v-model.trim="form.dn42OwnNetsV4Text" class="input mono" placeholder="172.22.100.0/24" />
           </div>
           <div class="field">
-            <label class="field-label" for="nw-own-v6">Announced DN42 IPv6 CIDRs (comma separated)</label>
+            <label class="field-label" for="nw-own-v6">{{ t('nodes.form.announcedIpv6') }}</label>
             <input id="nw-own-v6" v-model.trim="form.dn42OwnNetsV6Text" class="input mono" placeholder="fd42:4242:1234::/48" />
           </div>
         </div>
 
         <div class="grid-2">
           <div class="field">
-            <label class="field-label" for="nw-intra-v4">Protected intranet IPv4 CIDRs (optional)</label>
+            <label class="field-label" for="nw-intra-v4">{{ t('nodes.form.intranetIpv4') }}</label>
             <input id="nw-intra-v4" v-model.trim="form.intraNetsV4Text" class="input mono" placeholder="192.168.0.0/16, 10.10.0.0/16" />
           </div>
           <div class="field">
-            <label class="field-label" for="nw-intra-v6">Protected intranet IPv6 CIDRs (optional)</label>
+            <label class="field-label" for="nw-intra-v6">{{ t('nodes.form.intranetIpv6') }}</label>
             <input id="nw-intra-v6" v-model.trim="form.intraNetsV6Text" class="input mono" placeholder="fd10:1234::/48" />
           </div>
         </div>
 
         <div class="field">
-          <label class="field-label" for="nw-rpki">RPKI RTR servers (optional, comma separated host:port)</label>
+          <label class="field-label" for="nw-rpki">{{ t('nodes.form.rpkiOptional') }}</label>
           <input id="nw-rpki" v-model.trim="form.rpkiServersText" class="input mono" placeholder="rpki1.dn42.us:8082, rpki2.dn42.us:8082" />
         </div>
       </div>
 
       <!-- WireGuard 与容量配置 -->
       <div class="group-block">
-        <h3>WireGuard and capacity</h3>
+        <h3>{{ t('nodes.form.wgAndCapacity') }}</h3>
         <div class="grid-2">
           <div class="field">
-            <label class="field-label" for="nw-wg-pub">Node WireGuard public key</label>
-            <input id="nw-wg-pub" v-model.trim="form.wgPubKey" class="input mono" placeholder="44-char base64 public key" required />
+            <label class="field-label" for="nw-wg-pub">{{ t('nodes.form.wgPubKey') }}</label>
+            <input id="nw-wg-pub" v-model.trim="form.wgPubKey" class="input mono" :placeholder="t('nodes.form.wgPubKeyPlaceholder')" required />
           </div>
           <div class="field">
-            <label class="field-label" for="nw-wg-priv">Node WireGuard private key</label>
-            <input id="nw-wg-priv" v-model.trim="form.wgPrivKey" type="password" class="input mono" placeholder="44-char base64 private key" required />
+            <label class="field-label" for="nw-wg-priv">{{ t('nodes.form.wgPrivKey') }}</label>
+            <input id="nw-wg-priv" v-model.trim="form.wgPrivKey" type="password" class="input mono" :placeholder="t('nodes.form.wgPrivKeyPlaceholder')" required />
           </div>
         </div>
 
         <div class="grid-3">
           <div class="field">
-            <label class="field-label" for="nw-port-start">WG port start</label>
+            <label class="field-label" for="nw-port-start">{{ t('nodes.form.wgPortStart') }}</label>
             <input id="nw-port-start" v-model.number="form.portRangeStart" type="number" min="1024" max="65535" class="input mono" required />
           </div>
           <div class="field">
-            <label class="field-label" for="nw-port-end">WG port end</label>
+            <label class="field-label" for="nw-port-end">{{ t('nodes.form.wgPortEnd') }}</label>
             <input id="nw-port-end" v-model.number="form.portRangeEnd" type="number" min="1024" max="65535" class="input mono" required />
           </div>
           <div class="field">
-            <label class="field-label" for="nw-max-peers">Max peers</label>
+            <label class="field-label" for="nw-max-peers">{{ t('nodes.form.maxPeers') }}</label>
             <input id="nw-max-peers" v-model.number="form.maxPeers" type="number" min="1" max="10000" class="input mono" required />
           </div>
         </div>
@@ -316,10 +316,10 @@
 
       <div class="wizard-actions">
         <button type="button" class="btn btn-secondary" :disabled="probingBird" @click="goBackToStep1">
-          Back
+          {{ t('common.back') }}
         </button>
         <button type="submit" class="btn btn-primary" :disabled="probingBird">
-          Next
+          {{ t('common.next') }}
         </button>
       </div>
     </form>
@@ -328,7 +328,7 @@
     <div v-else class="wizard-form">
       <div class="group-block">
         <div class="step3-head">
-          <h3>Configuration directory inspection</h3>
+          <h3>{{ t('nodes.wizard.dirInspectionTitle') }}</h3>
           <button
             v-if="!initialized"
             type="button"
@@ -336,12 +336,12 @@
             :disabled="probingDirs || initializing"
             @click="probeConfigDirectories"
           >
-            {{ probingDirs ? 'Scanning...' : 'Re-scan directories' }}
+            {{ probingDirs ? t('nodes.wizard.scanning') : t('nodes.wizard.rescanDirs') }}
           </button>
         </div>
 
         <div v-if="probingDirs" class="notice">
-          Inspecting <span class="mono">/etc/bird</span> and <span class="mono">/etc/wireguard</span> on remote node...
+          {{ t('nodes.wizard.inspectingDirsBefore') }} <span class="mono">/etc/bird</span> {{ t('nodes.wizard.inspectingDirsMid') }} <span class="mono">/etc/wireguard</span> {{ t('nodes.wizard.inspectingDirsAfter') }}
         </div>
 
         <template v-else-if="dirsProbe">
@@ -350,96 +350,96 @@
               <div class="dir-card-head">
                 <span class="mono strong-text">{{ dirsProbe.bird.path }}</span>
                 <span class="badge" :class="dirsProbe.bird.nonEmpty ? 'badge-warn' : 'badge-ok'">
-                  {{ dirsProbe.bird.nonEmpty ? `Non-empty (${dirsProbe.bird.fileCount} items)` : 'Empty' }}
+                  {{ dirsProbe.bird.nonEmpty ? t('nodes.wizard.nonEmptyBadge', { count: dirsProbe.bird.fileCount }) : t('nodes.wizard.emptyBadge') }}
                 </span>
               </div>
               <div v-if="dirsProbe.bird.nonEmpty" class="mono muted dir-files">
                 {{ dirsProbe.bird.sampleFiles.join(', ') }}
               </div>
-              <div v-else class="field-hint">No existing files found in BIRD directory.</div>
+              <div v-else class="field-hint">{{ t('nodes.wizard.noBirdFiles') }}</div>
             </div>
 
             <div class="dir-card">
               <div class="dir-card-head">
                 <span class="mono strong-text">{{ dirsProbe.wireguard.path }}</span>
                 <span class="badge" :class="dirsProbe.wireguard.nonEmpty ? 'badge-warn' : 'badge-ok'">
-                  {{ dirsProbe.wireguard.nonEmpty ? `Non-empty (${dirsProbe.wireguard.fileCount} items)` : 'Empty' }}
+                  {{ dirsProbe.wireguard.nonEmpty ? t('nodes.wizard.nonEmptyBadge', { count: dirsProbe.wireguard.fileCount }) : t('nodes.wizard.emptyBadge') }}
                 </span>
               </div>
               <div v-if="dirsProbe.wireguard.nonEmpty" class="mono muted dir-files">
                 {{ dirsProbe.wireguard.sampleFiles.join(', ') }}
               </div>
-              <div v-else class="field-hint">No existing files found in WireGuard directory.</div>
+              <div v-else class="field-hint">{{ t('nodes.wizard.noWgFiles') }}</div>
             </div>
           </div>
 
           <!-- 目录非空时询问是否备份至 /etc/{name}.bak -->
           <div v-if="dirsProbe.hasExisting" class="backup-confirm-box">
             <div class="backup-confirm-head">
-              <strong>Existing configuration files detected</strong>
+              <strong>{{ t('nodes.wizard.existingFilesDetected') }}</strong>
               <span class="field-hint">
-                Do you want to back up existing non-empty directories to
+                {{ t('nodes.wizard.backupQuestionBefore') }}
                 <span class="mono">{{ backupTargetList }}</span>
-                before initializing?
+                {{ t('nodes.wizard.backupQuestionAfter') }}
               </span>
             </div>
             <div class="choice-row">
               <label class="choice-option">
                 <input v-model="backupExistingConfig" type="radio" :value="true" :disabled="initializing || initialized" />
-                <span>Yes, back up to <span class="mono">{{ backupTargetList }}</span></span>
+                <span>{{ t('nodes.wizard.backupYesBefore') }} <span class="mono">{{ backupTargetList }}</span></span>
               </label>
               <label class="choice-option">
                 <input v-model="backupExistingConfig" type="radio" :value="false" :disabled="initializing || initialized" />
-                <span>No, do not create backup</span>
+                <span>{{ t('nodes.wizard.backupNo') }}</span>
               </label>
             </div>
           </div>
 
           <div v-else class="notice notice-ok">
-            Both <span class="mono">/etc/bird</span> and <span class="mono">/etc/wireguard</span> are empty. Ready for a clean initialization.
+            {{ t('nodes.wizard.cleanInitNoticeBefore') }} <span class="mono">/etc/bird</span> {{ t('nodes.wizard.cleanInitNoticeMid') }} <span class="mono">/etc/wireguard</span> {{ t('nodes.wizard.cleanInitNoticeAfter') }}
           </div>
         </template>
       </div>
 
       <!-- 初始化前确认摘要 (含 Peer 导入确认状态) -->
       <div class="group-block">
-        <h3>Initialization summary</h3>
+        <h3>{{ t('nodes.wizard.initSummaryTitle') }}</h3>
         <dl class="summary-list">
           <div class="summary-row">
-            <dt>Node / Region</dt>
+            <dt>{{ t('nodes.wizard.summaryNodeRegion') }}</dt>
             <dd class="mono">{{ form.name }} ({{ form.region }})</dd>
           </div>
           <div class="summary-row">
-            <dt>SSH target</dt>
+            <dt>{{ t('nodes.sshTarget') }}</dt>
             <dd class="mono">{{ form.sshUser }}@{{ form.sshHost }}:{{ form.sshPort }}</dd>
           </div>
           <div class="summary-row">
-            <dt>DN42 ASN / Router ID</dt>
+            <dt>{{ t('nodes.asnRouterId') }}</dt>
             <dd class="mono">{{ displayAsn }} / {{ form.routerId || form.localDn42Ipv4 }}</dd>
           </div>
           <div class="summary-row">
-            <dt>Local DN42 IPs</dt>
+            <dt>{{ t('nodes.wizard.summaryLocalIps') }}</dt>
             <dd class="mono">{{ form.localDn42Ipv4 }} , {{ form.localDn42Ipv6 }} , {{ form.localLinkLocal }}</dd>
           </div>
           <div class="summary-row">
-            <dt>WireGuard port pool</dt>
-            <dd class="mono">{{ form.portRangeStart }} – {{ form.portRangeEnd }} (max {{ form.maxPeers }} peers)</dd>
+            <dt>{{ t('nodes.wgPortPool') }}</dt>
+            <dd class="mono">{{ t('nodes.wizard.summaryPortPoolMax', { start: form.portRangeStart, end: form.portRangeEnd, max: form.maxPeers }) }}</dd>
           </div>
           <div class="summary-row">
-            <dt>Backup existing config</dt>
+            <dt>{{ t('nodes.wizard.summaryBackupConfig') }}</dt>
             <dd>
               <span class="badge" :class="backupExistingConfig ? 'badge-signal' : ''">
-                {{ backupExistingConfig ? `Enabled (${backupTargetList || '/etc/{name}.bak'})` : 'Disabled' }}
+                {{ backupExistingConfig ? t('nodes.wizard.backupEnabled', { targets: backupTargetList || '/etc/{name}.bak' }) : t('nodes.wizard.backupDisabled') }}
               </span>
             </dd>
           </div>
           <div v-if="detectedPeers.length > 0" class="summary-row">
-            <dt>Import detected DN42 peers</dt>
+            <dt>{{ t('nodes.wizard.summaryImportPeers') }}</dt>
             <dd class="peer-toggle-inline">
               <label class="check-row">
                 <input v-model="importExistingPeers" type="checkbox" :disabled="initializing || initialized" />
                 <span>
-                  {{ importExistingPeers ? `Yes (${detectedPeers.length} peer(s) will be imported)` : 'No (skip peer import)' }}
+                  {{ importExistingPeers ? t('nodes.wizard.summaryImportYes', { count: detectedPeers.length }) : t('nodes.wizard.summaryImportNo') }}
                 </span>
               </label>
             </dd>
@@ -449,17 +449,17 @@
 
       <!-- 初始化完成结果回显 -->
       <div v-if="initResult" class="notice notice-ok">
-        <div class="result-title">Node initialized successfully</div>
+        <div class="result-title">{{ t('nodes.wizard.initSuccessTitle') }}</div>
         <div v-if="initResult.birdBackupPath || initResult.wgBackupPath" class="mono result-line">
-          Backups created:
+          {{ t('nodes.wizard.backupsCreated') }}
           {{ [initResult.birdBackupPath, initResult.wgBackupPath].filter(Boolean).join(', ') }}
         </div>
         <div v-if="initResult.importedPeersCount > 0 || initResult.skippedPeersCount > 0" class="mono result-line">
-          DN42 peers imported: {{ initResult.importedPeersCount }}
-          <span v-if="initResult.skippedPeersCount > 0"> (skipped: {{ initResult.skippedPeersCount }})</span>
+          {{ t('nodes.wizard.peersImported', { count: initResult.importedPeersCount }) }}
+          <span v-if="initResult.skippedPeersCount > 0"> {{ t('nodes.wizard.peersSkipped', { count: initResult.skippedPeersCount }) }}</span>
         </div>
         <div v-if="initResult.peerImportWarning" class="result-line">
-          Warning: {{ initResult.peerImportWarning }}
+          {{ t('nodes.wizard.warningPrefix', { msg: initResult.peerImportWarning }) }}
         </div>
         <pre v-if="initResult.birdCheckOutput" class="mono result-pre">{{ initResult.birdCheckOutput }}</pre>
       </div>
@@ -472,7 +472,7 @@
           :disabled="initializing"
           @click="goBackToStep2"
         >
-          Back
+          {{ t('common.back') }}
         </button>
         <button
           v-if="!initialized"
@@ -481,7 +481,7 @@
           :disabled="probingDirs || initializing"
           @click="handleInitialize"
         >
-          {{ initializing ? 'Initializing...' : 'Initialize' }}
+          {{ initializing ? t('nodes.wizard.initializing') : t('nodes.wizard.initializeButton') }}
         </button>
         <button
           v-else
@@ -489,7 +489,7 @@
           class="btn btn-primary"
           @click="handleFinish"
         >
-          Finish
+          {{ t('common.finish') }}
         </button>
       </div>
     </div>
@@ -498,17 +498,19 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { nodesApi } from '../api/nodes.js'
 import { sshKeyApi } from '../api/utils.js'
 import { pushToast } from '../utils/toast.js'
 
+const { t } = useI18n()
 const emit = defineEmits(['finished', 'cancel', 'node-created'])
 
-const stepItems = [
-  { num: 1, label: 'Node identity & SSH' },
-  { num: 2, label: 'DN42 routing & WireGuard' },
-  { num: 3, label: 'Initialize node' }
-]
+const stepItems = computed(() => [
+  { num: 1, label: t('nodes.wizard.step1') },
+  { num: 2, label: t('nodes.wizard.step2') },
+  { num: 3, label: t('nodes.wizard.step3') }
+])
 
 const currentStep = ref(1)
 const errorMessage = ref('')
@@ -585,7 +587,7 @@ onMounted(async () => {
     const res = await sshKeyApi.list()
     managedKeys.value = Array.isArray(res.data?.keys) ? res.data.keys : []
   } catch (err) {
-    errorMessage.value = err.message || 'Failed to load managed SSH keys'
+    errorMessage.value = err.message || t('sshKeys.loadFailed')
   }
 })
 
@@ -604,9 +606,9 @@ function splitCSV(text) {
 async function copyPublicKey(text) {
   try {
     await navigator.clipboard.writeText(text)
-    pushToast('Public key copied', 'info')
+    pushToast(t('nodes.form.publicKeyCopied'), 'info')
   } catch {
-    pushToast('Unable to access clipboard', 'error')
+    pushToast(t('common.clipboardError'), 'error')
   }
 }
 
@@ -623,17 +625,17 @@ function sshCredentialsPayload() {
 async function handleStep1Next() {
   errorMessage.value = ''
   if (!form.sshKeyId) {
-    errorMessage.value = 'Select a managed SSH key before testing connectivity.'
+    errorMessage.value = t('nodes.wizard.selectSshKeyError')
     return
   }
   probingSsh.value = true
   try {
     const res = await nodesApi.probeSsh(sshCredentialsPayload())
     sshProbeResult.value = res.data || { reachable: true }
-    pushToast('SSH connectivity verified', 'ok')
+    pushToast(t('nodes.sshVerifiedToast'), 'ok')
     currentStep.value = 2
   } catch (err) {
-    errorMessage.value = err.message || 'Node is not reachable via SSH'
+    errorMessage.value = err.message || t('nodes.wizard.sshUnreachable')
   } finally {
     probingSsh.value = false
   }
@@ -704,21 +706,24 @@ async function handleImportBirdConfig() {
 
     if (data.templateMatched && filled.length > 0) {
       importNoticeType.value = 'ok'
-      importNotice.value = `Imported BIRD template config (${filled.join(', ')}) from ${(data.matchedFiles || []).join(', ')}.`
-      pushToast(`Imported ${filled.length} BIRD field(s)`, 'ok')
+      importNotice.value = t('nodes.wizard.birdImportedFull', {
+        fields: filled.join(', '),
+        files: (data.matchedFiles || []).join(', ')
+      })
+      pushToast(t('nodes.wizard.birdImportedToast', { count: filled.length }), 'ok')
     } else if (filled.length > 0) {
       importNoticeType.value = 'info'
-      importNotice.value = `Partially imported (${filled.join(', ')}), though directory structure did not fully match the template.`
-      pushToast(`Imported ${filled.length} field(s)`, 'info')
+      importNotice.value = t('nodes.wizard.birdImportedPartial', { fields: filled.join(', ') })
+      pushToast(t('nodes.wizard.fieldsImportedToast', { count: filled.length }), 'info')
     } else if (peers.length > 0) {
       importNoticeType.value = 'warn'
-      importNotice.value = `No matching BIRD template keys found, but ${peers.length} DN42 peer config(s) were detected.`
+      importNotice.value = t('nodes.wizard.birdNoKeysPeersFound', { count: peers.length })
     } else {
       importNoticeType.value = 'warn'
-      importNotice.value = 'No BIRD configuration matching the server template structure was found on this node. Please fill in the fields manually.'
+      importNotice.value = t('nodes.wizard.birdNoneFound')
     }
   } catch (err) {
-    errorMessage.value = err.message || 'Failed to probe BIRD configuration'
+    errorMessage.value = err.message || t('nodes.wizard.birdProbeFailed')
   } finally {
     probingBird.value = false
   }
@@ -738,7 +743,7 @@ function goBackToStep2() {
 async function handleStep2Next() {
   errorMessage.value = ''
   if (Number(form.portRangeStart) > Number(form.portRangeEnd)) {
-    errorMessage.value = 'WG port start must be less than or equal to WG port end.'
+    errorMessage.value = t('nodes.wizard.portRangeError')
     return
   }
   currentStep.value = 3
@@ -754,7 +759,7 @@ async function probeConfigDirectories() {
     dirsProbe.value = res.data || null
     backupExistingConfig.value = Boolean(dirsProbe.value?.hasExisting)
   } catch (err) {
-    errorMessage.value = err.message || 'Failed to inspect remote configuration directories'
+    errorMessage.value = err.message || t('nodes.wizard.dirProbeFailed')
   } finally {
     probingDirs.value = false
   }
@@ -803,9 +808,9 @@ async function handleInitialize() {
     })
     initResult.value = res.data || { birdInitialized: true }
     initialized.value = true
-    pushToast('Node initialized successfully', 'ok')
+    pushToast(t('nodes.wizard.initSuccessTitle'), 'ok')
   } catch (err) {
-    errorMessage.value = err.message || 'Node initialization failed'
+    errorMessage.value = err.message || t('nodes.wizard.initFailed')
   } finally {
     initializing.value = false
   }

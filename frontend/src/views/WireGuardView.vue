@@ -4,9 +4,9 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h1>WireGuard interfaces</h1>
+          <h1>{{ t('wg.title') }}</h1>
           <p class="muted">
-            Inspect, create, hot-reload, or remove WireGuard interfaces directly on managed edge nodes.
+            {{ t('wg.subtitle') }}
           </p>
         </div>
         <div class="head-actions">
@@ -16,7 +16,7 @@
             :disabled="loading || !selectedNodeId"
             @click="loadInterfaces"
           >
-            {{ loading ? 'Refreshing...' : 'Refresh' }}
+            {{ loading ? t('common.refreshing') : t('common.refresh') }}
           </button>
           <button
             type="button"
@@ -24,23 +24,23 @@
             :disabled="!selectedNodeId"
             @click="openCreateForm"
           >
-            Create interface
+            {{ t('wg.createInterface') }}
           </button>
         </div>
       </div>
 
       <div class="node-selector">
         <div class="field selector-field">
-          <label class="field-label" for="wg-node-select">Target edge node</label>
+          <label class="field-label" for="wg-node-select">{{ t('wg.targetEdgeNode') }}</label>
           <select
             id="wg-node-select"
             v-model.number="selectedNodeId"
             class="input"
             @change="handleNodeChange"
           >
-            <option :value="0" disabled>Select a node</option>
+            <option :value="0" disabled>{{ t('wg.selectNode') }}</option>
             <option v-for="n in nodes" :key="n.id" :value="n.id">
-              {{ n.name }} ({{ n.region }}, {{ n.status }})
+              {{ n.name }} ({{ n.region }}, {{ formatNodeStatus(n.status) }})
             </option>
           </select>
         </div>
@@ -52,25 +52,25 @@
 
       <!-- 接口列表 -->
       <div v-if="!selectedNodeId && !loading" class="empty-state">
-        <p class="empty-title">Select an edge node</p>
-        <p class="muted">Choose a managed node above to list its WireGuard interfaces.</p>
+        <p class="empty-title">{{ t('wg.emptySelectTitle') }}</p>
+        <p class="muted">{{ t('wg.emptySelectDesc') }}</p>
       </div>
 
       <div v-else-if="!loading && interfaces.length === 0" class="empty-state">
-        <p class="empty-title">No WireGuard interfaces found on this node</p>
-        <p class="muted">Interfaces under /etc/wireguard/*.conf will appear here.</p>
+        <p class="empty-title">{{ t('wg.emptyListTitle') }}</p>
+        <p class="muted">{{ t('wg.emptyListDesc') }}</p>
       </div>
 
       <div v-else-if="interfaces.length > 0" class="data-table-wrap">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Interface</th>
-              <th>Listen port</th>
-              <th>Linked ASN</th>
-              <th>Peer public key</th>
-              <th>Status</th>
-              <th>Actions</th>
+              <th>{{ t('wg.colInterface') }}</th>
+              <th>{{ t('wg.colListenPort') }}</th>
+              <th>{{ t('wg.colLinkedAsn') }}</th>
+              <th>{{ t('wg.colPeerPubKey') }}</th>
+              <th>{{ t('common.status') }}</th>
+              <th>{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -83,7 +83,7 @@
               <td class="mono key-cell">{{ iface.peerPubKey || '-' }}</td>
               <td>
                 <span class="badge" :class="iface.status === 'up' ? 'badge-ok' : ''">
-                  {{ iface.status }}
+                  {{ formatWgStatus(iface.status) }}
                 </span>
               </td>
               <td>
@@ -93,28 +93,28 @@
                     class="btn btn-secondary btn-compact"
                     @click="inspectInterface(iface.ifName)"
                   >
-                    Inspect
+                    {{ t('common.inspect') }}
                   </button>
                   <button
                     type="button"
                     class="btn btn-secondary btn-compact"
                     @click="openEditForm(iface)"
                   >
-                    Edit
+                    {{ t('common.edit') }}
                   </button>
                   <button
                     type="button"
                     class="btn btn-secondary btn-compact"
                     @click="openWgActionConfirm('reload', iface.ifName)"
                   >
-                    Reload
+                    {{ t('common.reload') }}
                   </button>
                   <button
                     type="button"
                     class="btn btn-ghost-danger"
                     @click="openWgActionConfirm('delete', iface.ifName)"
                   >
-                    Delete
+                    {{ t('common.delete') }}
                   </button>
                 </div>
               </td>
@@ -127,8 +127,8 @@
     <!-- 创建 / 编辑 WireGuard 接口弹出对话框 -->
     <BaseDialog
       v-model="showForm"
-      :title="formMode === 'create' ? 'Create WireGuard interface' : `Edit ${form.ifName}`"
-      :subtitle="selectedNodeLabel ? `Target edge node: ${selectedNodeLabel}` : ''"
+      :title="formMode === 'create' ? t('wg.createDialogTitle') : t('wg.editDialogTitle', { ifName: form.ifName })"
+      :subtitle="selectedNodeLabel ? t('wg.targetNodeSubtitle', { node: selectedNodeLabel }) : ''"
       max-width="720px"
       @close="closeForm"
     >
@@ -139,7 +139,7 @@
 
         <div class="grid-2">
           <div class="field">
-            <label class="field-label" for="wg-ifname">Interface name</label>
+            <label class="field-label" for="wg-ifname">{{ t('wg.interfaceName') }}</label>
             <input
               id="wg-ifname"
               v-model.trim="form.ifName"
@@ -150,7 +150,7 @@
             />
           </div>
           <div class="field">
-            <label class="field-label" for="wg-port">Listen port (UDP)</label>
+            <label class="field-label" for="wg-port">{{ t('wg.listenPortUdp') }}</label>
             <input
               id="wg-port"
               v-model.number="form.listenPort"
@@ -166,17 +166,17 @@
 
         <div v-if="formMode === 'create'" class="grid-2">
           <div class="field">
-            <label class="field-label" for="wg-priv">Interface private key</label>
+            <label class="field-label" for="wg-priv">{{ t('wg.interfacePrivKey') }}</label>
             <input
               id="wg-priv"
               v-model.trim="form.privateKey"
               class="input mono"
-              placeholder="44-character base64 private key"
+              :placeholder="t('wg.interfacePrivKeyPlaceholder')"
               required
             />
           </div>
           <div class="field">
-            <label class="field-label" for="wg-addr">Local interface address (optional)</label>
+            <label class="field-label" for="wg-addr">{{ t('wg.localInterfaceAddr') }}</label>
             <input
               id="wg-addr"
               v-model.trim="form.address"
@@ -188,17 +188,17 @@
 
         <div class="grid-2">
           <div v-if="formMode === 'create'" class="field">
-            <label class="field-label" for="wg-peer-pub">Peer public key</label>
+            <label class="field-label" for="wg-peer-pub">{{ t('wg.peerPubKey') }}</label>
             <input
               id="wg-peer-pub"
               v-model.trim="form.peerPubKey"
               class="input mono"
-              placeholder="44-character base64 public key"
+              :placeholder="t('wg.peerPubKeyPlaceholder')"
               required
             />
           </div>
           <div class="field">
-            <label class="field-label" for="wg-peer-ep">Peer endpoint</label>
+            <label class="field-label" for="wg-peer-ep">{{ t('wg.peerEndpoint') }}</label>
             <input
               id="wg-peer-ep"
               v-model.trim="form.peerEndpoint"
@@ -210,7 +210,7 @@
 
         <div class="grid-2">
           <div class="field">
-            <label class="field-label" for="wg-allowed">Allowed IPs</label>
+            <label class="field-label" for="wg-allowed">{{ t('wg.allowedIps') }}</label>
             <input
               id="wg-allowed"
               v-model.trim="form.allowedIps"
@@ -219,7 +219,7 @@
             />
           </div>
           <div class="field">
-            <label class="field-label" for="wg-mtu">MTU (optional)</label>
+            <label class="field-label" for="wg-mtu">{{ t('wg.mtuOptional') }}</label>
             <input
               id="wg-mtu"
               v-model.number="form.mtu"
@@ -227,17 +227,17 @@
               min="0"
               max="9000"
               class="input mono"
-              :placeholder="formMode === 'create' ? '1420 (0 for auto)' : 'Leave 0 to keep current'"
+              :placeholder="formMode === 'create' ? t('wg.mtuCreatePlaceholder') : t('wg.mtuEditPlaceholder')"
             />
           </div>
         </div>
 
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" :disabled="submitting">
-            {{ submitting ? 'Applying...' : formMode === 'create' ? 'Create interface' : 'Save and reload' }}
+            {{ submitting ? t('wg.applying') : formMode === 'create' ? t('wg.createInterface') : t('wg.saveAndReload') }}
           </button>
           <button type="button" class="btn btn-secondary" :disabled="submitting" @click="closeForm">
-            Cancel
+            {{ t('common.cancel') }}
           </button>
         </div>
       </form>
@@ -246,8 +246,8 @@
     <!-- 接口配置与运行态检视弹出对话框 -->
     <BaseDialog
       :model-value="Boolean(inspectIfName)"
-      :title="inspectIfName ? `Inspect ${inspectIfName}` : ''"
-      subtitle="Current configuration file and live wg show output from the edge router."
+      :title="inspectIfName ? t('wg.inspectDialogTitle', { ifName: inspectIfName }) : ''"
+      :subtitle="t('wg.inspectDialogSubtitle')"
       max-width="960px"
       @update:model-value="handleInspectDialogChange"
     >
@@ -258,21 +258,21 @@
           :disabled="inspectLoading"
           @click="inspectInterface(inspectIfName)"
         >
-          {{ inspectLoading ? 'Refreshing...' : 'Refresh' }}
+          {{ inspectLoading ? t('common.refreshing') : t('common.refresh') }}
         </button>
         <button
           type="button"
           class="btn btn-secondary btn-compact"
           @click="openWgActionConfirm('reload', inspectIfName)"
         >
-          Reload interface
+          {{ t('wg.reloadInterface') }}
         </button>
       </div>
 
       <div v-if="inspectError" class="notice notice-error" role="alert">
         {{ inspectError }}
       </div>
-      <div v-else-if="inspectLoading" class="muted">Loading interface details...</div>
+      <div v-else-if="inspectLoading" class="muted">{{ t('wg.loadingDetails') }}</div>
       <div v-else-if="inspectDetail" class="inspect-grid">
         <div class="code-block-wrap">
           <div class="code-bar"><span>/etc/wireguard/{{ inspectIfName }}.conf</span></div>
@@ -280,7 +280,7 @@
         </div>
         <div class="code-block-wrap">
           <div class="code-bar"><span>wg show {{ inspectIfName }}</span></div>
-          <pre class="code-plate mono">{{ inspectDetail.runtimeDump || 'Interface is down or has no runtime output.' }}</pre>
+          <pre class="code-plate mono">{{ inspectDetail.runtimeDump || t('wg.noRuntimeOutput') }}</pre>
         </div>
       </div>
     </BaseDialog>
@@ -303,11 +303,27 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from '../components/BaseDialog.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { nodesApi } from '../api/nodes.js'
 import { wgApi } from '../api/wg.js'
 import { pushToast } from '../utils/toast.js'
+
+const { t } = useI18n()
+
+function formatNodeStatus(status) {
+  if (status === 'online') return t('common.nodeStatus.online')
+  if (status === 'maintenance') return t('common.nodeStatus.maintenance')
+  if (status === 'offline') return t('common.nodeStatus.offline')
+  return status || ''
+}
+
+function formatWgStatus(status) {
+  if (status === 'up') return t('common.wgStatus.up')
+  if (status === 'down') return t('common.wgStatus.down')
+  return status || ''
+}
 
 const nodes = ref([])
 const selectedNodeId = ref(0)
@@ -336,8 +352,8 @@ const confirmDialog = reactive({
   ifName: '',
   title: '',
   message: '',
-  confirmText: 'Confirm',
-  loadingText: 'Processing...',
+  confirmText: '',
+  loadingText: '',
   variant: 'primary',
   loading: false,
   error: ''
@@ -362,7 +378,7 @@ async function initNodes() {
       await loadInterfaces()
     }
   } catch (err) {
-    tableError.value = err.message || 'Failed to load nodes'
+    tableError.value = err.message || t('wg.loadNodesFailed')
   }
 }
 
@@ -381,7 +397,7 @@ async function loadInterfaces() {
     interfaces.value = res.data?.interfaces || []
   } catch (err) {
     interfaces.value = []
-    tableError.value = err.message || 'Failed to list WireGuard interfaces'
+    tableError.value = err.message || t('wg.loadInterfacesFailed')
   } finally {
     loading.value = false
   }
@@ -433,7 +449,7 @@ async function submitForm() {
         peerEndpoint: form.peerEndpoint,
         allowedIps: form.allowedIps
       })
-      pushToast('Interface created', 'ok')
+      pushToast(t('wg.createdToast'), 'ok')
     } else {
       await wgApi.edit({
         nodeId: Number(selectedNodeId.value),
@@ -443,12 +459,12 @@ async function submitForm() {
         peerEndpoint: form.peerEndpoint,
         allowedIps: form.allowedIps
       })
-      pushToast('Interface updated', 'ok')
+      pushToast(t('wg.updatedToast'), 'ok')
     }
     closeForm()
     await loadInterfaces()
   } catch (err) {
-    formError.value = err.message || 'WireGuard operation failed'
+    formError.value = err.message || t('wg.opFailed')
   } finally {
     submitting.value = false
   }
@@ -463,7 +479,7 @@ async function inspectInterface(ifName) {
     const res = await wgApi.getInfo(selectedNodeId.value, ifName)
     inspectDetail.value = res.data
   } catch (err) {
-    inspectError.value = err.message || 'Failed to inspect interface'
+    inspectError.value = err.message || t('wg.inspectFailed')
   } finally {
     inspectLoading.value = false
   }
@@ -483,18 +499,18 @@ function openWgActionConfirm(action, ifName) {
   confirmDialog.error = ''
   confirmDialog.loading = false
 
-  const nodeDesc = selectedNodeLabel.value || `Node #${selectedNodeId.value}`
+  const nodeDesc = selectedNodeLabel.value || t('wg.nodeFallback', { id: selectedNodeId.value })
   if (action === 'reload') {
-    confirmDialog.title = `Reload interface ${ifName}`
-    confirmDialog.message = `Hot-reload WireGuard interface ${ifName} on ${nodeDesc} using wg syncconf?`
-    confirmDialog.confirmText = 'Reload interface'
-    confirmDialog.loadingText = 'Reloading...'
+    confirmDialog.title = t('wg.confirmReloadTitle', { ifName })
+    confirmDialog.message = t('wg.confirmReloadMessage', { ifName, node: nodeDesc })
+    confirmDialog.confirmText = t('wg.reloadInterface')
+    confirmDialog.loadingText = t('common.reloading')
     confirmDialog.variant = 'primary'
   } else {
-    confirmDialog.title = `Delete interface ${ifName}`
-    confirmDialog.message = `Bring down and permanently remove /etc/wireguard/${ifName}.conf on ${nodeDesc}? This action cannot be undone.`
-    confirmDialog.confirmText = 'Delete interface'
-    confirmDialog.loadingText = 'Deleting...'
+    confirmDialog.title = t('wg.confirmDeleteTitle', { ifName })
+    confirmDialog.message = t('wg.confirmDeleteMessage', { ifName, node: nodeDesc })
+    confirmDialog.confirmText = t('wg.confirmDeleteBtn')
+    confirmDialog.loadingText = t('common.deleting')
     confirmDialog.variant = 'danger'
   }
   confirmDialog.open = true
@@ -519,7 +535,7 @@ async function executeWgAction() {
   try {
     if (action === 'reload') {
       await wgApi.reload(selectedNodeId.value, ifName)
-      pushToast(`Reloaded ${ifName}`, 'ok')
+      pushToast(t('wg.reloadedToast', { ifName }), 'ok')
       if (inspectIfName.value === ifName) {
         await inspectInterface(ifName)
       }
@@ -529,13 +545,13 @@ async function executeWgAction() {
         inspectIfName.value = ''
         inspectDetail.value = null
       }
-      pushToast(`Deleted ${ifName}`, 'ok')
+      pushToast(t('wg.deletedToast', { ifName }), 'ok')
       await loadInterfaces()
     }
     confirmDialog.loading = false
     resetWgConfirm()
   } catch (err) {
-    confirmDialog.error = err.message || 'WireGuard operation failed'
+    confirmDialog.error = err.message || t('wg.opFailed')
     confirmDialog.loading = false
   }
 }

@@ -1,5 +1,6 @@
 // 本文件初始化 Axios 实例, 统一挂载 /api/v1 前缀、Bearer Token 注入及 401 鉴权失效回调处理.
 import axios from 'axios'
+import { translate } from '../i18n/index.js'
 
 let tokenGetter = () => ''
 let unauthorizedHandler = null
@@ -55,7 +56,7 @@ api.interceptors.response.use(
       return Promise.reject({
         status,
         success: false,
-        message: payload.message || 'Request failed',
+        message: payload.message || translate('common.requestFailed'),
         data: payload.data || {}
       })
     }
@@ -63,7 +64,7 @@ api.interceptors.response.use(
     return Promise.reject({
       status: status || 0,
       success: false,
-      message: 'Unable to reach the server. Check your connection and try again.',
+      message: translate('common.networkError'),
       data: {}
     })
   }

@@ -4,9 +4,9 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h1>SSH Key Configuration</h1>
+          <h1>{{ t('sshKeys.title') }}</h1>
           <p class="muted">
-            Manage public-key credentials stored on the server with 0600 permissions for edge router access.
+            {{ t('sshKeys.subtitle') }}
           </p>
         </div>
         <button
@@ -15,7 +15,7 @@
           :disabled="loading"
           @click="loadKeys"
         >
-          {{ loading ? 'Refreshing...' : 'Refresh' }}
+          {{ loading ? t('common.refreshing') : t('common.refresh') }}
         </button>
       </div>
 
@@ -24,9 +24,9 @@
       </div>
 
       <div v-if="!loading && keys.length === 0" class="empty-state">
-        <p class="empty-title">No managed SSH keys yet</p>
+        <p class="empty-title">{{ t('sshKeys.emptyTitle') }}</p>
         <p class="muted">
-          Generate a new OpenSSH key pair or import an existing private key below, then deploy its public key to your router before adding the node.
+          {{ t('sshKeys.emptyDesc') }}
         </p>
       </div>
 
@@ -34,18 +34,18 @@
         <table class="data-table">
           <thead>
             <tr>
-              <th>Label / Key ID</th>
-              <th>Algorithm</th>
-              <th>Fingerprint</th>
-              <th>Referenced by</th>
-              <th>Created at</th>
-              <th>Actions</th>
+              <th>{{ t('sshKeys.colLabelId') }}</th>
+              <th>{{ t('sshKeys.colAlgorithm') }}</th>
+              <th>{{ t('sshKeys.colFingerprint') }}</th>
+              <th>{{ t('sshKeys.colReferencedBy') }}</th>
+              <th>{{ t('sshKeys.colCreatedAt') }}</th>
+              <th>{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="item in keys" :key="item.sshKeyId">
               <td>
-                <div class="key-label">{{ item.comment || 'Unnamed key' }}</div>
+                <div class="key-label">{{ item.comment || t('sshKeys.unnamedKey') }}</div>
                 <div class="mono muted key-id-sub">{{ item.sshKeyId }}</div>
               </td>
               <td class="mono">{{ item.algorithm }}</td>
@@ -60,7 +60,7 @@
                     {{ name }}
                   </span>
                 </div>
-                <span v-else class="badge">Unused</span>
+                <span v-else class="badge">{{ t('sshKeys.unused') }}</span>
               </td>
               <td class="mono muted">{{ formatTime(item.createdAt) }}</td>
               <td>
@@ -70,14 +70,14 @@
                     class="btn btn-secondary btn-compact"
                     @click="copyPublicKey(item.publicKey)"
                   >
-                    Copy public key
+                    {{ t('sshKeys.copyPublicKey') }}
                   </button>
                   <button
                     type="button"
                     class="btn btn-ghost-danger"
                     @click="openDeleteConfirm(item)"
                   >
-                    Delete
+                    {{ t('common.delete') }}
                   </button>
                 </div>
               </td>
@@ -90,21 +90,21 @@
     <section class="section-block">
       <div class="section-head">
         <div>
-          <h2>Create or import SSH key</h2>
+          <h2>{{ t('sshKeys.createOrImportTitle') }}</h2>
           <p class="muted">
-            Supported algorithms: ed25519, ecdsa (P256 / P384 / P521), and rsa (2048 / 3072 / 4096 bits).
+            {{ t('sshKeys.createOrImportDesc') }}
           </p>
         </div>
       </div>
 
-      <nav class="sub-tabs" aria-label="SSH key action">
+      <nav class="sub-tabs" :aria-label="t('sshKeys.actionAria')">
         <button
           type="button"
           class="sub-tab"
           :class="{ active: activeTab === 'generate' }"
           @click="switchTab('generate')"
         >
-          Generate new key
+          {{ t('sshKeys.tabGenerate') }}
         </button>
         <button
           type="button"
@@ -112,7 +112,7 @@
           :class="{ active: activeTab === 'import' }"
           @click="switchTab('import')"
         >
-          Import private key
+          {{ t('sshKeys.tabImport') }}
         </button>
       </nav>
 
@@ -124,7 +124,7 @@
       <form v-if="activeTab === 'generate'" class="key-form" @submit.prevent="submitGenerate">
         <div class="grid-3">
           <div class="field">
-            <label class="field-label" for="sk-algo">Algorithm</label>
+            <label class="field-label" for="sk-algo">{{ t('sshKeys.algorithm') }}</label>
             <select id="sk-algo" v-model="genForm.algorithm" class="input">
               <option v-for="alg in algorithms" :key="alg.name" :value="alg.name">
                 {{ alg.name }}
@@ -133,7 +133,7 @@
           </div>
 
           <div v-if="genForm.algorithm === 'ecdsa'" class="field">
-            <label class="field-label" for="sk-curve">Curve</label>
+            <label class="field-label" for="sk-curve">{{ t('sshKeys.curve') }}</label>
             <select id="sk-curve" v-model="genForm.curve" class="input">
               <option value="P256">P256</option>
               <option value="P384">P384</option>
@@ -142,7 +142,7 @@
           </div>
 
           <div v-if="genForm.algorithm === 'rsa'" class="field">
-            <label class="field-label" for="sk-bits">Key size (bits)</label>
+            <label class="field-label" for="sk-bits">{{ t('sshKeys.keySize') }}</label>
             <select id="sk-bits" v-model.number="genForm.bits" class="input">
               <option :value="2048">2048</option>
               <option :value="3072">3072</option>
@@ -151,7 +151,7 @@
           </div>
 
           <div class="field">
-            <label class="field-label" for="sk-comment">Comment (optional)</label>
+            <label class="field-label" for="sk-comment">{{ t('sshKeys.commentOptional') }}</label>
             <input
               id="sk-comment"
               v-model.trim="genForm.comment"
@@ -163,12 +163,12 @@
 
         <label class="check-row">
           <input v-model="genForm.saveAsManaged" type="checkbox" />
-          <span>Save private key on server as a managed key (recommended for node assignment)</span>
+          <span>{{ t('sshKeys.saveAsManaged') }}</span>
         </label>
 
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" :disabled="submitting">
-            {{ submitting ? 'Generating...' : 'Generate key pair' }}
+            {{ submitting ? t('sshKeys.generating') : t('sshKeys.generateKeyPair') }}
           </button>
         </div>
       </form>
@@ -176,7 +176,7 @@
       <!-- 导入现有 OpenSSH / PEM 私钥 -->
       <form v-if="activeTab === 'import'" class="key-form" @submit.prevent="submitImport">
         <div class="field narrow-field">
-          <label class="field-label" for="imp-comment">Label / Comment (optional)</label>
+          <label class="field-label" for="imp-comment">{{ t('sshKeys.labelCommentOptional') }}</label>
           <input
             id="imp-comment"
             v-model.trim="importForm.comment"
@@ -186,7 +186,7 @@
         </div>
 
         <div class="field">
-          <label class="field-label" for="imp-priv">OpenSSH or PEM private key</label>
+          <label class="field-label" for="imp-priv">{{ t('sshKeys.privateKeyLabel') }}</label>
           <textarea
             id="imp-priv"
             v-model="importForm.privateKey"
@@ -196,12 +196,12 @@
             required
           ></textarea>
           <span class="field-hint">
-            Passphrase-encrypted keys, DSA keys, and RSA keys smaller than 2048 bits are rejected.
+            {{ t('sshKeys.privateKeyHint') }}
           </span>
         </div>
 
         <div v-if="validatedPreview" class="notice notice-ok">
-          Valid <span class="mono">{{ validatedPreview.algorithm }}</span> key (<span class="mono">{{ validatedPreview.fingerprint }}</span>).
+          {{ t('sshKeys.validKeyBefore') }} <span class="mono">{{ validatedPreview.algorithm }}</span> {{ t('sshKeys.validKeyMid') }} (<span class="mono">{{ validatedPreview.fingerprint }}</span>).
         </div>
 
         <div class="inline-actions">
@@ -211,10 +211,10 @@
             :disabled="validating || !importForm.privateKey.trim()"
             @click="runValidate"
           >
-            {{ validating ? 'Validating...' : 'Validate key' }}
+            {{ validating ? t('sshKeys.validating') : t('sshKeys.validateKey') }}
           </button>
           <button type="submit" class="btn btn-primary" :disabled="submitting">
-            {{ submitting ? 'Importing...' : 'Import key' }}
+            {{ submitting ? t('sshKeys.importing') : t('sshKeys.importKey') }}
           </button>
         </div>
       </form>
@@ -231,23 +231,23 @@
             class="btn btn-secondary btn-compact"
             @click="copyPublicKey(lastResult.publicKey)"
           >
-            Copy public key
+            {{ t('sshKeys.copyPublicKey') }}
           </button>
         </div>
         <p class="field-hint">
-          Add this public key to <span class="mono">~/.ssh/authorized_keys</span> on your router:
+          {{ t('sshKeys.addToAuthorizedKeysBefore') }} <span class="mono">~/.ssh/authorized_keys</span> {{ t('sshKeys.addToAuthorizedKeysAfter') }}
         </p>
         <pre class="mono key-pre">{{ lastResult.publicKey }}</pre>
 
         <template v-if="lastResult.privateKey">
           <div class="result-head priv-head">
-            <span class="field-label">Private key (shown once, not saved on server)</span>
+            <span class="field-label">{{ t('sshKeys.privateKeyOnceLabel') }}</span>
             <button
               type="button"
               class="btn btn-secondary btn-compact"
               @click="copyPublicKey(lastResult.privateKey)"
             >
-              Copy private key
+              {{ t('sshKeys.copyPrivateKey') }}
             </button>
           </div>
           <pre class="mono key-pre">{{ lastResult.privateKey }}</pre>
@@ -258,10 +258,10 @@
     <!-- 删除托管 SSH 密钥二次确认对话框 -->
     <ConfirmDialog
       v-model="deleteDialog.open"
-      title="Delete managed SSH key"
-      :message="deleteDialog.key ? `Permanently delete SSH key ${deleteDialog.key.comment || deleteDialog.key.sshKeyId} (${deleteDialog.key.algorithm}) from the server?` : ''"
-      confirm-text="Delete key"
-      loading-text="Deleting..."
+      :title="t('sshKeys.deleteDialogTitle')"
+      :message="deleteDialog.key ? t('sshKeys.deleteDialogMessage', { name: deleteDialog.key.comment || deleteDialog.key.sshKeyId, algorithm: deleteDialog.key.algorithm }) : ''"
+      :confirm-text="t('sshKeys.deleteConfirmText')"
+      :loading-text="t('common.deleting')"
       variant="danger"
       :loading="deleteDialog.loading"
       :error="deleteDialog.error"
@@ -269,9 +269,9 @@
       @cancel="resetDeleteDialog"
     >
       <div v-if="deleteDialog.key?.nodeNames?.length > 0" class="notice notice-warn">
-        This key is currently referenced by {{ deleteDialog.key.nodeNames.length }} node(s):
+        {{ t('sshKeys.deleteReferencedWarnBefore', { count: deleteDialog.key.nodeNames.length }) }}
         <span class="mono">{{ deleteDialog.key.nodeNames.join(', ') }}</span>.
-        Deleting it will clear the SSH key configuration on those nodes while keeping the node records intact.
+        {{ t('sshKeys.deleteReferencedWarnAfter') }}
       </div>
     </ConfirmDialog>
   </div>
@@ -279,9 +279,12 @@
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { sshKeyApi } from '../api/utils.js'
 import { pushToast } from '../utils/toast.js'
+
+const { t } = useI18n()
 
 const keys = ref([])
 const algorithms = ref([{ name: 'ed25519' }, { name: 'ecdsa' }, { name: 'rsa' }])
@@ -356,7 +359,7 @@ async function loadKeys() {
     const res = await sshKeyApi.list()
     keys.value = Array.isArray(res.data?.keys) ? res.data.keys : []
   } catch (err) {
-    tableError.value = err.message || 'Failed to load managed SSH keys'
+    tableError.value = err.message || t('sshKeys.loadFailed')
   } finally {
     loading.value = false
   }
@@ -366,9 +369,9 @@ async function loadKeys() {
 async function copyPublicKey(text) {
   try {
     await navigator.clipboard.writeText(text)
-    pushToast('Copied to clipboard', 'info')
+    pushToast(t('common.copiedToClipboard'), 'info')
   } catch {
-    pushToast('Unable to access clipboard', 'error')
+    pushToast(t('common.clipboardError'), 'error')
   }
 }
 
@@ -390,20 +393,20 @@ async function submitGenerate() {
     const d = res.data || {}
     lastResult.value = {
       title: genForm.saveAsManaged
-        ? `Managed key created (${d.sshKeyId})`
-        : 'Key pair generated (not saved)',
+        ? t('sshKeys.createdTitle', { id: d.sshKeyId })
+        : t('sshKeys.generatedNotSavedTitle'),
       algorithm: d.algorithm,
       fingerprint: d.fingerprint,
       publicKey: d.publicKey,
       privateKey: d.privateKey || ''
     }
     genForm.comment = ''
-    pushToast(genForm.saveAsManaged ? 'Managed SSH key created' : 'Key pair generated', 'ok')
+    pushToast(genForm.saveAsManaged ? t('sshKeys.createdToast') : t('sshKeys.generatedToast'), 'ok')
     if (genForm.saveAsManaged) {
       await loadKeys()
     }
   } catch (err) {
-    formError.value = err.message || 'Failed to generate SSH key pair'
+    formError.value = err.message || t('sshKeys.generateFailed')
   } finally {
     submitting.value = false
   }
@@ -417,9 +420,9 @@ async function runValidate() {
   try {
     const res = await sshKeyApi.validate(importForm.privateKey)
     validatedPreview.value = res.data
-    pushToast('Private key is valid', 'ok')
+    pushToast(t('sshKeys.validToast'), 'ok')
   } catch (err) {
-    formError.value = err.message || 'Invalid SSH private key'
+    formError.value = err.message || t('sshKeys.invalidKey')
   } finally {
     validating.value = false
   }
@@ -437,7 +440,7 @@ async function submitImport() {
     })
     const d = res.data || {}
     lastResult.value = {
-      title: `Managed key imported (${d.sshKeyId})`,
+      title: t('sshKeys.importedTitle', { id: d.sshKeyId }),
       algorithm: d.algorithm,
       fingerprint: d.fingerprint,
       publicKey: d.publicKey,
@@ -446,10 +449,10 @@ async function submitImport() {
     importForm.privateKey = ''
     importForm.comment = ''
     validatedPreview.value = null
-    pushToast('SSH key imported', 'ok')
+    pushToast(t('sshKeys.importedToast'), 'ok')
     await loadKeys()
   } catch (err) {
-    formError.value = err.message || 'Failed to import SSH key'
+    formError.value = err.message || t('sshKeys.importFailed')
   } finally {
     submitting.value = false
   }
@@ -481,15 +484,15 @@ async function executeDeleteKey() {
     const detached = Number(res.data?.detachedNodes || 0)
     pushToast(
       detached > 0
-        ? `SSH key deleted (cleared from ${detached} node(s))`
-        : 'SSH key deleted',
+        ? t('sshKeys.deletedDetachedToast', { count: detached })
+        : t('sshKeys.deletedToast'),
       'ok'
     )
     await loadKeys()
     deleteDialog.loading = false
     resetDeleteDialog()
   } catch (err) {
-    deleteDialog.error = err.message || 'Failed to delete SSH key'
+    deleteDialog.error = err.message || t('sshKeys.deleteFailed')
     deleteDialog.loading = false
   }
 }

@@ -7,7 +7,7 @@
         <span class="brand-name">{{ siteState.siteName }}</span>
       </div>
       <p class="plate-lead">
-        Automated BGP and WireGuard peering portal for autonomous systems on the DN42 network.
+        {{ t('authPlate.lead') }}
       </p>
     </div>
 
@@ -37,16 +37,16 @@
 
     <dl class="plate-specs">
       <div class="spec-row">
-        <dt>ASN range</dt>
+        <dt>{{ t('authPlate.asnRange') }}</dt>
         <dd class="mono">AS4242420000 – AS4242429999</dd>
       </div>
       <div class="spec-row">
-        <dt>Authentication</dt>
-        <dd>Local credentials or Kioubit DN42 OAuth2</dd>
+        <dt>{{ t('authPlate.authentication') }}</dt>
+        <dd>{{ t('authPlate.authenticationValue') }}</dd>
       </div>
       <div class="spec-row">
-        <dt>Multi-ASN</dt>
-        <dd>Sync and manage all maintainer ASNs in one account</dd>
+        <dt>{{ t('authPlate.multiAsn') }}</dt>
+        <dd>{{ t('authPlate.multiAsnValue') }}</dd>
       </div>
     </dl>
 
@@ -54,7 +54,7 @@
       <div class="plate-meta-title">
         <span>{{ siteState.softwareInfo.name }}</span>
         <span class="mono plate-meta-ver">
-          v{{ siteState.softwareInfo.version }}<span v-if="siteState.softwareInfo.buildVer > 0"> (build {{ siteState.softwareInfo.buildVer }})</span>
+          v{{ siteState.softwareInfo.version }}<span v-if="siteState.softwareInfo.buildVer > 0"> {{ t('authPlate.buildVer', { buildVer: siteState.softwareInfo.buildVer }) }}</span>
         </span>
       </div>
       <div v-if="siteState.softwareInfo.notes" class="plate-meta-notes">
@@ -62,7 +62,7 @@
       </div>
       <div class="plate-meta-copy">
         <span>&copy; {{ currentYear }} {{ siteState.softwareInfo.developer || siteState.softwareInfo.name }}</span>
-        <span v-if="siteState.server.hoster"> &middot; Hosted by {{ siteState.server.hoster }}</span>
+        <span v-if="siteState.server.hoster"> &middot; {{ t('authPlate.hostedBy', { hoster: siteState.server.hoster }) }}</span>
       </div>
       <div class="plate-meta-links">
         <a
@@ -82,9 +82,11 @@
 </template>
 
 <script setup>
+import { useI18n } from 'vue-i18n'
 import logoUrl from '../assets/logo.svg'
 import { siteState } from '../utils/site.js'
 
+const { t } = useI18n()
 const currentYear = new Date().getFullYear()
 </script>
 

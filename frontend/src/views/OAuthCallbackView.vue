@@ -16,12 +16,11 @@
             {{ errorMessage }}
           </div>
           <p class="muted">
-            Authorization codes expire quickly and can only be used once. Start the Kioubit OAuth flow again from
-            {{ isBindFlow ? 'the Bound ASNs page' : 'the sign in page' }}.
+            {{ isBindFlow ? t('oauthCallback.retryHintBind') : t('oauthCallback.retryHintLogin') }}
           </p>
           <div>
             <router-link :to="returnPath" class="btn btn-secondary">
-              {{ isBindFlow ? 'Return to Bound ASNs' : 'Return to sign in' }}
+              {{ isBindFlow ? t('oauthCallback.returnToAsns') : t('oauthCallback.returnToSignIn') }}
             </router-link>
           </div>
         </div>
@@ -32,6 +31,7 @@
 
 <script setup>
 import { computed, ref, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AuthPlate from '../components/AuthPlate.vue'
 import { userApi } from '../api/user.js'
@@ -39,6 +39,7 @@ import { authState, setSession, fetchCurrentUser, updateBoundAsns } from '../uti
 import { consumeOAuthFlowState } from '../utils/oauth.js'
 import { pushToast } from '../utils/toast.js'
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -48,13 +49,13 @@ const isBindFlow = ref(false)
 const returnPath = ref('/login')
 
 const headingText = computed(() =>
-  isBindFlow.value ? 'Kioubit OAuth ASN verification' : 'Kioubit OAuth callback'
+  isBindFlow.value ? t('oauthCallback.bindHeading') : t('oauthCallback.loginHeading')
 )
 
 const processingText = computed(() =>
   isBindFlow.value
-    ? 'Verifying your Kioubit OAuth authorization code and syncing your DN42 ASNs...'
-    : 'Exchanging authorization code and syncing your DN42 ASNs...'
+    ? t('oauthCallback.bindProcessing')
+    : t('oauthCallback.loginProcessing')
 )
 
 onMounted(async () => {
@@ -74,20 +75,20 @@ onMounted(async () => {
   if (oauthError) {
     processing.value = false
     errorMessage.value = oauthErrorDesc
-      ? `Kioubit OAuth authorization failed (${oauthError}): ${oauthErrorDesc}`
-      : `Kioubit OAuth authorization failed: ${oauthError}`
+      ? t('oauthCallback.authFailedDesc', { error: oauthError, desc: oauthErrorDesc })
+      : t('oauthCallback.authFailed', { error: oauthError })
     return
   }
 
   if (!code || !state) {
     processing.value = false
-    errorMessage.value = 'Missing code or state parameter in OAuth callback URL.'
+    errorMessage.value = t('oauthCallback.missingParams')
     return
   }
 
   if (flow?.state && flow.state !== state) {
     processing.value = false
-    errorMessage.value = 'OAuth state mismatch. Please start the authorization flow again.'
+    errorMessage.value = t('oauthCallback.stateMismatch')
     return
   }
 
@@ -96,7 +97,7 @@ onMounted(async () => {
     if (!authState.token) {
       processing.value = false
       returnPath.value = '/login'
-      errorMessage.value = 'Your session expired before OAuth verification completed. Please sign in and try again.'
+      errorMessage.value = t('oauthCallback.sessionExpired')
       return
     }
     try {
@@ -117,21 +118,21 @@ onMounted(async () => {
       if (linkWarning) {
         pushToast(
           flow?.asn
-            ? `ASN bound, but OAuth login was not linked: ${linkWarning}`
-            : `Synced ${asns.length} ASN(s), but OAuth login was not linked: ${linkWarning}`,
+            ? t('oauthCallback.asnBoundLinkWarn', { warning: linkWarning })
+            : t('oauthCallback.asnsSyncedLinkWarn', { count: asns.length, warning: linkWarning }),
           'warn'
         )
       } else {
         pushToast(
           flow?.asn
-            ? 'ASN verified and bound via Kioubit OAuth'
-            : `Synced ${asns.length} ASN(s) via Kioubit OAuth`,
+            ? t('oauthCallback.asnBoundToast')
+            : t('oauthCallback.asnsSyncedToast', { count: asns.length }),
           'ok'
         )
       }
       await router.replace(flow?.returnTo || '/asns')
     } catch (err) {
-      errorMessage.value = err.message || 'OAuth ASN verification failed.'
+      errorMessage.value = err.message || t('oauthCallback.asnVerifyFailed')
       processing.value = false
     }
     return
@@ -147,10 +148,10 @@ onMounted(async () => {
     setSession(res.data.token, res.data.expireAt)
     await fetchCurrentUser()
     const count = Array.isArray(res.data?.asns) ? res.data.asns.length : 0
-    pushToast(`Signed in via Kioubit OAuth (${count} ASN synced)`, 'ok')
+    pushToast(t('oauthCallback.signedInToast', { count }), 'ok')
     await router.replace(flow?.returnTo || '/asns')
   } catch (err) {
-    errorMessage.value = err.message || 'OAuth callback verification failed.'
+    errorMessage.value = err.message || t('oauthCallback.callbackFailed')
     processing.value = false
   }
 })

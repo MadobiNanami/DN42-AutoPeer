@@ -24,7 +24,7 @@
                 v-if="showClose && !persistent"
                 type="button"
                 class="dialog-close"
-                aria-label="Close dialog"
+                :aria-label="t('common.closeDialog')"
                 @click="requestClose"
               >
                 <span aria-hidden="true">&times;</span>
@@ -53,6 +53,9 @@ let savedBodyOverflow = ''
 
 <script setup>
 import { computed, useSlots, watch, onBeforeUnmount } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   modelValue: {

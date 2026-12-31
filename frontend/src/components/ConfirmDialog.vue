@@ -2,7 +2,7 @@
 <template>
   <BaseDialog
     :model-value="modelValue"
-    :title="title"
+    :title="resolvedTitle"
     :subtitle="subtitle"
     :max-width="maxWidth"
     :persistent="loading"
@@ -28,7 +28,7 @@
         :disabled="loading"
         @click="handleCancel"
       >
-        {{ cancelText }}
+        {{ resolvedCancelText }}
       </button>
       <button
         type="button"
@@ -37,14 +37,18 @@
         :disabled="loading || confirmDisabled"
         @click="emit('confirm')"
       >
-        {{ loading ? loadingText : confirmText }}
+        {{ loading ? resolvedLoadingText : resolvedConfirmText }}
       </button>
     </template>
   </BaseDialog>
 </template>
 
 <script setup>
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseDialog from './BaseDialog.vue'
+
+const { t } = useI18n()
 
 const props = defineProps({
   modelValue: {
@@ -53,7 +57,7 @@ const props = defineProps({
   },
   title: {
     type: String,
-    default: 'Confirm action'
+    default: ''
   },
   subtitle: {
     type: String,
@@ -65,15 +69,15 @@ const props = defineProps({
   },
   confirmText: {
     type: String,
-    default: 'Confirm'
+    default: ''
   },
   loadingText: {
     type: String,
-    default: 'Processing...'
+    default: ''
   },
   cancelText: {
     type: String,
-    default: 'Cancel'
+    default: ''
   },
   variant: {
     type: String,
@@ -96,6 +100,11 @@ const props = defineProps({
     default: '480px'
   }
 })
+
+const resolvedTitle = computed(() => props.title || t('common.confirmAction'))
+const resolvedConfirmText = computed(() => props.confirmText || t('common.confirm'))
+const resolvedLoadingText = computed(() => props.loadingText || t('common.processing'))
+const resolvedCancelText = computed(() => props.cancelText || t('common.cancel'))
 
 const emit = defineEmits(['update:modelValue', 'confirm', 'cancel'])
 

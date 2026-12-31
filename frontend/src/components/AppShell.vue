@@ -8,18 +8,18 @@
           <span class="rail-title">{{ siteState.siteName }}</span>
         </div>
 
-        <nav class="rail-nav" aria-label="Console sections">
+        <nav class="rail-nav" :aria-label="t('nav.consoleSections')">
           <router-link to="/peers" class="rail-link" active-class="active">
-            Peers
+            {{ t('nav.peers') }}
           </router-link>
           <router-link to="/nodes" class="rail-link" active-class="active">
-            Edge nodes
+            {{ t('nav.nodes') }}
           </router-link>
           <router-link to="/probe" class="rail-link" active-class="active">
-            Probe and Looking Glass
+            {{ t('nav.probe') }}
           </router-link>
           <router-link to="/asns" class="rail-link" active-class="active">
-            Bound ASNs
+            {{ t('nav.asns') }}
           </router-link>
           <router-link
             v-if="isAdmin"
@@ -27,7 +27,7 @@
             class="rail-link"
             active-class="active"
           >
-            WireGuard
+            {{ t('nav.wg') }}
           </router-link>
           <router-link
             v-if="isAdmin"
@@ -35,7 +35,7 @@
             class="rail-link"
             active-class="active"
           >
-            SSH Key Configuration
+            {{ t('nav.sshKeys') }}
           </router-link>
           <router-link
             v-if="isAdmin"
@@ -43,7 +43,7 @@
             class="rail-link"
             active-class="active"
           >
-            User Manager
+            {{ t('nav.users') }}
           </router-link>
           <router-link
             v-if="isAdmin"
@@ -51,7 +51,7 @@
             class="rail-link"
             active-class="active"
           >
-            System
+            {{ t('nav.system') }}
           </router-link>
           <router-link
             v-if="isAdmin"
@@ -59,13 +59,13 @@
             class="rail-link"
             active-class="active"
           >
-            Audit Log
+            {{ t('nav.auditLog') }}
           </router-link>
           <router-link to="/account" class="rail-link" active-class="active">
-            Account
+            {{ t('nav.account') }}
           </router-link>
           <router-link to="/security" class="rail-link" active-class="active">
-            Security
+            {{ t('nav.security') }}
           </router-link>
         </nav>
       </div>
@@ -78,7 +78,7 @@
               class="badge"
               :class="authState.user.role === 'admin' ? 'badge-signal' : ''"
             >
-              {{ authState.user.role }}
+              {{ formatRole(authState.user.role) }}
             </span>
           </div>
           <button
@@ -87,17 +87,17 @@
             :disabled="signingOut"
             @click="handleSignOut"
           >
-            {{ signingOut ? 'Signing out...' : 'Sign out' }}
+            {{ signingOut ? t('nav.signingOut') : t('nav.signOut') }}
           </button>
         </div>
 
         <footer v-if="siteState.softwareInfo.name" class="rail-meta" :title="softwareTooltip">
           <div class="rail-meta-name">{{ siteState.softwareInfo.name }}</div>
           <div class="rail-meta-ver mono">
-            v{{ siteState.softwareInfo.version }}<span v-if="siteState.softwareInfo.buildVer > 0"> · build {{ siteState.softwareInfo.buildVer }}</span>
+            v{{ siteState.softwareInfo.version }}<span v-if="siteState.softwareInfo.buildVer > 0"> · {{ t('nav.buildVer', { buildVer: siteState.softwareInfo.buildVer }) }}</span>
           </div>
           <div v-if="siteState.server.hoster" class="rail-meta-line">
-            Hosted by {{ siteState.server.hoster }}
+            {{ t('nav.hostedBy', { hoster: siteState.server.hoster }) }}
           </div>
           <div class="rail-meta-copy">
             &copy; {{ currentYear }} {{ siteState.softwareInfo.developer || siteState.softwareInfo.name }}
@@ -129,15 +129,23 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import logoUrl from '../assets/logo.svg'
 import { authState, isAdmin, logoutSession } from '../utils/auth.js'
 import { siteState } from '../utils/site.js'
 import { pushToast } from '../utils/toast.js'
 
+const { t } = useI18n()
 const router = useRouter()
 const signingOut = ref(false)
 const currentYear = new Date().getFullYear()
+
+function formatRole(role) {
+  if (role === 'admin') return t('common.roles.admin')
+  if (role === 'user') return t('common.roles.user')
+  return role || ''
+}
 
 const softwareTooltip = computed(() => {
   const parts = []
@@ -155,7 +163,7 @@ async function handleSignOut() {
   signingOut.value = true
   try {
     await logoutSession()
-    pushToast('Signed out', 'info')
+    pushToast(t('nav.signedOut'), 'info')
     await router.replace('/login')
   } finally {
     signingOut.value = false
